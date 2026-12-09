@@ -1,0 +1,86 @@
+"""CanBoSo buyer purchase adapter for standard account products."""
+import json
+import re
+from dataclasses import dataclass, field
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, build_opener
+
+from supplier import NoRedirect
+
+
+class PurchaseNeedsReview(Exception):
+    """The request has no safely actionable result."""
+
+
+@dataclass(frozen=True)
+class PurchaseResult:
+    order_code: str
+    state: str
+    accounts: tuple = field(default=(), repr=False)
+
+
+def parse_purchase(data, product_id, quantity):
+    try:
+        order = data["order"]
+        code = order["orderCode"]
+        if (data["success"] is not True or not isinstance(code, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", code)
+                or order["productType"] != "account"
+                or order.get("productId", product_id) != product_id
+                or type(order["quantity"]) is not int or order["quantity"] != quantity):
+            raise ValueError
+        if order["status"] == "paid":
+            return PurchaseResult(code, "PENDING")
+        if order["status"] != "completed":
+            raise ValueError
+        accounts = data["delivery"]["accounts"]
+        final = order["finalQuantity"]
+        if not isinstance(accounts, list) or type(final) is not int or final < quantity:
+            raise ValueError
+        if len(accounts) != final:
+            raise ValueError
+        credentials = []
+        for account in accounts:
+            user, password = account["user"], account["password"]
+            if not isinstance(user, str) or not user or not isinstance(password, str) or not password:
+                raise ValueError
+            credentials.append((user, password))
+        return PurchaseResult(code, "COMPLETED", tuple(credentials))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise PurchaseNeedsReview("Không xác minh được kết quả mua CanBoSo.") from None
+
+
+class CanBoSoPurchase:
+    def __init__(self, key, *, enabled=False, opener=None):
+        self._key = key
+        self._enabled = enabled is True
+        self._opener = opener or build_opener(NoRedirect())
+
+    def buy(self, product_id, quantity, operation_id):
+        if not self._enabled:
+            raise PermissionError("CanBoSo purchase đang khóa.")
+        if not self._key:
+            raise ValueError("Thiếu khóa nhà cung cấp.")
+        if (not isinstance(product_id, str) or not product_id.strip()
+                or len(product_id) > 128 or product_id == "slot_chatgpt_business"
+                or type(quantity) is not int or not 1 <= quantity <= 99
+                or not isinstance(operation_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", operation_id)):
+            raise ValueError("Thông số mua hàng không hợp lệ.")
+        request = Request(
+            "https://canboso.com/api/v2/telegram-buyer/purchase",
+            data=json.dumps({"key": self._key, "product_id": product_id, "quantity": quantity}).encode(),
+            headers={"Content-Type": "application/json", "Idempotency-Key": operation_id},
+            method="POST",
+        )
+        try:
+            with self._opener.open(request, timeout=15) as reply:
+                raw = reply.read(1_048_577)
+                if len(raw) > 1_048_576:
+                    raise ValueError
+                data = json.loads(raw)
+        except HTTPError as error:
+            raise PurchaseNeedsReview(f"CanBoSo HTTP {error.code}. Cần đối soát.") from None
+        except (URLError, OSError, ValueError):
+            raise PurchaseNeedsReview("Chưa xác định kết quả mua CanBoSo. Cần đối soát.") from None
+        return parse_purchase(data, product_id, quantity)

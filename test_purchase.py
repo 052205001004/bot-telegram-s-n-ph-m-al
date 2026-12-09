@@ -1,0 +1,48 @@
+import io
+import json
+import unittest
+from unittest.mock import Mock
+
+from purchase import CanBoSoPurchase, PurchaseNeedsReview
+
+
+class PurchaseTests(unittest.TestCase):
+    def setUp(self):
+        self.opener = Mock()
+        self.example = {
+            "success": True,
+            "order": {
+                "orderCode": "ORDER42", "status": "completed", "productId": "sku",
+                "productType": "account", "quantity": 1, "finalQuantity": 1,
+            },
+            "delivery": {"accounts": [{"user": "example", "password": "fixture-value"}]},
+        }
+
+    def test_disabled_default_never_reaches_network(self):
+        with self.assertRaises(PermissionError):
+            CanBoSoPurchase("fixture", opener=self.opener).buy("sku", 1, "order-123")
+        self.opener.open.assert_not_called()
+
+    def test_documented_request_and_response(self):
+        self.opener.open.return_value = io.BytesIO(json.dumps(self.example).encode())
+        result = CanBoSoPurchase("fixture", enabled=True, opener=self.opener).buy(
+            "sku", 1, "order-123"
+        )
+        request = self.opener.open.call_args.args[0]
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(request.get_header("Idempotency-key"), "order-123")
+        self.assertEqual(json.loads(request.data), {"key": "fixture", "product_id": "sku", "quantity": 1})
+        self.assertEqual(result.accounts, (("example", "fixture-value"),))
+        self.assertNotIn("fixture-value", repr(result))
+
+    def test_timeout_and_mismatched_response_fail_closed(self):
+        client = CanBoSoPurchase("fixture", enabled=True, opener=self.opener)
+        self.opener.open.side_effect = TimeoutError
+        with self.assertRaises(PurchaseNeedsReview):
+            client.buy("sku", 1, "order-123")
+        self.opener.open.assert_called_once()
+        self.opener.open.side_effect = None
+        self.example["order"]["productId"] = "other"
+        self.opener.open.return_value = io.BytesIO(json.dumps(self.example).encode())
+        with self.assertRaises(PurchaseNeedsReview):
+            client.buy("sku", 1, "order-123")

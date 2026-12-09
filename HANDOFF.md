@@ -37,3 +37,5 @@
 
 - Stars: đã có module hóa đơn XTR, xác thực pre-checkout và ghi giao dịch cùng job giao hàng. Kiểm thử qua update và transport giả lập. Chưa nối vào polling đang chạy, chưa mua qua CanBoSo và chưa có hoàn tiền. Nếu gửi bị timeout, job chuyển NEEDS_REVIEW; job SENDING sau khi tiến trình chết cũng cần đối soát trước khi gửi lại.
 - Đại lý: phân trang và xoay khóa đã hợp nhất, hợp đồng tĩnh tại docs/reseller-openapi.yaml.
+
+- CanBoSo: đã thêm adapter POST cho sản phẩm account thông thường theo Swagger, có Idempotency-Key, kiểm tra phản hồi và trạng thái cần đối soát. Mặc định khóa. Đã kiểm thử HTTP giả lập, chưa nối worker hoặc gọi POST thật.
