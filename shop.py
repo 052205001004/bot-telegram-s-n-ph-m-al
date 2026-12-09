@@ -137,6 +137,7 @@ def main():
     from care import CustomerCare, customer_reply
     from supplier import CatalogError, fetch_products
     from catalog_snapshot import CatalogSnapshot
+    from background import background
 
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST", "LIVE_PURCHASE"):
@@ -204,7 +205,7 @@ def main():
             headers={"Content-Type": "application/json"}
         )
         try:
-            with urlopen(request, timeout=40) as response:
+            with urlopen(request, timeout=5 if method == "answerPreCheckoutQuery" else 40) as response:
                 data = json.load(response)
         except OSError:
             raise OSError("Không thể gọi Telegram Bot API.") from None
@@ -214,61 +215,61 @@ def main():
 
     offset = 0
     allowed = ["message", "pre_checkout_query"] if sandbox else ["message"]
-    while True:
-        if sandbox:
-            sandbox.work(call)
-        for update in call("getUpdates", offset=offset, timeout=2 if sandbox else 25,
-                           allowed_updates=allowed):
-            offset = update["update_id"] + 1
-            if sandbox:
-                try:
-                    if sandbox.handle(update, call):
+    with background(sandbox, call, refresh=live_sales):
+        while True:
+            for update in call("getUpdates", offset=offset, timeout=2 if sandbox else 25,
+                               allowed_updates=allowed):
+                offset = update["update_id"] + 1
+                if sandbox:
+                    try:
+                        if sandbox.handle(update, call):
+                            continue
+                    except ValueError:
+                        # Persist the invalid event for review without logging payment identifiers.
+                        with closing(shop.connect()) as db, db:
+                            db.execute(
+                                "CREATE TABLE IF NOT EXISTS rejected_test_updates (id INTEGER PRIMARY KEY)"
+                            )
+                            db.execute(
+                                "INSERT OR IGNORE INTO rejected_test_updates VALUES (?)",
+                                (update["update_id"],),
+                            )
                         continue
-                except ValueError:
-                    # Persist the invalid event for review without logging payment identifiers.
-                    with closing(shop.connect()) as db, db:
-                        db.execute(
-                            "CREATE TABLE IF NOT EXISTS rejected_test_updates (id INTEGER PRIMARY KEY)"
-                        )
-                        db.execute(
-                            "INSERT OR IGNORE INTO rejected_test_updates VALUES (?)",
-                            (update["update_id"],),
-                        )
+                message = update.get("message", {})
+                chat = message.get("chat", {})
+                if chat.get("type") != "private" or not message.get("text"):
                     continue
-            message = update.get("message", {})
-            chat = message.get("chat", {})
-            if chat.get("type") != "private" or not message.get("text"):
-                continue
-            owner = message["from"]["id"]
-            args = message["text"].split()
-            try:
-                if mode == "LIVE_READ_ONLY" and args and args[0] in ("/buy", "/pay"):
-                    answer = "Giao dịch đang khóa. Bạn có thể xem danh mục."
-                elif live_catalog is not None and args and (
-                    args[0] in ("/catalog", "/search") or args == ["Danh", "mục"]
-                ):
-                    page = int(args[1]) if args[0] == "/catalog" and len(args) == 2 else 1
-                    query = " ".join(args[1:]) if args[0] == "/search" else ""
-                    answer = live_catalog.show(lambda: fetch_products(supplier_key), price, page, query, checkout=live_sales)
-                else:
-                    if args == ["/start"]:
-                        care.register(owner)
-                    answer = customer_reply(care, owner, args)
-                    if answer is None and restock is not None:
-                        answer = restock_reply(restock, owner, args)
-                    if answer is None:
-                        answer = mock_reply(shop, owner, args, mode)
-            except (ValueError, CatalogError) as error:
-                answer = str(error)
-            call(
-                "sendMessage", chat_id=chat["id"], text=answer,
-                reply_markup={"keyboard": [
-                    [{"text": "Danh mục"}, {"text": "Đơn của tôi"}],
-                    [{"text": "Hỗ trợ"}, {"text": "Bảo hành"}],
-                    [{"text": "Tài khoản"}] + ([{"text": "Thông báo"}] if restock else [])
-                ],
-                              "resize_keyboard": True}
-            )
+                owner = message["from"]["id"]
+                args = message["text"].split()
+                try:
+                    if mode == "LIVE_READ_ONLY" and args and args[0] in ("/buy", "/pay"):
+                        answer = "Giao dịch đang khóa. Bạn có thể xem danh mục."
+                    elif live_catalog is not None and args and (
+                        args[0] in ("/catalog", "/search") or args == ["Danh", "mục"]
+                    ):
+                        page = int(args[1]) if args[0] == "/catalog" and len(args) == 2 else 1
+                        query = " ".join(args[1:]) if args[0] == "/search" else ""
+                        fetch_catalog = None if live_sales else lambda: fetch_products(supplier_key)
+                        answer = live_catalog.show(fetch_catalog, price, page, query, checkout=live_sales)
+                    else:
+                        if args == ["/start"]:
+                            care.register(owner)
+                        answer = customer_reply(care, owner, args)
+                        if answer is None and restock is not None:
+                            answer = restock_reply(restock, owner, args)
+                        if answer is None:
+                            answer = mock_reply(shop, owner, args, mode)
+                except (ValueError, CatalogError) as error:
+                    answer = str(error)
+                call(
+                    "sendMessage", chat_id=chat["id"], text=answer,
+                    reply_markup={"keyboard": [
+                        [{"text": "Danh mục"}, {"text": "Đơn của tôi"}],
+                        [{"text": "Hỗ trợ"}, {"text": "Bảo hành"}],
+                        [{"text": "Tài khoản"}] + ([{"text": "Thông báo"}] if restock else [])
+                    ],
+                                  "resize_keyboard": True}
+                )
 
 
 def mock_reply(shop, owner, args, mode):

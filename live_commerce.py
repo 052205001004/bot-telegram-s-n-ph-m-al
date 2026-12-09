@@ -5,7 +5,6 @@ from fulfillment import Fulfillment
 from refunds import Refunds
 from stars import Stars
 from stars_sandbox import StarsSandbox
-from supplier import CatalogError
 from supplier_checkout import SupplierCheckout
 
 
@@ -24,10 +23,9 @@ class LiveCommerce(StarsSandbox):
         )
 
     def create_invoice(self, owner, product, quantity):
-        try:
-            self.refresh()
-        except CatalogError:
-            raise ValueError("Không xác minh được danh mục CanBoSo hiện tại.") from None
+        fetched, _ = self.catalog.read()
+        if fetched is None or not 0 <= self.clock() - fetched < 15:
+            raise ValueError("Danh mục đang cập nhật. Hãy thử lại sau.")
         return self.checkout.quote(owner, product, quantity)
 
     def refresh(self):

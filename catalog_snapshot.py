@@ -56,7 +56,11 @@ class CatalogSnapshot:
         fetched_at, items = self.read()
         now = clock()
         stale = False
-        if fetched_at is None or not 0 <= now - fetched_at < 60:
+        if fetch is None:
+            if fetched_at is None:
+                raise CatalogError("Danh mục đang cập nhật.")
+            stale = not 0 <= now - fetched_at < 15
+        elif fetched_at is None or not 0 <= now - fetched_at < 60:
             try:
                 self.store(fetch(), now)
             except CatalogError:
