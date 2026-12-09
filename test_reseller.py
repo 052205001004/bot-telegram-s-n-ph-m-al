@@ -67,3 +67,16 @@ class ResellerTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_rotation_preserves_orders_and_limit(self):
+        self.api.authenticate("Bearer " + self.token)
+        first = self.api.checkout(self.id, "old-order", 1, 1)
+        second = self.api.checkout(self.id, "new-order", 1, 1)
+        replacement = self.api.rotate(self.id)
+        with self.assertRaises(ApiError):
+            self.api.authenticate("Bearer " + self.token)
+        self.assertEqual(self.api.authenticate("Bearer " + replacement), self.id)
+        self.assertEqual(self.api.lookup(self.id, limit=1), [second])
+        self.assertEqual(self.api.lookup(self.id, limit=1, offset=1), [first])
+        self.api.revoke(self.id)
+        self.assertIsNone(self.api.rotate(self.id))

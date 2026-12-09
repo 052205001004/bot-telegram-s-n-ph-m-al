@@ -7,6 +7,7 @@ import secrets
 import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from shop import Shop, price
@@ -56,6 +57,15 @@ class Resellers:
         with closing(self.shop.connect()) as db, db:
             return bool(db.execute("UPDATE reseller_keys SET revoked=1 WHERE id=?", (key_id,)).rowcount)
 
+    def rotate(self, key_id):
+        token = secrets.token_urlsafe(32)
+        with closing(self.shop.connect()) as db, db:
+            updated = db.execute(
+                "UPDATE reseller_keys SET hash=? WHERE id=? AND revoked=0",
+                (digest(token), key_id)
+            )
+            return token if updated.rowcount else None
+
     def authenticate(self, authorization):
         if not authorization.startswith("Bearer "):
             raise ApiError(401, "Yêu cầu khóa đại lý.")
@@ -76,11 +86,19 @@ class Resellers:
             )
             return row["id"]
 
-    def products(self):
+    def products(self, limit=100, offset=0):
         return [
             {"id": row["id"], "name": row["name"], "stock": row["stock"], "price_vnd": price(row["cost"])}
-            for row in self.shop.catalog()
+            for row in self.shop.catalog()[offset:offset + limit]
         ]
+
+    def product(self, product_id):
+        with closing(self.shop.connect()) as db:
+            row = db.execute("SELECT * FROM products WHERE CAST(id AS TEXT)=?", (product_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "Không tìm thấy sản phẩm.")
+        return {"id": row["id"], "name": row["name"], "stock": row["stock"],
+                "price_vnd": price(row["cost"])}
 
     def checkout(self, key_id, request_key, product, qty):
         if not 8 <= len(request_key) <= 128:
@@ -110,12 +128,12 @@ class Resellers:
             )
             return self.summary(db.execute("SELECT * FROM orders WHERE id=?", (order,)).fetchone())
 
-    def lookup(self, key_id, order=None):
+    def lookup(self, key_id, order=None, limit=100, offset=0):
         with closing(self.shop.connect()) as db:
             if order is None:
                 rows = db.execute(
                     "SELECT o.* FROM reseller_checkouts c JOIN orders o ON c.order_id=o.id "
-                    "WHERE c.reseller_id=? ORDER BY o.rowid DESC LIMIT 100", (key_id,)
+                    "WHERE c.reseller_id=? ORDER BY o.rowid DESC LIMIT ? OFFSET ?", (key_id, limit, offset)
                 )
                 return [self.summary(row) for row in rows]
             row = db.execute(
@@ -143,17 +161,20 @@ def handler_for(api, mode="MOCK"):
         def dispatch(self, post):
             try:
                 key_id = api.authenticate(self.headers.get("Authorization", ""))
-                path = self.path.partition("?")[0]
+                url = urlsplit(self.path)
+                path = url.path
+                filters = parse_qs(url.query, max_num_fields=8)
+                limit = int(filters.get("limit", ["100"])[0])
+                offset = int(filters.get("offset", ["0"])[0])
+                if not 1 <= limit <= 100 or not 0 <= offset < 2**63:
+                    raise ValueError
                 status = 200
                 if not post and path == "/api/v1/products":
-                    result = api.products()
+                    result = api.products(limit, offset)
                 elif not post and path.startswith("/api/v1/products/"):
-                    ident = path.rsplit("/", 1)[-1]
-                    result = next((p for p in api.products() if str(p["id"]) == ident), None)
-                    if result is None:
-                        raise ApiError(404, "Không tìm thấy sản phẩm.")
+                    result = api.product(path.rsplit("/", 1)[-1])
                 elif not post and path == "/api/v1/orders":
-                    result = api.lookup(key_id)
+                    result = api.lookup(key_id, limit=limit, offset=offset)
                 elif not post and path.startswith("/api/v1/orders/"):
                     result = api.lookup(key_id, path.rsplit("/", 1)[-1])
                 elif post and path == "/api/v1/orders":
@@ -191,6 +212,7 @@ def main():
     commands.add_parser("serve").add_argument("--port", type=int, default=8081)
     commands.add_parser("issue").add_argument("label")
     commands.add_parser("revoke").add_argument("id", type=int)
+    commands.add_parser("rotate").add_argument("id", type=int)
     args = parser.parse_args()
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode != "MOCK":
@@ -198,6 +220,11 @@ def main():
     api = Resellers(Shop(os.getenv("SHOP_DB", "shop.sqlite")))
     if args.command == "issue":
         print(json.dumps(dict(zip(("id", "token"), api.issue(args.label)))))
+    elif args.command == "rotate":
+        token = api.rotate(args.id)
+        if token is None:
+            raise SystemExit("Không tìm thấy khóa đang hoạt động.")
+        print(json.dumps({"id": args.id, "token": token}))
     elif args.command == "revoke":
         if not api.revoke(args.id):
             raise SystemExit("Không tìm thấy khóa.")
