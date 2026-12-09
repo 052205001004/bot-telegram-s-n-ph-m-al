@@ -93,6 +93,7 @@ def main():
     import json
     from urllib.request import Request, urlopen
 
+    from care import CustomerCare, customer_reply
     from supplier import CatalogError, fetch_catalog, render_catalog
 
     mode = os.getenv("SHOP_MODE", "MOCK")
@@ -106,6 +107,7 @@ def main():
         raise SystemExit("Cần đặt BOT_TOKEN để chạy Telegram.")
     shop = Shop(os.getenv("SHOP_DB", "shop.sqlite"))
     shop.seed()
+    care = CustomerCare(shop)
 
     def call(method, **payload):
         request = Request(
@@ -142,12 +144,20 @@ def main():
                     query = " ".join(args[1:]) if args[0] == "/search" else ""
                     answer = render_catalog(fetch_catalog(supplier_key), price, page, query)
                 else:
-                    answer = mock_reply(shop, owner, args, mode)
+                    if args == ["/start"]:
+                        care.register(owner)
+                    answer = customer_reply(care, owner, args)
+                    if answer is None:
+                        answer = mock_reply(shop, owner, args, mode)
             except (ValueError, CatalogError) as error:
                 answer = str(error)
             call(
                 "sendMessage", chat_id=chat["id"], text=answer,
-                reply_markup={"keyboard": [[{"text": "Danh mục"}, {"text": "Đơn của tôi"}]],
+                reply_markup={"keyboard": [
+                    [{"text": "Danh mục"}, {"text": "Đơn của tôi"}],
+                    [{"text": "Hỗ trợ"}, {"text": "Bảo hành"}],
+                    [{"text": "Tài khoản"}]
+                ],
                               "resize_keyboard": True}
             )
 

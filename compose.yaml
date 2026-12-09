@@ -1,0 +1,11 @@
+services:
+  bot:
+    build: .
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      CANBOSO_API_KEY: ${CANBOSO_API_KEY:-}
+      SHOP_MODE: ${SHOP_MODE:-MOCK}
+    volumes:
+      - shop-data:/data
+volumes:
+  shop-data:
