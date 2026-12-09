@@ -135,7 +135,8 @@ def main():
 
     from restock import Restock, restock_reply
     from care import CustomerCare, customer_reply
-    from supplier import CatalogError, fetch_catalog, render_catalog
+    from supplier import CatalogError, fetch_products
+    from catalog_snapshot import CatalogSnapshot
 
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST"):
@@ -153,6 +154,7 @@ def main():
     shop = Shop(db_path)
     shop.seed()
     care = CustomerCare(shop)
+    live_catalog = CatalogSnapshot(shop) if mode == "LIVE_READ_ONLY" else None
     restock = Restock(shop) if mode == "MOCK" else None
     sandbox = None
     if testing_stars:
@@ -225,7 +227,7 @@ def main():
                 ):
                     page = int(args[1]) if args[0] == "/catalog" and len(args) == 2 else 1
                     query = " ".join(args[1:]) if args[0] == "/search" else ""
-                    answer = render_catalog(fetch_catalog(supplier_key), price, page, query)
+                    answer = live_catalog.show(lambda: fetch_products(supplier_key), price, page, query)
                 else:
                     if args == ["/start"]:
                         care.register(owner)

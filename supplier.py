@@ -1,5 +1,6 @@
 """CanBoSo Telegram buyer catalog. Only the documented GET is exposed."""
 import json
+from dataclasses import dataclass
 from decimal import Decimal
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -15,7 +16,16 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def parse_catalog(data):
+@dataclass(frozen=True)
+class SupplierProduct:
+    sku: str
+    name: str
+    cost: int
+    stock: int | None
+    kind: str | None
+
+
+def parse_products(data):
     try:
         if data["success"] is not True or data["walletCurrency"] != "VND":
             raise ValueError
@@ -34,21 +44,32 @@ def parse_catalog(data):
                     or (stock is not None and (type(stock) is not int or stock < 0))):
                 raise ValueError
             seen.add(ident)
-            products.append((name.strip(), int(cost), stock))
+            kind = item.get("productType")
+            if kind is not None and kind not in ("account", "slot", "upgrade_account"):
+                raise ValueError
+            products.append(SupplierProduct(ident, name.strip(), int(cost), stock, kind))
         return products
     except (KeyError, TypeError, AttributeError, ValueError, ArithmeticError):
         raise CatalogError("Danh mục nhà cung cấp không đúng định dạng VND.") from None
 
 
-def fetch_catalog(key):
+def parse_catalog(data):
+    return [(p.name, p.cost, p.stock) for p in parse_products(data)]
+
+
+def fetch_products(key):
     url = "https://canboso.com/api/v2/telegram-buyer/products?" + urlencode({"key": key})
     try:
         with build_opener(NoRedirect()).open(url, timeout=10) as response:
-            return parse_catalog(json.load(response, parse_float=Decimal))
+            return parse_products(json.load(response, parse_float=Decimal))
     except HTTPError as error:
         raise CatalogError(f"CanBoSo trả về HTTP {error.code}.") from None
     except (URLError, TimeoutError, ValueError):
         raise CatalogError("Không đọc được danh mục CanBoSo.") from None
+
+
+def fetch_catalog(key):
+    return [(p.name, p.cost, p.stock) for p in fetch_products(key)]
 
 
 def render_catalog(products, price, page=1, query=""):

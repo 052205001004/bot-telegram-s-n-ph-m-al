@@ -51,3 +51,5 @@
 - Đã thêm hoàn tiền sandbox có quyền admin và chặn worker theo transaction. Kiểm thử refund trùng, timeout và cạnh tranh với giao hàng. Chưa kiểm thử API qua mạng hoặc làm màn hình đối soát hoàn tiền.
 
 - Đối soát hoàn tiền: STARS_TEST nhận refunded_payment trong chat riêng, đối chiếu người mua, payload, XTR, số tiền và mã giao dịch. Sự kiện lặp không gửi yêu cầu refund lần nữa. Đơn đã hoàn bị chặn nếu còn chờ mua hoặc gửi. Sự kiện bên ngoài đến sau khi worker đã bắt đầu gọi mạng cần đối soát riêng.
+
+- LIVE_READ_ONLY lưu ảnh chụp CanBoSo theo SKU, giữ ID khi sản phẩm quay lại, làm mới theo yêu cầu với cache 60 giây và ghi rõ dữ liệu cũ khi lỗi. Đã kiểm thử bằng fixture, chưa GET có xác thực và chưa dùng SKU trong checkout live.
