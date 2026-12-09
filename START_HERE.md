@@ -25,3 +25,6 @@ Tạo môi trường Python bằng `python -m venv .venv`, sau đó chạy ` .ve
 Trong STARS_TEST, /orders hiển thị lịch sử XTR và trạng thái gửi của khách. Nếu đơn dừng ở SENDING hoặc NEEDS_REVIEW, dừng bot để không có người gửi cạnh tranh, đối chiếu chat thử nghiệm rồi dùng `python review_delivery.py <mã đơn> confirm-sent "<tham chiếu>"` nếu đã giao. Chỉ dùng `retry` sau khi xác minh chưa giao. Ghi tham chiếu ngắn, tránh nội dung giao hàng hoặc thông tin xác thực.
 
 Trong STARS_TEST, có thể cấu hình `STARS_TEST_ADMIN_IDS` bằng danh sách ID Telegram thử nghiệm, phân cách bằng dấu phẩy. Lệnh `/refund <mã đơn> <lý do>` dành cho admin và chỉ áp dụng trước khi worker bắt đầu mua hoặc giao. Nếu kết quả không rõ, đơn được giữ để đối soát. Không tự gọi lại.
+
+## Đối soát CanBoSo
+Sau khi có cấu hình live hợp lệ, `python review_purchase.py <mã đơn BWD>` đọc trạng thái theo mã CanBoSo đã lưu và ghi nhật ký. API tra cứu không trả dữ liệu giao. Đơn timeout chưa có mã CanBoSo cần đối chiếu thủ công với nhà cung cấp, không mua lại chỉ vì thiếu mã.

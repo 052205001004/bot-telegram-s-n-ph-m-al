@@ -59,3 +59,18 @@ class FulfillmentTests(unittest.TestCase):
             lambda *args: self.fail("Unsafe retry")
         ))
         self.assertFalse(self.stars.deliver_one(Mock()))
+
+    def test_known_purchase_reconciliation_does_not_enqueue_delivery(self):
+        from purchase import OrderObservation
+
+        self.flow.bind(12, self.order, "sku")
+        self.stars.precheckout(12, self.event)
+        self.stars.paid(12, self.event)
+        buy = Mock(return_value=PurchaseResult("S1", "PENDING"))
+        self.assertEqual(self.flow.process_one(buy), "NEEDS_REVIEW")
+        lookup = Mock(return_value=OrderObservation("S1", "completed", 1))
+        self.assertEqual(self.flow.reconcile(self.order, lookup).status, "completed")
+        lookup.assert_called_once_with("S1")
+        self.assertFalse(self.stars.deliver_one(Mock()))
+        self.assertIsNone(self.flow.process_one(buy))
+        buy.assert_called_once()

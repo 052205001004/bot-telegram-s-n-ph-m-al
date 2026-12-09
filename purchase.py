@@ -84,3 +84,39 @@ class CanBoSoPurchase:
         except (URLError, OSError, ValueError):
             raise PurchaseNeedsReview("Chưa xác định kết quả mua CanBoSo. Cần đối soát.") from None
         return parse_purchase(data, product_id, quantity)
+
+@dataclass(frozen=True)
+class OrderObservation:
+    code: str
+    status: str
+    quantity: int
+
+
+def lookup_order(key, code, *, opener=None):
+    """Read the supplier's exact order record without exposing delivery data."""
+    from urllib.parse import urlencode
+
+    if not key or not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", code):
+        raise ValueError("Thiếu khóa hoặc mã đơn CanBoSo không hợp lệ.")
+    url = "https://canboso.com/api/v2/telegram-buyer/orders?" + urlencode({"orderCode": code})
+    request = Request(url, headers={"x-buyer-key": key}, method="GET")
+    try:
+        with (opener or build_opener(NoRedirect())).open(request, timeout=10) as reply:
+            raw = reply.read(131073)
+            if len(raw) > 131072:
+                raise ValueError
+            data = json.loads(raw)
+        items = data["orders"]
+        if data["success"] is not True or not isinstance(items, list) or len(items) != 1:
+            raise ValueError
+        item = items[0]
+        status, quantity, found = item["status"], item["quantity"], item["orderCode"]
+        if (not isinstance(found, str) or found.casefold() != code.casefold()
+                or not isinstance(status, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", status)
+                or type(quantity) is not int or quantity < 1):
+            raise ValueError
+        return OrderObservation(found, status, quantity)
+    except HTTPError as error:
+        raise PurchaseNeedsReview(f"Không xác minh được đơn CanBoSo (HTTP {error.code}).") from None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise PurchaseNeedsReview("Không xác minh được đơn CanBoSo.") from None

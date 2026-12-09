@@ -59,3 +59,5 @@
 - Đã nối đường chạy LIVE_PURCHASE với CanBoSo, Stars và worker. Mặc định khóa bằng BWD_ENABLE_LIVE_PURCHASE=0. Chưa kích hoạt. Giá VND/Star cấu hình riêng, DB live riêng và cần khóa mã hóa riêng. Pre-checkout từ chối nếu snapshot cũ từ 15 giây trở lên. Chưa có đồng bộ nền và đối soát mua CanBoSo.
 
 - LIVE_PURCHASE làm mới danh mục và xử lý giao hàng trên hai luồng nền riêng. Polling không gọi CanBoSo khi xem hoặc tạo hóa đơn; snapshot quá hạn chặn tạo hóa đơn và pre-checkout. Lỗi refresh thử lại sau 60 giây. Chưa kiểm thử giới hạn API trên dịch vụ thật.
+
+- Đối soát CanBoSo đã có GET chính xác theo mã đã lưu và nhật ký trạng thái, không phát sinh mua/giao. Đơn chưa biết mã nhà cung cấp vẫn cần đối chiếu thủ công. Fixture đạt, chưa gọi API có xác thực thật.

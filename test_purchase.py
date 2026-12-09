@@ -46,3 +46,16 @@ class PurchaseTests(unittest.TestCase):
         self.opener.open.return_value = io.BytesIO(json.dumps(self.example).encode())
         with self.assertRaises(PurchaseNeedsReview):
             client.buy("sku", 1, "order-123")
+
+    def test_exact_lookup_uses_read_only_header(self):
+        from purchase import lookup_order
+
+        self.opener.open.return_value = io.BytesIO(json.dumps({
+            "success": True, "orders": [{"orderCode": "ORDER42", "status": "paid", "quantity": 1}]
+        }).encode())
+        result = lookup_order("fixture", "ORDER42", opener=self.opener)
+        request = self.opener.open.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertTrue(request.full_url.endswith("?orderCode=ORDER42"))
+        self.assertEqual(request.get_header("X-buyer-key"), "fixture")
+        self.assertEqual(result.status, "paid")

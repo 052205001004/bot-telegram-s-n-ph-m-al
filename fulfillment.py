@@ -17,7 +17,13 @@ class Fulfillment:
                     CHECK(state IN ('WAITING_PAYMENT','PURCHASING','READY','NEEDS_REVIEW')),
                 supplier_order TEXT
             )""",
-        ),))
+        ), (
+            """CREATE TABLE supplier_observations (
+                id INTEGER PRIMARY KEY, order_id TEXT NOT NULL REFERENCES supplier_jobs(order_id),
+                supplier_order TEXT NOT NULL, status TEXT NOT NULL,
+                checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+        )))
 
     def bind(self, owner, order, sku):
         if not isinstance(sku, str) or not sku.strip() or len(sku) > 128:
@@ -82,3 +88,23 @@ class Fulfillment:
                 (state, code, order),
             )
             return state
+
+    def reconcile(self, order, lookup):
+        with closing(self.shop.connect()) as db:
+            job = db.execute(
+                "SELECT s.supplier_order, o.qty FROM supplier_jobs s "
+                "JOIN orders o ON o.id=s.order_id WHERE s.order_id=? AND s.state='NEEDS_REVIEW'",
+                (order,),
+            ).fetchone()
+        if job is None or not job["supplier_order"]:
+            raise ValueError("Chỉ đối soát được đơn cần xem lại và đã có mã CanBoSo.")
+        observation = lookup(job["supplier_order"])
+        if (observation.code.casefold() != job["supplier_order"].casefold()
+                or observation.quantity != job["qty"]):
+            raise ValueError("Thông tin đối soát không khớp đơn.")
+        with closing(self.shop.connect()) as db, db:
+            db.execute(
+                "INSERT INTO supplier_observations(order_id, supplier_order, status) VALUES (?,?,?)",
+                (order, observation.code, observation.status),
+            )
+        return observation
