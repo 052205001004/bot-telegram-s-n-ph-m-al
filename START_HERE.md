@@ -10,3 +10,8 @@ Với Docker, sao chép .env.example thành .env, điền cấu hình local rồ
 
 ## Worker giả lập
 Chạy `python worker.py` trong chế độ MOCK để tiếp tục các đơn đã xác nhận được lưu trong SQLite. Worker và bot phải dùng cùng SHOP_DB. Lệnh /pay vẫn trả mã ngay khi xử lý thành công. Xác nhận lại hoặc chạy lại worker dùng mã cũ và không trừ kho lần nữa.
+
+## Quản trị và API local
+- Web quản trị: đặt ADMIN_PASSWORD, chạy `python admin_web.py` và mở http://127.0.0.1:8765/ bằng tài khoản admin.
+- API đại lý mock: chạy `python reseller.py issue <label>` để tạo khóa, sau đó `python reseller.py serve` trên http://127.0.0.1:8081. Dùng cùng SHOP_DB với bot. POST tạo đơn chờ xử lý.
+- Trong bot MOCK, menu Thông báo mở hộp thư nhập hàng theo đăng ký.

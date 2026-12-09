@@ -133,6 +133,7 @@ def main():
     import json
     from urllib.request import Request, urlopen
 
+    from restock import Restock, restock_reply
     from care import CustomerCare, customer_reply
     from supplier import CatalogError, fetch_catalog, render_catalog
 
@@ -148,6 +149,7 @@ def main():
     shop = Shop(os.getenv("SHOP_DB", "shop.sqlite"))
     shop.seed()
     care = CustomerCare(shop)
+    restock = Restock(shop) if mode == 'MOCK' else None
 
     def call(method, **payload):
         request = Request(
@@ -187,6 +189,8 @@ def main():
                     if args == ["/start"]:
                         care.register(owner)
                     answer = customer_reply(care, owner, args)
+                    if answer is None and restock is not None:
+                        answer = restock_reply(restock, owner, args)
                     if answer is None:
                         answer = mock_reply(shop, owner, args, mode)
             except (ValueError, CatalogError) as error:
@@ -196,7 +200,7 @@ def main():
                 reply_markup={"keyboard": [
                     [{"text": "Danh mục"}, {"text": "Đơn của tôi"}],
                     [{"text": "Hỗ trợ"}, {"text": "Bảo hành"}],
-                    [{"text": "Tài khoản"}]
+                    [{"text": "Tài khoản"}] + ([{"text": "Thông báo"}] if restock else [])
                 ],
                               "resize_keyboard": True}
             )

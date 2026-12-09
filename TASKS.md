@@ -29,3 +29,8 @@
 - Đang chạy Goal Mode. Tiêu chí đầy đủ trong GOAL.md.
 - Migration cho schema shop đã có phiên bản và rollback. Cần nối các schema bổ sung.
 - Nhánh song song: API đại lý, quản trị, thông báo tồn kho. Luồng chính tiếp tục Stars và hàng đợi giao.
+
+- Admin web local và đóng ticket đã kiểm thử, chưa có Telegram admin hoặc quản lý giá/sản phẩm.
+- API đại lý mock local có xác thực, thu hồi khóa, giới hạn lượt và idempotency. Còn OpenAPI, phân trang và kiểm thử live.
+- Thông báo nhập hàng mock đã có đăng ký, hộp thư bền vững và chống trùng. Chưa có gửi chủ động qua Telegram.
+- Tiếp theo: Stars, hàng đợi gửi Telegram, CanBoSo purchase và quan sát bot tham chiếu. SOURCE_CODE_COMPLETE = FALSE.
