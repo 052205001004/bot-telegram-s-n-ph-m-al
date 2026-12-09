@@ -8,3 +8,4 @@
 - 2026-12-10 (Asia/Bangkok). Nối ledger Stars với purchase adapter và hàng đợi bằng fulfillment.py. 25 kiểm thử đạt. Có kiểm thử quyền gắn SKU, chưa thanh toán, worker cạnh tranh, timeout không lặp và giao tới đúng owner. Tiếp theo: luồng bot, đối soát, bảo vệ dữ liệu giao và xác minh catalog. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Mã hóa payload hàng đợi Stars bằng AES-GCM. Thêm phụ thuộc vào CI/Docker và kiểm thử sai khóa. 26/26 bài đạt, Compose config đạt. Tiếp theo: nối đường chạy bot và reconciliation. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Nối Stars vào đường chạy sandbox riêng và thêm kiểm thử cập nhật qua invoice, pre-checkout, payment lặp, worker khởi động lại và gửi một lần. 27/27 đạt. SOURCE_CODE_COMPLETE = FALSE.
+- 2026-12-10 (Asia/Bangkok). Lịch sử Stars theo chủ đơn và đối soát gửi thủ công. 28 bài kiểm thử đạt. SOURCE_CODE_COMPLETE = FALSE.

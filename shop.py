@@ -178,9 +178,9 @@ def main():
             with urlopen(request, timeout=40) as response:
                 data = json.load(response)
         except OSError:
-            raise SystemExit("Không thể gọi Telegram Bot API.") from None
+            raise OSError("Không thể gọi Telegram Bot API.") from None
         if not data.get("ok"):
-            raise SystemExit("Telegram Bot API từ chối yêu cầu.")
+            raise OSError("Telegram Bot API từ chối yêu cầu.")
         return data["result"]
 
     offset = 0

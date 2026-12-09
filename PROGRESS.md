@@ -45,3 +45,5 @@
 - Queue Stars lưu payload AES-GCM theo mã đơn, chuyển dữ liệu cũ sang dạng mã hóa khi khởi tạo và xóa payload khi gửi thành công. Sai khóa hoặc lỗi gửi đưa job vào NEEDS_REVIEW. Các bản sao SQLite tạo trước khi mã hóa có thể còn dữ liệu cũ. Chưa nối cấu hình khóa vào bot hoặc worker chạy thật.
 
 - STARS_TEST: polling endpoint test riêng của Telegram, hóa đơn XTR và adapter demo. Kiểm thử update-to-delivery bằng transport giả lập, chưa xác minh mạng Telegram test. Production purchase vẫn chưa nối. Còn đối soát, hoàn tiền và lịch sử trạng thái Stars cho khách.
+
+- Stars sandbox có lịch sử XTR theo chủ đơn và lệnh đối soát local có nhật ký. Lỗi Telegram được hàng đợi bắt để ghi NEEDS_REVIEW. Còn hoàn tiền, đối soát mua nhà cung cấp và cấu hình live.

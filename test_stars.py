@@ -76,3 +76,21 @@ class StarsTests(unittest.TestCase):
             self.assertEqual(
                 db.execute("SELECT state FROM stars_jobs").fetchone()[0], "NEEDS_REVIEW",
             )
+
+    def test_history_is_owner_scoped_and_review_allows_explicit_retry(self):
+        self.assertEqual(self.stars.history(13), [])
+        self.assertEqual(self.stars.history(12)[0]["state"], "WAITING_PAYMENT")
+        self.stars.precheckout(12, self.query)
+        self.stars.paid(12, self.query)
+        self.stars.prepare_delivery(self.order, "fixture-content")
+
+        def failure(*args, **kwargs):
+            raise OSError
+
+        self.assertFalse(self.stars.deliver_one(failure))
+        self.assertEqual(self.stars.history(12)[0]["state"], "NEEDS_REVIEW")
+        self.assertEqual(self.stars.review_delivery(self.order, "retry", "Sandbox chat checked"), "READY")
+        self.assertTrue(self.stars.deliver_one(lambda *a, **kw: None))
+        self.assertEqual(self.stars.history(12)[0]["state"], "SENT")
+        with self.assertRaises(ValueError):
+            self.stars.review_delivery(self.order, "retry", "Sandbox chat checked")

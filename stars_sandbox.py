@@ -18,12 +18,26 @@ class StarsSandbox:
             return True
         message = update.get("message", {})
         args = message.get("text", "").split()
-        if not args or args[0] not in ("/buy", "/pay"):
+        if not args or args[0] not in ("/buy", "/pay", "/orders", "Đơn"):
             return False
         chat = message.get("chat", {})
         if chat.get("type") != "private" or chat.get("id") != message.get("from", {}).get("id"):
             return True
         owner = chat["id"]
+        if args in (["/orders"], ["Đơn", "của", "tôi"]):
+            labels = {
+                "WAITING_PAYMENT": "Chờ thanh toán", "QUEUED": "Đã thanh toán",
+                "READY": "Chờ gửi", "SENDING": "Đang gửi", "SENT": "Đã gửi",
+                "NEEDS_REVIEW": "Chờ đối soát",
+            }
+            lines = [
+                f"{row['order_id']} · {row['amount']} XTR · {labels[row['state']]}"
+                for row in self.stars.history(owner)
+            ]
+            call("sendMessage", chat_id=owner, text="\n".join(lines) or "Chưa có đơn Stars.")
+            return True
+        if args[0] == "Đơn":
+            return False
         try:
             if args[0] == "/pay" or len(args) != 3:
                 raise ValueError("Dùng /buy <mã> <số lượng> để tạo hóa đơn Stars thử nghiệm.")

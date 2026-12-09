@@ -25,7 +25,15 @@ class Stars:
                     CHECK(state IN ('QUEUED','READY','SENDING','SENT','NEEDS_REVIEW')),
                 body TEXT
             )""",
-        ), ("ALTER TABLE stars_jobs ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0",)))
+        ), ("ALTER TABLE stars_jobs ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0",), (
+            """CREATE TABLE delivery_review_log (
+                id INTEGER PRIMARY KEY,
+                order_id TEXT NOT NULL REFERENCES stars_jobs(order_id),
+                decision TEXT NOT NULL,
+                evidence TEXT NOT NULL,
+                reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+        )))
         with closing(shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             for row in db.execute(
@@ -151,6 +159,38 @@ class Stars:
         with closing(self.shop.connect()) as db, db:
             db.execute("UPDATE stars_jobs SET state='SENT', body=NULL WHERE order_id=?", (job["order_id"],))
         return True
+
+    def history(self, owner):
+        with closing(self.shop.connect()) as db:
+            return db.execute(
+                "SELECT i.order_id, i.amount, COALESCE(j.state, 'WAITING_PAYMENT') AS state "
+                "FROM stars_invoices i JOIN orders o ON o.id=i.order_id "
+                "LEFT JOIN stars_jobs j ON j.order_id=i.order_id "
+                "WHERE o.owner=? ORDER BY i.rowid DESC LIMIT 10", (owner,),
+            ).fetchall()
+
+    def review_delivery(self, order, action, evidence):
+        if action not in ("confirm-sent", "retry") or not evidence.strip() or len(evidence) > 200:
+            raise ValueError("Cần kết quả đối soát và ghi chú từ 1 đến 200 ký tự.")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT state, body FROM stars_jobs WHERE order_id=?", (order,)
+            ).fetchone()
+            if row is None or row["state"] not in ("NEEDS_REVIEW", "SENDING"):
+                raise ValueError("Đơn không ở trạng thái cần đối soát gửi.")
+            if action == "retry" and row["body"] is None:
+                raise ValueError("Không còn nội dung giao hàng.")
+            state = "SENT" if action == "confirm-sent" else "READY"
+            db.execute(
+                "UPDATE stars_jobs SET state=?, body=? WHERE order_id=?",
+                (state, None if state == "SENT" else row["body"], order),
+            )
+            db.execute(
+                "INSERT INTO delivery_review_log(order_id, decision, evidence) VALUES (?, ?, ?)",
+                (order, action, evidence.strip()),
+            )
+            return state
 
     def handle_update(self, update, call):
         query = update.get("pre_checkout_query")
