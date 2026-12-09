@@ -8,6 +8,7 @@ from schema import migrate
 class Fulfillment:
     def __init__(self, stars):
         self.shop = stars.shop
+        self.stars = stars
         migrate(self.shop.path, "fulfillment", ((
             """CREATE TABLE supplier_jobs (
                 order_id TEXT PRIMARY KEY REFERENCES stars_invoices(order_id),
@@ -70,8 +71,8 @@ class Fulfillment:
             db.execute("BEGIN IMMEDIATE")
             if body is not None:
                 updated = db.execute(
-                    "UPDATE stars_jobs SET state='READY', body=? WHERE order_id=? AND state='QUEUED'",
-                    (body, order),
+                    "UPDATE stars_jobs SET state='READY', body=?, encrypted=1 WHERE order_id=? AND state='QUEUED'",
+                    (self.stars.seal(order, body), order),
                 )
                 if updated.rowcount != 1:
                     body = None

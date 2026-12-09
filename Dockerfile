@@ -1,6 +1,8 @@
 FROM python:3.11-slim
 WORKDIR /app
-COPY shop.py care.py supplier.py schema.py worker.py restock.py ./
+COPY requirements.txt ./
+RUN python -m pip install --no-cache-dir -r requirements.txt
+COPY shop.py care.py supplier.py schema.py worker.py restock.py stars.py fulfillment.py purchase.py ./
 ENV PYTHONUNBUFFERED=1 SHOP_DB=/data/shop.sqlite
 VOLUME ["/data"]
 CMD ["python", "shop.py"]

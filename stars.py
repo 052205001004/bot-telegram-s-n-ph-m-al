@@ -1,13 +1,16 @@
 """Stars payment ledger and durable fulfillment jobs."""
 from contextlib import closing
-from secrets import token_urlsafe
+from secrets import token_bytes, token_urlsafe
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from schema import migrate
 
 
 class Stars:
-    def __init__(self, shop):
+    def __init__(self, shop, delivery_key):
         self.shop = shop
+        self.cipher = AESGCM(delivery_key)
         migrate(shop.path, "stars", ((
             """CREATE TABLE stars_invoices (
                 payload TEXT PRIMARY KEY,
@@ -22,7 +25,23 @@ class Stars:
                     CHECK(state IN ('QUEUED','READY','SENDING','SENT','NEEDS_REVIEW')),
                 body TEXT
             )""",
-        ),))
+        ), ("ALTER TABLE stars_jobs ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0",)))
+        with closing(shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            for row in db.execute(
+                "SELECT order_id, body FROM stars_jobs WHERE encrypted=0 AND body IS NOT NULL"
+            ).fetchall():
+                db.execute(
+                    "UPDATE stars_jobs SET body=?, encrypted=1 WHERE order_id=?",
+                    (self.seal(row["order_id"], row["body"]), row["order_id"]),
+                )
+
+    def seal(self, order, body):
+        nonce = token_bytes(12)
+        return nonce + self.cipher.encrypt(nonce, body.encode(), order.encode())
+
+    def open(self, order, body):
+        return self.cipher.decrypt(body[:12], body[12:], order.encode()).decode()
 
     def invoice(self, owner, order, amount):
         if type(amount) is not int or amount < 1:
@@ -106,8 +125,8 @@ class Stars:
             raise ValueError("Nội dung giao hàng không hợp lệ.")
         with closing(self.shop.connect()) as db, db:
             return db.execute(
-                "UPDATE stars_jobs SET state='READY', body=? WHERE order_id=? AND state='QUEUED'",
-                (body, order),
+                "UPDATE stars_jobs SET state='READY', body=?, encrypted=1 WHERE order_id=? AND state='QUEUED'",
+                (self.seal(order, body), order),
             ).rowcount == 1
 
     def deliver_one(self, send):
@@ -121,7 +140,8 @@ class Stars:
                 return False
             db.execute("UPDATE stars_jobs SET state='SENDING' WHERE order_id=?", (job["order_id"],))
         try:
-            send("sendMessage", chat_id=job["owner"], text=job["body"], protect_content=True)
+            body = self.open(job["order_id"], job["body"])
+            send("sendMessage", chat_id=job["owner"], text=body, protect_content=True)
         except Exception:
             with closing(self.shop.connect()) as db, db:
                 db.execute(

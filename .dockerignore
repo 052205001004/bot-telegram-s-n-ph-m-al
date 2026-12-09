@@ -6,3 +6,7 @@
 !schema.py
 !worker.py
 !restock.py
+!requirements.txt
+!stars.py
+!fulfillment.py
+!purchase.py

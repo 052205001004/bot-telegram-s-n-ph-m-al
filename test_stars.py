@@ -12,7 +12,7 @@ class StarsTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.shop = Shop(Path(folder.name) / "shop.sqlite")
         self.shop.seed()
-        self.stars = Stars(self.shop)
+        self.stars = Stars(self.shop, bytes(32))
         self.order, _ = self.shop.checkout(12, 1, 1)
         invoice = self.stars.invoice(12, self.order, 100)
         self.query = {
@@ -29,7 +29,7 @@ class StarsTests(unittest.TestCase):
             self.assertEqual(self.stars.paid(12, self.query), self.order)
         with self.assertRaises(ValueError):
             self.stars.paid(12, dict(self.query, telegram_payment_charge_id="other-charge"))
-        restarted = Stars(self.shop)
+        restarted = Stars(self.shop, bytes(32))
         self.assertTrue(restarted.prepare_delivery(self.order, "Mã thử"))
         self.assertFalse(restarted.prepare_delivery(self.order, "Mã khác"))
         sent = []
@@ -46,7 +46,7 @@ class StarsTests(unittest.TestCase):
             raise TimeoutError
 
         self.assertFalse(self.stars.deliver_one(timeout))
-        self.assertFalse(Stars(self.shop).deliver_one(lambda *a, **kw: self.fail("Unsafe retry")))
+        self.assertFalse(Stars(self.shop, bytes(32)).deliver_one(lambda *a, **kw: self.fail("Unsafe retry")))
 
     def test_telegram_update_routes(self):
         sent = []
@@ -59,3 +59,20 @@ class StarsTests(unittest.TestCase):
         update = {"message": {"from": {"id": 12}, "successful_payment": self.query}}
         self.assertTrue(self.stars.handle_update(update, call))
         self.assertTrue(self.stars.prepare_delivery(self.order, "Mã thử"))
+
+    def test_delivery_is_encrypted_and_wrong_key_cannot_send(self):
+        from contextlib import closing
+
+        self.stars.precheckout(12, self.query)
+        self.stars.paid(12, self.query)
+        self.stars.prepare_delivery(self.order, "fixture-secret")
+        with closing(self.shop.connect()) as db:
+            saved = db.execute("SELECT body, encrypted FROM stars_jobs").fetchone()
+            self.assertEqual(saved["encrypted"], 1)
+            self.assertNotIn(b"fixture-secret", saved["body"])
+        wrong_key = Stars(self.shop, b"x" * 32)
+        self.assertFalse(wrong_key.deliver_one(lambda *a, **kw: self.fail("Wrong key sent")))
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(
+                db.execute("SELECT state FROM stars_jobs").fetchone()[0], "NEEDS_REVIEW",
+            )

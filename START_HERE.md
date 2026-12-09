@@ -15,3 +15,6 @@ Chạy `python worker.py` trong chế độ MOCK để tiếp tục các đơn �
 - Web quản trị: đặt ADMIN_PASSWORD, chạy `python admin_web.py` và mở http://127.0.0.1:8765/ bằng tài khoản admin.
 - API đại lý mock: chạy `python reseller.py issue <label>` để tạo khóa, sau đó `python reseller.py serve` trên http://127.0.0.1:8081. Dùng cùng SHOP_DB với bot. POST tạo đơn chờ xử lý.
 - Trong bot MOCK, menu Thông báo mở hộp thư nhập hàng theo đăng ký.
+
+## Cài phụ thuộc cho triển khai local
+Tạo môi trường Python bằng `python -m venv .venv`, sau đó chạy ` .venv\Scripts\python.exe -m pip install -r requirements.txt` và dùng Python trong môi trường này để chạy tests. Module Stars nhận khóa mã hóa AES riêng qua constructor. Luồng chạy thật chưa được nối cấu hình khóa.
