@@ -93,6 +93,14 @@ def main():
     import json
     from urllib.request import Request, urlopen
 
+    from supplier import CatalogError, fetch_catalog, render_catalog
+
+    mode = os.getenv("SHOP_MODE", "MOCK")
+    if mode not in ("MOCK", "LIVE_READ_ONLY"):
+        raise SystemExit("SHOP_MODE chưa được hỗ trợ.")
+    supplier_key = os.getenv("CANBOSO_API_KEY")
+    if mode == "LIVE_READ_ONLY" and not supplier_key:
+        raise SystemExit("Cần đặt CANBOSO_API_KEY để đọc danh mục thật.")
     token = os.environ.get("BOT_TOKEN")
     if not token:
         raise SystemExit("Cần đặt BOT_TOKEN để chạy Telegram.")
@@ -125,32 +133,46 @@ def main():
             owner = message["from"]["id"]
             args = message["text"].split()
             try:
-                match args:
-                    case ["/catalog"] | ["Danh", "mục"]:
-                        answer = "\n".join(
-                            f'{p["id"]}. {p["name"]} · {price(p["cost"]):,} đ · còn {p["stock"]}'
-                            for p in shop.catalog()
-                        ) + "\nĐặt thử bằng /buy <mã> <số lượng>"
-                    case ["/buy", product, qty]:
-                        order, total = shop.checkout(owner, int(product), int(qty))
-                        answer = f"Đơn thử {total:,} đ\nXác nhận giả lập bằng /pay {order}"
-                    case ["/pay", order]:
-                        answer = shop.pay_mock(owner, order)
-                    case ["/orders"] | ["Đơn", "của", "tôi"]:
-                        answer = "\n".join(
-                            f'{o["id"]} · {o["total"]:,} đ · ' +
-                            ("Đã giao thử" if o["delivery"] else "Chờ xác nhận")
-                            for o in shop.orders(owner)
-                        ) or "Bạn chưa có đơn hàng."
-                    case _:
-                        answer = "BWD Auto Shop · Cửa hàng thử nghiệm\nChọn Danh mục để bắt đầu."
-            except ValueError as error:
+                if mode == "LIVE_READ_ONLY" and args and args[0] in ("/buy", "/pay"):
+                    answer = "Giao dịch đang khóa. Bạn có thể xem danh mục."
+                elif mode == "LIVE_READ_ONLY" and args and (
+                    args[0] in ("/catalog", "/search") or args == ["Danh", "mục"]
+                ):
+                    page = int(args[1]) if args[0] == "/catalog" and len(args) == 2 else 1
+                    query = " ".join(args[1:]) if args[0] == "/search" else ""
+                    answer = render_catalog(fetch_catalog(supplier_key), price, page, query)
+                else:
+                    answer = mock_reply(shop, owner, args, mode)
+            except (ValueError, CatalogError) as error:
                 answer = str(error)
             call(
                 "sendMessage", chat_id=chat["id"], text=answer,
                 reply_markup={"keyboard": [[{"text": "Danh mục"}, {"text": "Đơn của tôi"}]],
                               "resize_keyboard": True}
             )
+
+
+def mock_reply(shop, owner, args, mode):
+    match args:
+        case ["/catalog"] | ["Danh", "mục"]:
+            answer = "\n".join(
+                f'{p["id"]}. {p["name"]} · {price(p["cost"]):,} đ · còn {p["stock"]}'
+                for p in shop.catalog()
+            ) + "\nĐặt thử bằng /buy <mã> <số lượng>"
+        case ["/buy", product, qty]:
+            order, total = shop.checkout(owner, int(product), int(qty))
+            answer = f"Đơn thử {total:,} đ\nXác nhận giả lập bằng /pay {order}"
+        case ["/pay", order]:
+            answer = shop.pay_mock(owner, order)
+        case ["/orders"] | ["Đơn", "của", "tôi"]:
+            answer = "\n".join(
+                f'{o["id"]} · {o["total"]:,} đ · ' +
+                ("Đã giao thử" if o["delivery"] else "Chờ xác nhận")
+                for o in shop.orders(owner)
+            ) or "Bạn chưa có đơn hàng."
+        case _:
+            answer = ("BWD Auto Shop · Chế độ chỉ xem" if mode == "LIVE_READ_ONLY" else "BWD Auto Shop · Cửa hàng thử nghiệm") + "\nChọn Danh mục để bắt đầu."
+    return answer
 
 
 if __name__ == "__main__":
