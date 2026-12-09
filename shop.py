@@ -1,0 +1,157 @@
+import os
+import sqlite3
+from contextlib import closing
+from decimal import Decimal
+from math import ceil
+from uuid import uuid4
+
+
+def price(cost: int) -> int:
+    return ceil(max(Decimal(cost) * Decimal("1.13"), cost + 5000) / 1000) * 1000
+
+
+class Shop:
+    def __init__(self, path):
+        self.path = path
+        with closing(self.connect()) as db, db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS products (
+                    id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+                    cost INTEGER NOT NULL CHECK(cost >= 0),
+                    stock INTEGER NOT NULL CHECK(stock >= 0)
+                );
+                CREATE TABLE IF NOT EXISTS orders (
+                    id TEXT PRIMARY KEY, owner INTEGER NOT NULL,
+                    product INTEGER NOT NULL REFERENCES products(id),
+                    qty INTEGER NOT NULL CHECK(qty BETWEEN 1 AND 99),
+                    total INTEGER NOT NULL CHECK(total >= 0),
+                    delivery TEXT
+                );
+            """)
+
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        return db
+
+    def seed(self):
+        with closing(self.connect()) as db, db:
+            db.execute(
+                "INSERT OR IGNORE INTO products VALUES (1, 'Gói số thử nghiệm', 159000, 20)"
+            )
+
+    def catalog(self):
+        with closing(self.connect()) as db:
+            return db.execute("SELECT * FROM products ORDER BY id").fetchall()
+
+    def checkout(self, owner, product, qty):
+        if type(qty) is not int or not 1 <= qty <= 99:
+            raise ValueError("Số lượng phải từ 1 đến 99.")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            item = db.execute("SELECT * FROM products WHERE id=?", (product,)).fetchone()
+            if item is None or item["stock"] < qty:
+                raise ValueError("Sản phẩm không đủ hàng.")
+            order = uuid4().hex
+            amount = qty * price(item["cost"])
+            db.execute(
+                "INSERT INTO orders VALUES (?, ?, ?, ?, ?, NULL)",
+                (order, owner, product, qty, amount)
+            )
+            return order, amount
+
+    def pay_mock(self, owner, order):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM orders WHERE id=? AND owner=?", (order, owner)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Không tìm thấy đơn hàng.")
+            if row["delivery"]:
+                return row["delivery"]
+            updated = db.execute(
+                "UPDATE products SET stock=stock-? WHERE id=? AND stock>=?",
+                (row["qty"], row["product"], row["qty"])
+            )
+            if updated.rowcount != 1:
+                raise ValueError("Sản phẩm đã hết hàng.")
+            delivery = "Mã mô phỏng BWD-" + uuid4().hex.upper()
+            db.execute("UPDATE orders SET delivery=? WHERE id=?", (delivery, order))
+            return delivery
+
+    def orders(self, owner):
+        with closing(self.connect()) as db:
+            return db.execute(
+                "SELECT id, total, delivery FROM orders WHERE owner=? ORDER BY rowid DESC LIMIT 10",
+                (owner,)
+            ).fetchall()
+
+
+def main():
+    import json
+    from urllib.request import Request, urlopen
+
+    token = os.environ.get("BOT_TOKEN")
+    if not token:
+        raise SystemExit("Cần đặt BOT_TOKEN để chạy Telegram.")
+    shop = Shop(os.getenv("SHOP_DB", "shop.sqlite"))
+    shop.seed()
+
+    def call(method, **payload):
+        request = Request(
+            "https://api.telegram.org/bot" + token + "/" + method,
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"}
+        )
+        try:
+            with urlopen(request, timeout=40) as response:
+                data = json.load(response)
+        except OSError:
+            raise SystemExit("Không thể gọi Telegram Bot API.") from None
+        if not data.get("ok"):
+            raise SystemExit("Telegram Bot API từ chối yêu cầu.")
+        return data["result"]
+
+    offset = 0
+    while True:
+        for update in call("getUpdates", offset=offset, timeout=25, allowed_updates=["message"]):
+            offset = update["update_id"] + 1
+            message = update.get("message", {})
+            chat = message.get("chat", {})
+            if chat.get("type") != "private" or not message.get("text"):
+                continue
+            owner = message["from"]["id"]
+            args = message["text"].split()
+            try:
+                match args:
+                    case ["/catalog"] | ["Danh", "mục"]:
+                        answer = "\n".join(
+                            f'{p["id"]}. {p["name"]} · {price(p["cost"]):,} đ · còn {p["stock"]}'
+                            for p in shop.catalog()
+                        ) + "\nĐặt thử bằng /buy <mã> <số lượng>"
+                    case ["/buy", product, qty]:
+                        order, total = shop.checkout(owner, int(product), int(qty))
+                        answer = f"Đơn thử {total:,} đ\nXác nhận giả lập bằng /pay {order}"
+                    case ["/pay", order]:
+                        answer = shop.pay_mock(owner, order)
+                    case ["/orders"] | ["Đơn", "của", "tôi"]:
+                        answer = "\n".join(
+                            f'{o["id"]} · {o["total"]:,} đ · ' +
+                            ("Đã giao thử" if o["delivery"] else "Chờ xác nhận")
+                            for o in shop.orders(owner)
+                        ) or "Bạn chưa có đơn hàng."
+                    case _:
+                        answer = "BWD Auto Shop · Cửa hàng thử nghiệm\nChọn Danh mục để bắt đầu."
+            except ValueError as error:
+                answer = str(error)
+            call(
+                "sendMessage", chat_id=chat["id"], text=answer,
+                reply_markup={"keyboard": [[{"text": "Danh mục"}, {"text": "Đơn của tôi"}]],
+                              "resize_keyboard": True}
+            )
+
+
+if __name__ == "__main__":
+    main()
