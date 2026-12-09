@@ -52,3 +52,21 @@ class Refunds:
             return db.execute(
                 "SELECT state FROM stars_refunds WHERE order_id=?", (order,)
             ).fetchone()[0]
+
+    def reconcile_event(self, owner, event):
+        charge = event.get("telegram_payment_charge_id")
+        if not isinstance(charge, str) or not charge:
+            raise ValueError("Thiếu mã hoàn tiền Stars.")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            invoice = self.stars.lookup(db, owner, event)
+            if invoice is None or invoice["charge_id"] != charge:
+                raise ValueError("Sự kiện hoàn tiền không khớp đơn.")
+            order = invoice["order_id"]
+            db.execute(
+                "INSERT INTO stars_refunds(order_id, state, reason) "
+                "VALUES (?, 'REFUNDED', 'Telegram refunded_payment') "
+                "ON CONFLICT(order_id) DO UPDATE SET state='REFUNDED'", (order,),
+            )
+            db.execute("UPDATE stars_jobs SET body=NULL WHERE order_id=? AND state='READY'", (order,))
+            return order

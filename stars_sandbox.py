@@ -20,6 +20,13 @@ class StarsSandbox:
         if self.stars.handle_update(update, call):
             return True
         message = update.get("message", {})
+        refund = message.get("refunded_payment")
+        if refund is not None:
+            chat = message.get("chat", {})
+            if chat.get("type") != "private" or type(chat.get("id")) is not int:
+                raise ValueError("Sự kiện hoàn tiền không thuộc chat riêng.")
+            self.refunds.reconcile_event(chat["id"], refund)
+            return True
         args = message.get("text", "").split()
         if not args or args[0] not in ("/buy", "/pay", "/orders", "Đơn", "/refund"):
             return False

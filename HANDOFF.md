@@ -49,3 +49,5 @@
 - Stars sandbox có lịch sử XTR theo chủ đơn và lệnh đối soát local có nhật ký. Lỗi Telegram được hàng đợi bắt để ghi NEEDS_REVIEW. Còn hoàn tiền, đối soát mua nhà cung cấp và cấu hình live.
 
 - Đã thêm hoàn tiền sandbox có quyền admin và chặn worker theo transaction. Kiểm thử refund trùng, timeout và cạnh tranh với giao hàng. Chưa kiểm thử API qua mạng hoặc làm màn hình đối soát hoàn tiền.
+
+- Đối soát hoàn tiền: STARS_TEST nhận refunded_payment trong chat riêng, đối chiếu người mua, payload, XTR, số tiền và mã giao dịch. Sự kiện lặp không gửi yêu cầu refund lần nữa. Đơn đã hoàn bị chặn nếu còn chờ mua hoặc gửi. Sự kiện bên ngoài đến sau khi worker đã bắt đầu gọi mạng cần đối soát riêng.

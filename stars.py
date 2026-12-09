@@ -149,7 +149,7 @@ class Stars:
             db.execute("BEGIN IMMEDIATE")
             job = db.execute(
                 "SELECT j.order_id,j.body,o.owner FROM stars_jobs j JOIN orders o "
-                "ON o.id=j.order_id WHERE j.state='READY' ORDER BY j.rowid LIMIT 1"
+                "ON o.id=j.order_id WHERE j.state='READY' AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=j.order_id) ORDER BY j.rowid LIMIT 1"
             ).fetchone()
             if job is None:
                 return False
@@ -187,6 +187,10 @@ class Stars:
             ).fetchone()
             if row is None or row["state"] not in ("NEEDS_REVIEW", "SENDING"):
                 raise ValueError("Đơn không ở trạng thái cần đối soát gửi.")
+            if action == "retry" and db.execute(
+                "SELECT 1 FROM stars_refunds WHERE order_id=?", (order,)
+            ).fetchone():
+                raise ValueError("Đơn đang hoàn tiền hoặc đã hoàn tiền.")
             if action == "retry" and row["body"] is None:
                 raise ValueError("Không còn nội dung giao hàng.")
             state = "SENT" if action == "confirm-sent" else "READY"

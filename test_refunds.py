@@ -50,3 +50,35 @@ class RefundTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.refunds.request(self.order, "Test too late", call)
         call.assert_not_called()
+
+    def test_confirmed_event_resolves_timeout(self):
+        from contextlib import closing
+
+        call = Mock(side_effect=TimeoutError)
+        self.assertEqual(self.refunds.request(self.order, "Test timeout", call), "NEEDS_REVIEW")
+        with closing(self.stars.shop.connect()) as db:
+            payload = db.execute("SELECT payload FROM stars_invoices").fetchone()[0]
+        event = dict(currency="XTR", total_amount=20, invoice_payload=payload,
+                     telegram_payment_charge_id="test-charge")
+        with self.assertRaises(ValueError):
+            self.refunds.reconcile_event(8, event)
+        with self.assertRaises(ValueError):
+            self.refunds.reconcile_event(7, dict(event, total_amount=21))
+        for _ in range(2):
+            self.assertEqual(self.refunds.reconcile_event(7, event), self.order)
+        self.assertEqual(self.refunds.request(self.order, "Test replay", call), "REFUNDED")
+        call.assert_called_once()
+
+    def test_external_refund_blocks_ready_delivery(self):
+        from contextlib import closing
+
+        self.assertTrue(self.stars.prepare_delivery(self.order, "fixture"))
+        with closing(self.stars.shop.connect()) as db:
+            payload = db.execute("SELECT payload FROM stars_invoices").fetchone()[0]
+        self.refunds.reconcile_event(7, dict(
+            currency="XTR", total_amount=20, invoice_payload=payload,
+            telegram_payment_charge_id="test-charge",
+        ))
+        send = Mock()
+        self.assertFalse(self.stars.deliver_one(send))
+        send.assert_not_called()
