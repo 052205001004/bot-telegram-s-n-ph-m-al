@@ -27,6 +27,11 @@ class Shop:
                     total INTEGER NOT NULL CHECK(total >= 0),
                     delivery TEXT
                 );
+                CREATE TABLE IF NOT EXISTS mock_payments (
+                    order_id TEXT PRIMARY KEY REFERENCES orders(id),
+                    amount INTEGER NOT NULL,
+                    confirmed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
             """)
 
     def connect(self):
@@ -61,7 +66,7 @@ class Shop:
             )
             return order, amount
 
-    def pay_mock(self, owner, order):
+    def confirm_mock(self, owner, order, amount=None):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
@@ -69,17 +74,51 @@ class Shop:
             ).fetchone()
             if row is None:
                 raise ValueError("Không tìm thấy đơn hàng.")
-            if row["delivery"]:
-                return row["delivery"]
+            if amount is not None and (type(amount) is not int or amount != row["total"]):
+                raise ValueError("Số tiền xác nhận không đúng.")
+            if row["delivery"] or db.execute(
+                "SELECT 1 FROM mock_payments WHERE order_id=?", (order,)
+            ).fetchone():
+                return
             updated = db.execute(
                 "UPDATE products SET stock=stock-? WHERE id=? AND stock>=?",
                 (row["qty"], row["product"], row["qty"])
             )
             if updated.rowcount != 1:
                 raise ValueError("Sản phẩm đã hết hàng.")
+            db.execute(
+                "INSERT INTO mock_payments(order_id, amount) VALUES (?, ?)",
+                (order, row["total"])
+            )
+
+    def fulfill_mock(self, order=None):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if order is None:
+                job = db.execute(
+                    "SELECT o.id FROM mock_payments p JOIN orders o ON o.id=p.order_id "
+                    "WHERE o.delivery IS NULL ORDER BY p.rowid LIMIT 1"
+                ).fetchone()
+                if job is None:
+                    return None
+                order = job["id"]
+            row = db.execute(
+                "SELECT o.delivery, p.order_id AS payment FROM orders o "
+                "LEFT JOIN mock_payments p ON p.order_id=o.id WHERE o.id=?", (order,)
+            ).fetchone()
+            if row is None:
+                return None
+            if row["delivery"]:
+                return row["delivery"]
+            if row["payment"] is None:
+                return None
             delivery = "Mã mô phỏng BWD-" + uuid4().hex.upper()
             db.execute("UPDATE orders SET delivery=? WHERE id=?", (delivery, order))
             return delivery
+
+    def pay_mock(self, owner, order):
+        self.confirm_mock(owner, order)
+        return self.fulfill_mock(order)
 
     def orders(self, owner):
         with closing(self.connect()) as db:

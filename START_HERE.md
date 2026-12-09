@@ -7,3 +7,6 @@ Chạy kiểm thử không cần token: `python -m unittest -v`.
 Khi sẵn sàng thử trên Telegram, tạo bot qua @BotFather và đặt BOT_TOKEN cho tiến trình trên máy local. Đặt SHOP_MODE=LIVE_READ_ONLY và CANBOSO_API_KEY để thử danh mục thật. Chế độ này khóa lệnh mua và xác nhận thanh toán. Chạy `python shop.py` rồi gửi /start và /catalog trong chat riêng. SQLite tự tạo schema và lưu dữ liệu theo SHOP_DB.
 
 Với Docker, sao chép .env.example thành .env, điền cấu hình local rồi chạy `docker compose up --build`. Compose dùng volume riêng cho SQLite. Chưa kiểm thử container thực tế. Chưa có dashboard, quyền admin hay chế độ LIVE_PURCHASE có thể kích hoạt.
+
+## Worker giả lập
+Chạy `python worker.py` trong chế độ MOCK để tiếp tục các đơn đã xác nhận được lưu trong SQLite. Worker và bot phải dùng cùng SHOP_DB. Lệnh /pay vẫn trả mã ngay khi xử lý thành công. Xác nhận lại hoặc chạy lại worker dùng mã cũ và không trừ kho lần nữa.

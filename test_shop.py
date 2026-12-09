@@ -36,3 +36,18 @@ class ShopTests(unittest.TestCase):
             self.shop.pay_mock(11, second)
         self.assertEqual(self.shop.catalog()[0]["stock"], 0)
         self.assertIsNone(self.shop.orders(11)[0]["delivery"])
+
+    def test_mock_payment_survives_worker_restart(self):
+        order, total = self.shop.checkout(1, 1, 2)
+        with self.assertRaises(ValueError):
+            self.shop.confirm_mock(1, order, total + 1)
+        self.assertIsNone(self.shop.fulfill_mock(order))
+        self.shop.confirm_mock(1, order, total)
+        self.shop.confirm_mock(1, order, total)
+        self.assertEqual(self.shop.catalog()[0]["stock"], 18)
+        worker = Shop(self.shop.path)
+        first = worker.fulfill_mock()
+        self.assertIsNotNone(first)
+        self.assertEqual(worker.fulfill_mock(order), first)
+        self.assertIsNone(worker.fulfill_mock())
+        self.assertEqual(worker.catalog()[0]["stock"], 18)
