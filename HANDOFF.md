@@ -34,3 +34,6 @@
 - API đại lý mock local có xác thực, thu hồi khóa, giới hạn lượt và idempotency. Còn OpenAPI, phân trang và kiểm thử live.
 - Thông báo nhập hàng mock đã có đăng ký, hộp thư bền vững và chống trùng. Chưa có gửi chủ động qua Telegram.
 - Tiếp theo: Stars, hàng đợi gửi Telegram, CanBoSo purchase và quan sát bot tham chiếu. SOURCE_CODE_COMPLETE = FALSE.
+
+- Stars: đã có module hóa đơn XTR, xác thực pre-checkout và ghi giao dịch cùng job giao hàng. Kiểm thử qua update và transport giả lập. Chưa nối vào polling đang chạy, chưa mua qua CanBoSo và chưa có hoàn tiền. Nếu gửi bị timeout, job chuyển NEEDS_REVIEW; job SENDING sau khi tiến trình chết cũng cần đối soát trước khi gửi lại.
+- Đại lý: phân trang và xoay khóa đã hợp nhất, hợp đồng tĩnh tại docs/reseller-openapi.yaml.

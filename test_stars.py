@@ -1,0 +1,61 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from shop import Shop
+from stars import Stars
+
+
+class StarsTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.shop = Shop(Path(folder.name) / "shop.sqlite")
+        self.shop.seed()
+        self.stars = Stars(self.shop)
+        self.order, _ = self.shop.checkout(12, 1, 1)
+        invoice = self.stars.invoice(12, self.order, 100)
+        self.query = {
+            "id": "query", "invoice_payload": invoice["payload"], "currency": "XTR",
+            "total_amount": 100, "telegram_payment_charge_id": "charge",
+        }
+
+    def test_validate_and_enqueue_once(self):
+        self.assertFalse(self.stars.precheckout(13, self.query))
+        self.assertFalse(self.stars.precheckout(12, dict(self.query, total_amount=99)))
+        self.assertTrue(self.stars.precheckout(12, self.query))
+        self.assertFalse(self.stars.precheckout(12, dict(self.query, id="other-query")))
+        for _ in range(2):
+            self.assertEqual(self.stars.paid(12, self.query), self.order)
+        with self.assertRaises(ValueError):
+            self.stars.paid(12, dict(self.query, telegram_payment_charge_id="other-charge"))
+        restarted = Stars(self.shop)
+        self.assertTrue(restarted.prepare_delivery(self.order, "Mã thử"))
+        self.assertFalse(restarted.prepare_delivery(self.order, "Mã khác"))
+        sent = []
+        self.assertTrue(restarted.deliver_one(lambda *a, **kw: sent.append(kw)))
+        self.assertFalse(self.stars.deliver_one(lambda *a, **kw: self.fail("Duplicate delivery")))
+        self.assertEqual(sent[0]["chat_id"], 12)
+
+    def test_transport_timeout_is_not_retried(self):
+        self.stars.precheckout(12, self.query)
+        self.stars.paid(12, self.query)
+        self.stars.prepare_delivery(self.order, "Mã thử")
+
+        def timeout(*args, **kwargs):
+            raise TimeoutError
+
+        self.assertFalse(self.stars.deliver_one(timeout))
+        self.assertFalse(Stars(self.shop).deliver_one(lambda *a, **kw: self.fail("Unsafe retry")))
+
+    def test_telegram_update_routes(self):
+        sent = []
+        call = lambda method, **body: sent.append((method, body))
+        query = dict(self.query, **{"from": {"id": 12}})
+        self.assertTrue(self.stars.handle_update({"pre_checkout_query": query}, call))
+        self.assertEqual(sent, [
+            ("answerPreCheckoutQuery", {"pre_checkout_query_id": "query", "ok": True})
+        ])
+        update = {"message": {"from": {"id": 12}, "successful_payment": self.query}}
+        self.assertTrue(self.stars.handle_update(update, call))
+        self.assertTrue(self.stars.prepare_delivery(self.order, "Mã thử"))

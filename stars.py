@@ -1,0 +1,149 @@
+"""Stars payment ledger and durable fulfillment jobs."""
+from contextlib import closing
+from secrets import token_urlsafe
+
+from schema import migrate
+
+
+class Stars:
+    def __init__(self, shop):
+        self.shop = shop
+        migrate(shop.path, "stars", ((
+            """CREATE TABLE stars_invoices (
+                payload TEXT PRIMARY KEY,
+                order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
+                amount INTEGER NOT NULL CHECK(amount > 0),
+                approved_query TEXT,
+                charge_id TEXT UNIQUE
+            )""",
+            """CREATE TABLE stars_jobs (
+                order_id TEXT PRIMARY KEY REFERENCES orders(id),
+                state TEXT NOT NULL DEFAULT 'QUEUED'
+                    CHECK(state IN ('QUEUED','READY','SENDING','SENT','NEEDS_REVIEW')),
+                body TEXT
+            )""",
+        ),))
+
+    def invoice(self, owner, order, amount):
+        if type(amount) is not int or amount < 1:
+            raise ValueError("Giá Stars không hợp lệ.")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT id FROM orders WHERE id=? AND owner=? AND delivery IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM mock_payments WHERE order_id=orders.id)",
+                (order, owner),
+            ).fetchone()
+            if row is None:
+                raise ValueError("Đơn hàng không thể tạo hóa đơn.")
+            db.execute(
+                "INSERT INTO stars_invoices(payload, order_id, amount) VALUES (?, ?, ?) "
+                "ON CONFLICT(order_id) DO NOTHING",
+                (token_urlsafe(24), order, amount),
+            )
+            saved = db.execute("SELECT * FROM stars_invoices WHERE order_id=?", (order,)).fetchone()
+            if saved["charge_id"] is not None or saved["amount"] != amount:
+                raise ValueError("Hóa đơn đã đổi trạng thái hoặc giá.")
+            return {
+                "chat_id": owner, "title": "Đơn hàng BWD", "description": "Sản phẩm số",
+                "payload": saved["payload"], "provider_token": "", "currency": "XTR",
+                "prices": [{"label": "Đơn hàng", "amount": amount}],
+                "start_parameter": "bwd-order",
+            }
+
+    def lookup(self, db, owner, data):
+        if data.get("currency") != "XTR" or type(data.get("total_amount")) is not int:
+            return None
+        return db.execute(
+            "SELECT i.*, o.delivery, o.qty, p.stock, "
+            "EXISTS (SELECT 1 FROM mock_payments WHERE order_id=o.id) AS mock_paid "
+            "FROM stars_invoices i JOIN orders o ON o.id=i.order_id "
+            "JOIN products p ON p.id=o.product "
+            "WHERE i.payload=? AND o.owner=? AND i.amount=?",
+            (data.get("invoice_payload"), owner, data["total_amount"]),
+        ).fetchone()
+
+    def precheckout(self, owner, query):
+        query_id = query.get("id")
+        if not isinstance(query_id, str) or not query_id:
+            return False
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self.lookup(db, owner, query)
+            if (row is None or row["charge_id"] or row["delivery"] or row["mock_paid"]
+                    or row["stock"] < row["qty"]
+                    or row["approved_query"] not in (None, query_id)):
+                return False
+            db.execute(
+                "UPDATE stars_invoices SET approved_query=? WHERE order_id=?",
+                (query_id, row["order_id"]),
+            )
+            return True
+
+    def paid(self, owner, payment):
+        charge = payment.get("telegram_payment_charge_id")
+        if not isinstance(charge, str) or not charge:
+            raise ValueError("Thiếu mã giao dịch Stars.")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self.lookup(db, owner, payment)
+            if row is None or not row["approved_query"] or row["mock_paid"]:
+                raise ValueError("Thanh toán không khớp hóa đơn.")
+            if row["charge_id"] == charge:
+                return row["order_id"]
+            if row["charge_id"] or db.execute(
+                "SELECT 1 FROM stars_invoices WHERE charge_id=?", (charge,)
+            ).fetchone():
+                raise ValueError("Mã giao dịch đã ghi nhận.")
+            db.execute(
+                "UPDATE stars_invoices SET charge_id=? WHERE order_id=?", (charge, row["order_id"])
+            )
+            db.execute("INSERT INTO stars_jobs(order_id) VALUES (?)", (row["order_id"],))
+            return row["order_id"]
+
+    def prepare_delivery(self, order, body):
+        if not isinstance(body, str) or not body or len(body) > 4000:
+            raise ValueError("Nội dung giao hàng không hợp lệ.")
+        with closing(self.shop.connect()) as db, db:
+            return db.execute(
+                "UPDATE stars_jobs SET state='READY', body=? WHERE order_id=? AND state='QUEUED'",
+                (body, order),
+            ).rowcount == 1
+
+    def deliver_one(self, send):
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            job = db.execute(
+                "SELECT j.order_id,j.body,o.owner FROM stars_jobs j JOIN orders o "
+                "ON o.id=j.order_id WHERE j.state='READY' ORDER BY j.rowid LIMIT 1"
+            ).fetchone()
+            if job is None:
+                return False
+            db.execute("UPDATE stars_jobs SET state='SENDING' WHERE order_id=?", (job["order_id"],))
+        try:
+            send("sendMessage", chat_id=job["owner"], text=job["body"], protect_content=True)
+        except Exception:
+            with closing(self.shop.connect()) as db, db:
+                db.execute(
+                    "UPDATE stars_jobs SET state='NEEDS_REVIEW' WHERE order_id=?", (job["order_id"],)
+                )
+            return False
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE stars_jobs SET state='SENT' WHERE order_id=?", (job["order_id"],))
+        return True
+
+    def handle_update(self, update, call):
+        query = update.get("pre_checkout_query")
+        if query is not None:
+            accepted = self.precheckout(query["from"]["id"], query)
+            answer = {"pre_checkout_query_id": query["id"], "ok": accepted}
+            if not accepted:
+                answer["error_message"] = "Đơn hàng không còn khả dụng."
+            call("answerPreCheckoutQuery", **answer)
+            return True
+        message = update.get("message", {})
+        payment = message.get("successful_payment")
+        if payment is None:
+            return False
+        self.paid(message["from"]["id"], payment)
+        return True
