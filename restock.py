@@ -1,0 +1,105 @@
+"""SQLite restock events and a persistent opt-in notification inbox."""
+
+from contextlib import closing
+
+from shop import Shop, price
+
+
+RESTOCK_SCHEMA = """
+CREATE TABLE IF NOT EXISTS restock_subscriptions (
+    owner INTEGER NOT NULL CHECK(owner > 0),
+    product INTEGER NOT NULL REFERENCES products(id),
+    PRIMARY KEY (owner, product)
+);
+CREATE INDEX IF NOT EXISTS restock_subscriptions_product
+    ON restock_subscriptions(product);
+CREATE TABLE IF NOT EXISTS restock_events (
+    id INTEGER PRIMARY KEY,
+    product INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    added INTEGER NOT NULL CHECK(added > 0),
+    stock INTEGER NOT NULL CHECK(stock >= added),
+    cost INTEGER NOT NULL CHECK(cost >= 0),
+    occurred_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS restock_inbox (
+    event INTEGER NOT NULL REFERENCES restock_events(id),
+    owner INTEGER NOT NULL,
+    read_at TEXT,
+    PRIMARY KEY (owner, event)
+);
+CREATE TRIGGER IF NOT EXISTS products_restock
+AFTER UPDATE OF stock ON products
+WHEN NEW.stock > OLD.stock
+BEGIN
+    INSERT INTO restock_events(product, name, added, stock, cost)
+    VALUES (NEW.id, NEW.name, NEW.stock - OLD.stock, NEW.stock, NEW.cost);
+    INSERT INTO restock_inbox(event, owner)
+    SELECT last_insert_rowid(), owner FROM restock_subscriptions
+    WHERE product = NEW.id;
+END;
+"""
+
+
+class Restock:
+    def __init__(self, shop: Shop):
+        self.shop = shop
+        with closing(shop.connect()) as db:
+            db.executescript(RESTOCK_SCHEMA)
+
+    def subscribe(self, owner: int, product: int) -> None:
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM products WHERE id=?", (product,)).fetchone() is None:
+                raise ValueError("Không tìm thấy sản phẩm.")
+            db.execute(
+                "INSERT OR IGNORE INTO restock_subscriptions VALUES (?, ?)", (owner, product)
+            )
+
+    def unsubscribe(self, owner: int, product: int) -> None:
+        with closing(self.shop.connect()) as db, db:
+            db.execute(
+                "DELETE FROM restock_subscriptions WHERE owner=? AND product=?", (owner, product)
+            )
+
+    def unread(self, owner: int):
+        with closing(self.shop.connect()) as db:
+            return db.execute(
+                "SELECT e.* FROM restock_inbox i JOIN restock_events e ON e.id=i.event "
+                "WHERE i.owner=? AND i.read_at IS NULL ORDER BY i.event LIMIT 10", (owner,)
+            ).fetchall()
+
+    def acknowledge(self, owner: int, event: int) -> bool:
+        with closing(self.shop.connect()) as db, db:
+            return db.execute(
+                "UPDATE restock_inbox SET read_at=COALESCE(read_at,CURRENT_TIMESTAMP) "
+                "WHERE owner=? AND event=?", (owner, event)
+            ).rowcount == 1
+
+
+def restock_reply(restock: Restock, owner: int, args: list[str]) -> str | None:
+    match args:
+        case ["Thông", "báo"] | ["/notifications"]:
+            events = restock.unread(owner)
+            if not events:
+                return ("Chưa có thông báo nhập hàng mới. Dùng /subscribe <mã sản phẩm> "
+                        "để theo dõi hoặc /unsubscribe <mã sản phẩm> để ngừng theo dõi.")
+            messages = [
+                f"#{event['id']} · {event['name'][:120]}\n"
+                f"Thêm {event['added']} · Còn {event['stock']} · {price(event['cost']):,} đ\n"
+                f"{event['occurred_at']} UTC · /buy {event['product']} 1"
+                for event in events
+            ]
+            return "\n\n".join(messages) + "\n\nĐánh dấu đã đọc: /notification_read <mã>"
+        case ["/subscribe", product]:
+            restock.subscribe(owner, int(product))
+            return "Đã theo dõi thông báo nhập hàng của sản phẩm."
+        case ["/unsubscribe", product]:
+            restock.unsubscribe(owner, int(product))
+            return "Đã ngừng theo dõi thông báo nhập hàng của sản phẩm."
+        case ["/notification_read", event]:
+            if restock.acknowledge(owner, int(event)):
+                return "Đã đánh dấu thông báo là đã đọc."
+            return "Không tìm thấy thông báo của bạn."
+        case _:
+            return None
