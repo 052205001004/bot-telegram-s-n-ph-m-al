@@ -39,3 +39,5 @@
 - Đại lý: phân trang và xoay khóa đã hợp nhất, hợp đồng tĩnh tại docs/reseller-openapi.yaml.
 
 - CanBoSo: đã thêm adapter POST cho sản phẩm account thông thường theo Swagger, có Idempotency-Key, kiểm tra phản hồi và trạng thái cần đối soát. Mặc định khóa. Đã kiểm thử HTTP giả lập, chưa nối worker hoặc gọi POST thật.
+
+- Fulfillment: ghép SKU cố định theo đơn Stars. Worker claim trước khi gọi, dùng mã đơn làm idempotency key và đưa kết quả hợp lệ vào hàng đợi giao. Timeout hoặc kết quả chờ chuyển NEEDS_REVIEW. Tiến trình chết khi PURCHASING để lại dấu vết và không tự mua lại. Chưa nối chế độ chạy thật. Dữ liệu giao tạm nằm trong SQLite đến khi gửi thành công; cần bảo vệ kho dữ liệu trước khi bật live.

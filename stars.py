@@ -129,7 +129,7 @@ class Stars:
                 )
             return False
         with closing(self.shop.connect()) as db, db:
-            db.execute("UPDATE stars_jobs SET state='SENT' WHERE order_id=?", (job["order_id"],))
+            db.execute("UPDATE stars_jobs SET state='SENT', body=NULL WHERE order_id=?", (job["order_id"],))
         return True
 
     def handle_update(self, update, call):

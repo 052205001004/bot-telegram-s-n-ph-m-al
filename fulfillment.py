@@ -1,0 +1,83 @@
+"""Durable bridge from Stars payments to supplier purchases."""
+from contextlib import closing
+
+from purchase import PurchaseNeedsReview
+from schema import migrate
+
+
+class Fulfillment:
+    def __init__(self, stars):
+        self.shop = stars.shop
+        migrate(self.shop.path, "fulfillment", ((
+            """CREATE TABLE supplier_jobs (
+                order_id TEXT PRIMARY KEY REFERENCES stars_invoices(order_id),
+                sku TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'WAITING_PAYMENT'
+                    CHECK(state IN ('WAITING_PAYMENT','PURCHASING','READY','NEEDS_REVIEW')),
+                supplier_order TEXT
+            )""",
+        ),))
+
+    def bind(self, owner, order, sku):
+        if not isinstance(sku, str) or not sku.strip() or len(sku) > 128:
+            raise ValueError("SKU nhà cung cấp không hợp lệ.")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            invoice = db.execute(
+                "SELECT 1 FROM stars_invoices i JOIN orders o ON o.id=i.order_id "
+                "WHERE o.id=? AND o.owner=?",
+                (order, owner),
+            ).fetchone()
+            if not invoice:
+                raise ValueError("Không tìm thấy hóa đơn của khách.")
+            db.execute(
+                "INSERT INTO supplier_jobs(order_id, sku) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                (order, sku),
+            )
+            saved = db.execute("SELECT sku FROM supplier_jobs WHERE order_id=?", (order,)).fetchone()
+            if saved["sku"] != sku:
+                raise ValueError("Đơn đã gắn với SKU khác.")
+
+    def process_one(self, buy):
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            job = db.execute(
+                "SELECT s.order_id, s.sku, o.qty FROM supplier_jobs s "
+                "JOIN stars_jobs j ON j.order_id=s.order_id JOIN orders o ON o.id=s.order_id "
+                "WHERE s.state='WAITING_PAYMENT' AND j.state='QUEUED' ORDER BY s.rowid LIMIT 1"
+            ).fetchone()
+            if job is None:
+                return None
+            order = job["order_id"]
+            db.execute("UPDATE supplier_jobs SET state='PURCHASING' WHERE order_id=?", (order,))
+
+        code = None
+        body = None
+        try:
+            result = buy(job["sku"], job["qty"], order)
+            code = result.order_code
+            if result.state == "COMPLETED" and result.accounts:
+                lines = [f"Đơn BWD {order}"]
+                for username, password in result.accounts:
+                    lines.append(f"Tài khoản: {username}\nMật khẩu: {password}")
+                text = "\n\n".join(lines)
+                if len(text) <= 4000:
+                    body = text
+        except PurchaseNeedsReview:
+            pass
+
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if body is not None:
+                updated = db.execute(
+                    "UPDATE stars_jobs SET state='READY', body=? WHERE order_id=? AND state='QUEUED'",
+                    (body, order),
+                )
+                if updated.rowcount != 1:
+                    body = None
+            state = "READY" if body is not None else "NEEDS_REVIEW"
+            db.execute(
+                "UPDATE supplier_jobs SET state=?, supplier_order=? WHERE order_id=?",
+                (state, code, order),
+            )
+            return state
