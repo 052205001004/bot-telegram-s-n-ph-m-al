@@ -138,22 +138,39 @@ def main():
     from supplier import CatalogError, fetch_catalog, render_catalog
 
     mode = os.getenv("SHOP_MODE", "MOCK")
-    if mode not in ("MOCK", "LIVE_READ_ONLY"):
+    if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST"):
         raise SystemExit("SHOP_MODE chưa được hỗ trợ.")
     supplier_key = os.getenv("CANBOSO_API_KEY")
     if mode == "LIVE_READ_ONLY" and not supplier_key:
         raise SystemExit("Cần đặt CANBOSO_API_KEY để đọc danh mục thật.")
-    token = os.environ.get("BOT_TOKEN")
+    testing_stars = mode == "STARS_TEST"
+    token = os.environ.get("TELEGRAM_TEST_BOT_TOKEN" if testing_stars else "BOT_TOKEN")
     if not token:
-        raise SystemExit("Cần đặt BOT_TOKEN để chạy Telegram.")
-    shop = Shop(os.getenv("SHOP_DB", "shop.sqlite"))
+        raise SystemExit("Cần đặt token Telegram cho chế độ đã chọn.")
+    db_path = os.getenv("STARS_TEST_DB", "stars-test.sqlite") if testing_stars else os.getenv(
+        "SHOP_DB", "shop.sqlite"
+    )
+    shop = Shop(db_path)
     shop.seed()
     care = CustomerCare(shop)
-    restock = Restock(shop) if mode == 'MOCK' else None
+    restock = Restock(shop) if mode == "MOCK" else None
+    sandbox = None
+    if testing_stars:
+        from stars_sandbox import StarsSandbox
+
+        try:
+            key = bytes.fromhex(os.environ.get("STARS_TEST_DELIVERY_KEY", ""))
+            if len(key) != 32:
+                raise ValueError
+            sandbox = StarsSandbox(shop, key, int(os.getenv("STARS_TEST_UNIT_PRICE", "10")))
+        except ValueError:
+            raise SystemExit("Cấu hình khóa hoặc giá Stars STARS_TEST không hợp lệ.") from None
+
+    test_path = "/test" if testing_stars else ""
 
     def call(method, **payload):
         request = Request(
-            "https://api.telegram.org/bot" + token + "/" + method,
+            "https://api.telegram.org/bot" + token + test_path + "/" + method,
             data=json.dumps(payload).encode(),
             headers={"Content-Type": "application/json"}
         )
@@ -167,9 +184,28 @@ def main():
         return data["result"]
 
     offset = 0
+    allowed = ["message", "pre_checkout_query"] if sandbox else ["message"]
     while True:
-        for update in call("getUpdates", offset=offset, timeout=25, allowed_updates=["message"]):
+        if sandbox:
+            sandbox.work(call)
+        for update in call("getUpdates", offset=offset, timeout=2 if sandbox else 25,
+                           allowed_updates=allowed):
             offset = update["update_id"] + 1
+            if sandbox:
+                try:
+                    if sandbox.handle(update, call):
+                        continue
+                except ValueError:
+                    # Persist the invalid event for review without logging payment identifiers.
+                    with closing(shop.connect()) as db, db:
+                        db.execute(
+                            "CREATE TABLE IF NOT EXISTS rejected_test_updates (id INTEGER PRIMARY KEY)"
+                        )
+                        db.execute(
+                            "INSERT OR IGNORE INTO rejected_test_updates VALUES (?)",
+                            (update["update_id"],),
+                        )
+                    continue
             message = update.get("message", {})
             chat = message.get("chat", {})
             if chat.get("type") != "private" or not message.get("text"):

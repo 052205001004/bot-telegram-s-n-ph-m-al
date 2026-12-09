@@ -1,0 +1,54 @@
+"""Telegram Stars checkout in the isolated Telegram test environment."""
+from purchase import PurchaseResult
+from fulfillment import Fulfillment
+from stars import Stars
+
+
+class StarsSandbox:
+    def __init__(self, shop, delivery_key, unit_stars):
+        if type(unit_stars) is not int or not 1 <= unit_stars <= 100:
+            raise ValueError("Giá thử nghiệm phải từ 1 đến 100 Stars.")
+        self.shop = shop
+        self.stars = Stars(shop, delivery_key)
+        self.fulfillment = Fulfillment(self.stars)
+        self.unit_stars = unit_stars
+
+    def handle(self, update, call):
+        if self.stars.handle_update(update, call):
+            return True
+        message = update.get("message", {})
+        args = message.get("text", "").split()
+        if not args or args[0] not in ("/buy", "/pay"):
+            return False
+        chat = message.get("chat", {})
+        if chat.get("type") != "private" or chat.get("id") != message.get("from", {}).get("id"):
+            return True
+        owner = chat["id"]
+        try:
+            if args[0] == "/pay" or len(args) != 3:
+                raise ValueError("Dùng /buy <mã> <số lượng> để tạo hóa đơn Stars thử nghiệm.")
+            product, quantity = map(int, args[1:])
+            if product != 1 or not 1 <= quantity <= 10:
+                raise ValueError("Chọn sản phẩm mẫu số 1 và số lượng từ 1 đến 10.")
+            order, _ = self.shop.checkout(owner, product, quantity)
+            invoice = self.stars.invoice(owner, order, quantity * self.unit_stars)
+            self.fulfillment.bind(owner, order, "sandbox-product")
+        except ValueError as error:
+            call("sendMessage", chat_id=owner, text=str(error))
+        else:
+            call("sendInvoice", **invoice)
+        return True
+
+    def work(self, call):
+        self.fulfillment.process_one(self.mock_purchase)
+        return self.stars.deliver_one(call)
+
+    @staticmethod
+    def mock_purchase(sku, quantity, operation_id):
+        if sku != "sandbox-product":
+            raise ValueError("Không hỗ trợ SKU ngoài sandbox.")
+        accounts = tuple(
+            (f"demo-{operation_id[:10]}-{number}", "Mã thử nghiệm")
+            for number in range(1, quantity + 1)
+        )
+        return PurchaseResult("sandbox-" + operation_id, "COMPLETED", accounts)
