@@ -53,3 +53,5 @@
 - Đối soát hoàn tiền: STARS_TEST nhận refunded_payment trong chat riêng, đối chiếu người mua, payload, XTR, số tiền và mã giao dịch. Sự kiện lặp không gửi yêu cầu refund lần nữa. Đơn đã hoàn bị chặn nếu còn chờ mua hoặc gửi. Sự kiện bên ngoài đến sau khi worker đã bắt đầu gọi mạng cần đối soát riêng.
 
 - LIVE_READ_ONLY lưu ảnh chụp CanBoSo theo SKU, giữ ID khi sản phẩm quay lại, làm mới theo yêu cầu với cache 60 giây và ghi rõ dữ liệu cũ khi lỗi. Đã kiểm thử bằng fixture, chưa GET có xác thực và chưa dùng SKU trong checkout live.
+
+- Checkout CanBoSo: đã có module ghép ID danh mục vào SKU, tạo báo giá XTR theo tỷ lệ cấu hình và kiểm tra snapshot còn mới, giá và tồn trước pre-checkout. Kiểm thử xuyên suốt đến worker với adapter giả lập. Chưa bật checkout trong polling live, chưa kiểm thử với nhà cung cấp thật.

@@ -12,3 +12,4 @@
 - 2026-12-10 (Asia/Bangkok). Thêm ledger refund và lệnh admin sandbox. 31 bài đạt. Chưa thực hiện hoàn tiền qua mạng. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Đã xử lý sự kiện refunded_payment và giữ hàng sau refund. 33 kiểm thử đạt. Chưa xác minh Telegram sandbox qua mạng. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Thêm ảnh chụp danh mục CanBoSo theo SKU và nối LIVE_READ_ONLY. 35 bài kiểm thử đạt, Compose config hợp lệ. SOURCE_CODE_COMPLETE = FALSE.
+- 2026-12-10 (Asia/Bangkok). Thêm supplier_checkout và kiểm thử từ snapshot đến worker, bao gồm thay đổi giá và giảm tồn. 37/37 đạt. SOURCE_CODE_COMPLETE = FALSE.
