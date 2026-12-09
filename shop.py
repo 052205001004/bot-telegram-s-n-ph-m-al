@@ -162,7 +162,12 @@ def main():
             key = bytes.fromhex(os.environ.get("STARS_TEST_DELIVERY_KEY", ""))
             if len(key) != 32:
                 raise ValueError
-            sandbox = StarsSandbox(shop, key, int(os.getenv("STARS_TEST_UNIT_PRICE", "10")))
+            admin_ids = {
+                int(value) for value in os.getenv("STARS_TEST_ADMIN_IDS", "").split(",") if value.strip()
+            }
+            sandbox = StarsSandbox(
+                shop, key, int(os.getenv("STARS_TEST_UNIT_PRICE", "10")), admin_ids,
+            )
         except ValueError:
             raise SystemExit("Cấu hình khóa hoặc giá Stars STARS_TEST không hợp lệ.") from None
 

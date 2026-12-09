@@ -33,6 +33,13 @@ class Stars:
                 evidence TEXT NOT NULL,
                 reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )""",
+        ), (
+            """CREATE TABLE stars_refunds (
+                order_id TEXT PRIMARY KEY REFERENCES stars_invoices(order_id),
+                state TEXT NOT NULL CHECK(state IN ('REQUESTING','REFUNDED','NEEDS_REVIEW')),
+                reason TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
         )))
         with closing(shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -133,7 +140,7 @@ class Stars:
             raise ValueError("Nội dung giao hàng không hợp lệ.")
         with closing(self.shop.connect()) as db, db:
             return db.execute(
-                "UPDATE stars_jobs SET state='READY', body=?, encrypted=1 WHERE order_id=? AND state='QUEUED'",
+                "UPDATE stars_jobs SET state='READY', body=?, encrypted=1 WHERE order_id=? AND state='QUEUED' AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=stars_jobs.order_id)",
                 (self.seal(order, body), order),
             ).rowcount == 1
 
@@ -163,9 +170,10 @@ class Stars:
     def history(self, owner):
         with closing(self.shop.connect()) as db:
             return db.execute(
-                "SELECT i.order_id, i.amount, COALESCE(j.state, 'WAITING_PAYMENT') AS state "
+                "SELECT i.order_id, i.amount, COALESCE('REFUND_' || r.state, j.state, 'WAITING_PAYMENT') AS state "
                 "FROM stars_invoices i JOIN orders o ON o.id=i.order_id "
                 "LEFT JOIN stars_jobs j ON j.order_id=i.order_id "
+                "LEFT JOIN stars_refunds r ON r.order_id=i.order_id "
                 "WHERE o.owner=? ORDER BY i.rowid DESC LIMIT 10", (owner,),
             ).fetchall()
 

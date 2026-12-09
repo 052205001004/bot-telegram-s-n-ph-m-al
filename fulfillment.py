@@ -45,7 +45,7 @@ class Fulfillment:
             job = db.execute(
                 "SELECT s.order_id, s.sku, o.qty FROM supplier_jobs s "
                 "JOIN stars_jobs j ON j.order_id=s.order_id JOIN orders o ON o.id=s.order_id "
-                "WHERE s.state='WAITING_PAYMENT' AND j.state='QUEUED' ORDER BY s.rowid LIMIT 1"
+                "WHERE s.state='WAITING_PAYMENT' AND j.state='QUEUED' AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=s.order_id) ORDER BY s.rowid LIMIT 1"
             ).fetchone()
             if job is None:
                 return None

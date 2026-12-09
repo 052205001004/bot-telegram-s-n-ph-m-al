@@ -9,3 +9,4 @@
 - 2026-12-10 (Asia/Bangkok). Mã hóa payload hàng đợi Stars bằng AES-GCM. Thêm phụ thuộc vào CI/Docker và kiểm thử sai khóa. 26/26 bài đạt, Compose config đạt. Tiếp theo: nối đường chạy bot và reconciliation. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Nối Stars vào đường chạy sandbox riêng và thêm kiểm thử cập nhật qua invoice, pre-checkout, payment lặp, worker khởi động lại và gửi một lần. 27/27 đạt. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Lịch sử Stars theo chủ đơn và đối soát gửi thủ công. 28 bài kiểm thử đạt. SOURCE_CODE_COMPLETE = FALSE.
+- 2026-12-10 (Asia/Bangkok). Thêm ledger refund và lệnh admin sandbox. 31 bài đạt. Chưa thực hiện hoàn tiền qua mạng. SOURCE_CODE_COMPLETE = FALSE.

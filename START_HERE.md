@@ -23,3 +23,5 @@ Tạo môi trường Python bằng `python -m venv .venv`, sau đó chạy ` .ve
 `SHOP_MODE=STARS_TEST` dùng Telegram endpoint `/test`, token riêng `TELEGRAM_TEST_BOT_TOKEN`, DB riêng `STARS_TEST_DB` (mặc định stars-test.sqlite) và khóa 32 byte dạng hex trong `STARS_TEST_DELIVERY_KEY`. Đặt `STARS_TEST_UNIT_PRICE` nếu muốn đổi giá demo mặc định 10 test Stars. Chỉ dùng DB sandbox. Chạy `python shop.py` với Python đã cài phụ thuộc và gửi `/buy 1 2`. Adapter sandbox luôn tạo mã mẫu.
 
 Trong STARS_TEST, /orders hiển thị lịch sử XTR và trạng thái gửi của khách. Nếu đơn dừng ở SENDING hoặc NEEDS_REVIEW, dừng bot để không có người gửi cạnh tranh, đối chiếu chat thử nghiệm rồi dùng `python review_delivery.py <mã đơn> confirm-sent "<tham chiếu>"` nếu đã giao. Chỉ dùng `retry` sau khi xác minh chưa giao. Ghi tham chiếu ngắn, tránh nội dung giao hàng hoặc thông tin xác thực.
+
+Trong STARS_TEST, có thể cấu hình `STARS_TEST_ADMIN_IDS` bằng danh sách ID Telegram thử nghiệm, phân cách bằng dấu phẩy. Lệnh `/refund <mã đơn> <lý do>` dành cho admin và chỉ áp dụng trước khi worker bắt đầu mua hoặc giao. Nếu kết quả không rõ, đơn được giữ để đối soát. Không tự gọi lại.

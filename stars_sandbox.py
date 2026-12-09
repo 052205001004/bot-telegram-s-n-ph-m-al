@@ -2,33 +2,49 @@
 from purchase import PurchaseResult
 from fulfillment import Fulfillment
 from stars import Stars
+from refunds import Refunds
 
 
 class StarsSandbox:
-    def __init__(self, shop, delivery_key, unit_stars):
+    def __init__(self, shop, delivery_key, unit_stars, admin_ids=()):
         if type(unit_stars) is not int or not 1 <= unit_stars <= 100:
             raise ValueError("Giá thử nghiệm phải từ 1 đến 100 Stars.")
         self.shop = shop
         self.stars = Stars(shop, delivery_key)
         self.fulfillment = Fulfillment(self.stars)
         self.unit_stars = unit_stars
+        self.refunds = Refunds(self.stars)
+        self.admin_ids = frozenset(admin_ids)
 
     def handle(self, update, call):
         if self.stars.handle_update(update, call):
             return True
         message = update.get("message", {})
         args = message.get("text", "").split()
-        if not args or args[0] not in ("/buy", "/pay", "/orders", "Đơn"):
+        if not args or args[0] not in ("/buy", "/pay", "/orders", "Đơn", "/refund"):
             return False
         chat = message.get("chat", {})
         if chat.get("type") != "private" or chat.get("id") != message.get("from", {}).get("id"):
             return True
         owner = chat["id"]
+        if args[0] == "/refund":
+            answer = "Bạn không có quyền hoàn tiền."
+            if owner in self.admin_ids:
+                if len(args) < 3:
+                    answer = "Dùng /refund <mã đơn> <lý do>."
+                else:
+                    try:
+                        answer = self.refunds.request(args[1], " ".join(args[2:]), call)
+                    except ValueError as error:
+                        answer = str(error)
+            call("sendMessage", chat_id=owner, text=answer)
+            return True
         if args in (["/orders"], ["Đơn", "của", "tôi"]):
             labels = {
                 "WAITING_PAYMENT": "Chờ thanh toán", "QUEUED": "Đã thanh toán",
                 "READY": "Chờ gửi", "SENDING": "Đang gửi", "SENT": "Đã gửi",
-                "NEEDS_REVIEW": "Chờ đối soát",
+                "NEEDS_REVIEW": "Chờ đối soát", "REFUND_REQUESTING": "Đang hoàn tiền",
+                "REFUND_REFUNDED": "Đã hoàn tiền", "REFUND_NEEDS_REVIEW": "Chờ đối soát hoàn tiền",
             }
             lines = [
                 f"{row['order_id']} · {row['amount']} XTR · {labels[row['state']]}"

@@ -47,3 +47,5 @@
 - STARS_TEST: polling endpoint test riêng của Telegram, hóa đơn XTR và adapter demo. Kiểm thử update-to-delivery bằng transport giả lập, chưa xác minh mạng Telegram test. Production purchase vẫn chưa nối. Còn đối soát, hoàn tiền và lịch sử trạng thái Stars cho khách.
 
 - Stars sandbox có lịch sử XTR theo chủ đơn và lệnh đối soát local có nhật ký. Lỗi Telegram được hàng đợi bắt để ghi NEEDS_REVIEW. Còn hoàn tiền, đối soát mua nhà cung cấp và cấu hình live.
+
+- Đã thêm hoàn tiền sandbox có quyền admin và chặn worker theo transaction. Kiểm thử refund trùng, timeout và cạnh tranh với giao hàng. Chưa kiểm thử API qua mạng hoặc làm màn hình đối soát hoàn tiền.
