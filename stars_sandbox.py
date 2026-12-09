@@ -17,7 +17,7 @@ class StarsSandbox:
         self.admin_ids = frozenset(admin_ids)
 
     def handle(self, update, call):
-        if self.stars.handle_update(update, call):
+        if self.payment_update(update, call):
             return True
         message = update.get("message", {})
         refund = message.get("refunded_payment")
@@ -63,18 +63,25 @@ class StarsSandbox:
             return False
         try:
             if args[0] == "/pay" or len(args) != 3:
-                raise ValueError("Dùng /buy <mã> <số lượng> để tạo hóa đơn Stars thử nghiệm.")
+                raise ValueError("Dùng /buy <mã> <số lượng> để tạo hóa đơn Stars.")
             product, quantity = map(int, args[1:])
-            if product != 1 or not 1 <= quantity <= 10:
-                raise ValueError("Chọn sản phẩm mẫu số 1 và số lượng từ 1 đến 10.")
-            order, _ = self.shop.checkout(owner, product, quantity)
-            invoice = self.stars.invoice(owner, order, quantity * self.unit_stars)
-            self.fulfillment.bind(owner, order, "sandbox-product")
+            invoice = self.create_invoice(owner, product, quantity)
         except ValueError as error:
             call("sendMessage", chat_id=owner, text=str(error))
         else:
             call("sendInvoice", **invoice)
         return True
+
+    def payment_update(self, update, call):
+        return self.stars.handle_update(update, call)
+
+    def create_invoice(self, owner, product, quantity):
+        if product != 1 or not 1 <= quantity <= 10:
+            raise ValueError("Chọn sản phẩm mẫu số 1 và số lượng từ 1 đến 10.")
+        order, _ = self.shop.checkout(owner, product, quantity)
+        invoice = self.stars.invoice(owner, order, quantity * self.unit_stars)
+        self.fulfillment.bind(owner, order, "sandbox-product")
+        return invoice
 
     def work(self, call):
         self.fulfillment.process_one(self.mock_purchase)

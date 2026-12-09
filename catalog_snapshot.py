@@ -52,7 +52,7 @@ class CatalogSnapshot:
             ).fetchall()
             return (row[0] if row else None), items
 
-    def show(self, fetch, price, page, query, clock=time):
+    def show(self, fetch, price, page, query, clock=time, *, checkout=False):
         fetched_at, items = self.read()
         now = clock()
         stale = False
@@ -64,8 +64,11 @@ class CatalogSnapshot:
                     raise
                 stale = True
             _, items = self.read()
-        products = [(row["name"], row["cost"], row["stock"]) for row in items]
+        products = [(f"{row['id']}. {row['name']}" if checkout else row["name"],
+                     row["cost"], row["stock"]) for row in items]
         result = render_catalog(products, price, page, query)
+        if checkout and not stale:
+            result = result.replace("Danh mục chỉ xem.", "Đặt bằng /buy <mã> <số lượng>.")
         if stale:
             result = "Đang xem dữ liệu cũ do CanBoSo chưa phản hồi.\n" + result
         return result

@@ -47,3 +47,28 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.assertFalse(self.checkout.precheckout(12, event))
         self.catalog.store([SupplierProduct("fixture-sku", "Fixture", 159000, 1, "account")], 100)
         self.assertFalse(self.checkout.precheckout(12, event))
+
+    def test_live_telegram_route_with_mock_transports(self):
+        from live_commerce import LiveCommerce
+
+        fetch = Mock(return_value=[SupplierProduct("fixture-sku", "Fixture", 159000, 4, "account")])
+        buy = Mock(return_value=PurchaseResult("fixture-1", "COMPLETED", (("one", "fixture"),)))
+        commerce = LiveCommerce(self.stars.shop, self.catalog, fetch, buy, bytes(32), 1000,
+                                clock=lambda: 100)
+        telegram = Mock()
+        message = {"chat": {"type": "private", "id": 12}, "from": {"id": 12}}
+        self.assertTrue(commerce.handle({"message": dict(message, text="/buy 1 1")}, telegram))
+        self.assertEqual(telegram.call_args.args, ("sendInvoice",))
+        event = dict(currency="XTR", total_amount=180,
+                     invoice_payload=telegram.call_args.kwargs["payload"])
+        query = dict(event, id="q", **{"from": {"id": 12}})
+        commerce.handle({"pre_checkout_query": query}, telegram)
+        self.assertTrue(telegram.call_args.kwargs["ok"])
+        commerce.handle({"message": dict(message, successful_payment=dict(
+            event, telegram_payment_charge_id="fixture-charge"
+        ))}, telegram)
+        self.assertTrue(commerce.work(telegram))
+        self.assertEqual(telegram.call_args.args, ("sendMessage",))
+        self.assertEqual(telegram.call_args.kwargs["chat_id"], 12)
+        self.assertFalse(commerce.work(telegram))
+        buy.assert_called_once()

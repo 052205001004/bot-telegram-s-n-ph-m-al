@@ -55,3 +55,5 @@
 - LIVE_READ_ONLY lưu ảnh chụp CanBoSo theo SKU, giữ ID khi sản phẩm quay lại, làm mới theo yêu cầu với cache 60 giây và ghi rõ dữ liệu cũ khi lỗi. Đã kiểm thử bằng fixture, chưa GET có xác thực và chưa dùng SKU trong checkout live.
 
 - Checkout CanBoSo: đã có module ghép ID danh mục vào SKU, tạo báo giá XTR theo tỷ lệ cấu hình và kiểm tra snapshot còn mới, giá và tồn trước pre-checkout. Kiểm thử xuyên suốt đến worker với adapter giả lập. Chưa bật checkout trong polling live, chưa kiểm thử với nhà cung cấp thật.
+
+- Đã nối đường chạy LIVE_PURCHASE với CanBoSo, Stars và worker. Mặc định khóa bằng BWD_ENABLE_LIVE_PURCHASE=0. Chưa kích hoạt. Giá VND/Star cấu hình riêng, DB live riêng và cần khóa mã hóa riêng. Pre-checkout từ chối nếu snapshot cũ từ 15 giây trở lên. Chưa có đồng bộ nền và đối soát mua CanBoSo.

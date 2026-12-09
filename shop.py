@@ -139,10 +139,13 @@ def main():
     from catalog_snapshot import CatalogSnapshot
 
     mode = os.getenv("SHOP_MODE", "MOCK")
-    if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST"):
+    if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST", "LIVE_PURCHASE"):
         raise SystemExit("SHOP_MODE chưa được hỗ trợ.")
+    live_sales = mode == "LIVE_PURCHASE"
+    if live_sales and os.getenv("BWD_ENABLE_LIVE_PURCHASE") != "1":
+        raise SystemExit("LIVE_PURCHASE chưa được mở bán.")
     supplier_key = os.getenv("CANBOSO_API_KEY")
-    if mode == "LIVE_READ_ONLY" and not supplier_key:
+    if (mode == "LIVE_READ_ONLY" or live_sales) and not supplier_key:
         raise SystemExit("Cần đặt CANBOSO_API_KEY để đọc danh mục thật.")
     testing_stars = mode == "STARS_TEST"
     token = os.environ.get("TELEGRAM_TEST_BOT_TOKEN" if testing_stars else "BOT_TOKEN")
@@ -151,10 +154,13 @@ def main():
     db_path = os.getenv("STARS_TEST_DB", "stars-test.sqlite") if testing_stars else os.getenv(
         "SHOP_DB", "shop.sqlite"
     )
+    if live_sales:
+        db_path = os.getenv("LIVE_SHOP_DB", "shop-live.sqlite")
     shop = Shop(db_path)
-    shop.seed()
+    if not live_sales:
+        shop.seed()
     care = CustomerCare(shop)
-    live_catalog = CatalogSnapshot(shop) if mode == "LIVE_READ_ONLY" else None
+    live_catalog = CatalogSnapshot(shop) if mode == "LIVE_READ_ONLY" or live_sales else None
     restock = Restock(shop) if mode == "MOCK" else None
     sandbox = None
     if testing_stars:
@@ -172,6 +178,22 @@ def main():
             )
         except ValueError:
             raise SystemExit("Cấu hình khóa hoặc giá Stars STARS_TEST không hợp lệ.") from None
+
+    if live_sales:
+        from live_commerce import LiveCommerce
+        from purchase import CanBoSoPurchase
+
+        try:
+            key = bytes.fromhex(os.environ.get("LIVE_DELIVERY_KEY", ""))
+            if len(key) != 32:
+                raise ValueError
+            sandbox = LiveCommerce(
+                shop, live_catalog, lambda: fetch_products(supplier_key),
+                CanBoSoPurchase(supplier_key, enabled=True).buy,
+                key, int(os.environ.get("LIVE_VND_PER_STAR", "")),
+            )
+        except ValueError:
+            raise SystemExit("Cấu hình khóa giao hàng hoặc tỷ lệ Stars live không hợp lệ.") from None
 
     test_path = "/test" if testing_stars else ""
 
@@ -222,12 +244,12 @@ def main():
             try:
                 if mode == "LIVE_READ_ONLY" and args and args[0] in ("/buy", "/pay"):
                     answer = "Giao dịch đang khóa. Bạn có thể xem danh mục."
-                elif mode == "LIVE_READ_ONLY" and args and (
+                elif live_catalog is not None and args and (
                     args[0] in ("/catalog", "/search") or args == ["Danh", "mục"]
                 ):
                     page = int(args[1]) if args[0] == "/catalog" and len(args) == 2 else 1
                     query = " ".join(args[1:]) if args[0] == "/search" else ""
-                    answer = live_catalog.show(lambda: fetch_products(supplier_key), price, page, query)
+                    answer = live_catalog.show(lambda: fetch_products(supplier_key), price, page, query, checkout=live_sales)
                 else:
                     if args == ["/start"]:
                         care.register(owner)
