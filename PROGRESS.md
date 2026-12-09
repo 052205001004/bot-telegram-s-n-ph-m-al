@@ -19,3 +19,13 @@
 - Đã thêm CI, Dockerfile, Compose và START_HERE. SQLite vẫn là kho dữ liệu hiện tại.
 - Chưa dùng REA MCP do phiên không có tool. Chưa tương tác trực tiếp với bot tham chiếu.
 - Còn thiếu Stars, worker mua và giao thật, ví, API đại lý, dashboard, Telegram admin, thông báo nhập hàng và migration có phiên bản.
+
+## Worker giả lập
+- Đã tách xác nhận/trừ kho và tạo mã giao. Bảng mock_payments được bổ sung khi mở SQLite, giữ nguyên đơn cũ.
+- Đã kiểm thử khởi động lại worker, sai số tiền, xác nhận lặp và trừ kho một lần.
+- Worker chỉ lưu mã giả lập. Chưa có hàng đợi gửi Telegram hay gọi mua nhà cung cấp.
+
+## V6
+- Đang chạy Goal Mode. Tiêu chí đầy đủ trong GOAL.md.
+- Migration cho schema shop đã có phiên bản và rollback. Cần nối các schema bổ sung.
+- Nhánh song song: API đại lý, quản trị, thông báo tồn kho. Luồng chính tiếp tục Stars và hàng đợi giao.

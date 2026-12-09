@@ -5,6 +5,8 @@ from decimal import Decimal
 from math import ceil
 from uuid import uuid4
 
+from schema import migrate
+
 
 def price(cost: int) -> int:
     return ceil(max(Decimal(cost) * Decimal("1.13"), cost + 5000) / 1000) * 1000
@@ -13,8 +15,7 @@ def price(cost: int) -> int:
 class Shop:
     def __init__(self, path):
         self.path = path
-        with closing(self.connect()) as db, db:
-            db.executescript("""
+        migrate(path, "shop", (tuple(statement.strip() for statement in """
                 CREATE TABLE IF NOT EXISTS products (
                     id INTEGER PRIMARY KEY, name TEXT NOT NULL,
                     cost INTEGER NOT NULL CHECK(cost >= 0),
@@ -32,7 +33,7 @@ class Shop:
                     amount INTEGER NOT NULL,
                     confirmed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
-            """)
+            """.split(";") if statement.strip()),))
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10)
