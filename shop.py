@@ -138,6 +138,7 @@ def main():
     from supplier import CatalogError, fetch_products
     from catalog_snapshot import CatalogSnapshot
     from background import background
+    from telegram_admin import TelegramAdmin
 
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST", "LIVE_PURCHASE"):
@@ -161,6 +162,11 @@ def main():
     if not live_sales:
         shop.seed()
     care = CustomerCare(shop)
+    try:
+        admin_ids = {int(v) for v in os.getenv("ADMIN_IDS", "").split(",") if v.strip()}
+    except ValueError:
+        raise SystemExit("ADMIN_IDS cần chứa các ID số phân cách bằng dấu phẩy.") from None
+    admin = TelegramAdmin(shop, admin_ids, mock=mode == "MOCK")
     live_catalog = CatalogSnapshot(shop) if mode == "LIVE_READ_ONLY" or live_sales else None
     restock = Restock(shop) if mode == "MOCK" else None
     sandbox = None
@@ -242,7 +248,9 @@ def main():
                 owner = message["from"]["id"]
                 args = message["text"].split()
                 try:
-                    if mode == "LIVE_READ_ONLY" and args and args[0] in ("/buy", "/pay"):
+                    if args and args[0] in admin.commands:
+                        answer = admin.reply(owner, args)
+                    elif mode == "LIVE_READ_ONLY" and args and args[0] in ("/buy", "/pay"):
                         answer = "Giao dịch đang khóa. Bạn có thể xem danh mục."
                     elif live_catalog is not None and args and (
                         args[0] in ("/catalog", "/search") or args == ["Danh", "mục"]

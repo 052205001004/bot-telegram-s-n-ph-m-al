@@ -32,3 +32,21 @@ class CustomerCareTests(unittest.TestCase):
         first = self.care.create(1, "Lỗi", order)
         self.assertEqual(first, self.care.create(1, "Lỗi", order))
         self.assertEqual(len(self.care.list(1)), 1)
+
+    def test_stars_warranty_requires_delivery_and_correct_owner(self):
+        from stars import Stars
+
+        order, _ = self.shop.checkout(1, 1, 1)
+        stars = Stars(self.shop, bytes(32))
+        invoice = stars.invoice(1, order, 20)
+        payment = dict(id="test", invoice_payload=invoice["payload"], currency="XTR",
+                       total_amount=20, telegram_payment_charge_id="test-charge")
+        self.assertTrue(stars.precheckout(1, payment))
+        stars.paid(1, payment)
+        with self.assertRaises(ValueError):
+            self.care.create(1, "Chưa giao", order)
+        stars.prepare_delivery(order, "fixture")
+        self.assertTrue(stars.deliver_one(lambda *args, **kwargs: None))
+        with self.assertRaises(ValueError):
+            self.care.create(2, "Không phải chủ đơn", order)
+        self.assertIsNotNone(self.care.create(1, "Đã giao", order))

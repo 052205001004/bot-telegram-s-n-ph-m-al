@@ -28,3 +28,6 @@ Trong STARS_TEST, có thể cấu hình `STARS_TEST_ADMIN_IDS` bằng danh sách
 
 ## Đối soát CanBoSo
 Sau khi có cấu hình live hợp lệ, `python review_purchase.py <mã đơn BWD>` đọc trạng thái theo mã CanBoSo đã lưu và ghi nhật ký. API tra cứu không trả dữ liệu giao. Đơn timeout chưa có mã CanBoSo cần đối chiếu thủ công với nhà cung cấp, không mua lại chỉ vì thiếu mã.
+
+## Quản trị Telegram
+Khai báo ADMIN_IDS với các ID số cách nhau bằng dấu phẩy rồi dùng /admin trong chat riêng. Có xem danh sách yêu cầu, đóng ticket và xem danh mục. Trong MOCK, /admin_stock cập nhật kho mẫu và ghi nhật ký.

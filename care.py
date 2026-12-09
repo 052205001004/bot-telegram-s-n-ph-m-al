@@ -40,6 +40,15 @@ class CustomerCare:
                     "SELECT 1 FROM orders WHERE id=? AND owner=? AND delivery IS NOT NULL",
                     (order_id, owner)
                 ).fetchone()
+                if not eligible and db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stars_jobs'"
+                ).fetchone():
+                    eligible = db.execute(
+                        "SELECT 1 FROM orders o JOIN stars_jobs j ON j.order_id=o.id "
+                        "WHERE o.id=? AND o.owner=? AND j.state='SENT' "
+                        "AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=o.id)",
+                        (order_id, owner),
+                    ).fetchone()
                 if not eligible:
                     raise ValueError("Không tìm thấy đơn đã giao của bạn.")
                 existing = db.execute(

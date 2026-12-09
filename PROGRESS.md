@@ -61,3 +61,5 @@
 - LIVE_PURCHASE làm mới danh mục và xử lý giao hàng trên hai luồng nền riêng. Polling không gọi CanBoSo khi xem hoặc tạo hóa đơn; snapshot quá hạn chặn tạo hóa đơn và pre-checkout. Lỗi refresh thử lại sau 60 giây. Chưa kiểm thử giới hạn API trên dịch vụ thật.
 
 - Đối soát CanBoSo đã có GET chính xác theo mã đã lưu và nhật ký trạng thái, không phát sinh mua/giao. Đơn chưa biết mã nhà cung cấp vẫn cần đối chiếu thủ công. Fixture đạt, chưa gọi API có xác thực thật.
+
+- Telegram Admin có allowlist theo ID, quản lý ticket, kho mock và nhật ký thao tác. Đơn Stars đã gửi và chưa hoàn tiền đủ điều kiện mở bảo hành. Chưa có quản lý giá và chưa bật live.
