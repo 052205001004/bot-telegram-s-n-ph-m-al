@@ -100,6 +100,17 @@ class CustomerCare:
                     evidence TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )""",
+            ), (
+                """CREATE TABLE IF NOT EXISTS warranty_supplier_reference_events (
+                    id INTEGER PRIMARY KEY,
+                    ticket_id INTEGER NOT NULL REFERENCES warranty_cases(ticket_id) ON DELETE CASCADE,
+                    actor INTEGER NOT NULL,
+                    supplier_reference TEXT NOT NULL CHECK(length(supplier_reference) BETWEEN 1 AND 160),
+                    evidence TEXT NOT NULL CHECK(length(evidence) BETWEEN 1 AND 200),
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )""",
+                "CREATE INDEX IF NOT EXISTS warranty_supplier_reference_ticket "
+                "ON warranty_supplier_reference_events(ticket_id,id)",
             )))
         migrate(shop.path, "customer_profiles", ((
             "ALTER TABLE customers ADD COLUMN username TEXT",
@@ -351,6 +362,35 @@ class CustomerCare:
                 (ticket, actor, reason.strip()),
             )
             return admin_id
+
+    def set_warranty_supplier_reference(self, ticket, supplier_reference, actor, evidence):
+        if (type(ticket) is not int or ticket <= 0 or type(actor) is not int
+                or not isinstance(supplier_reference, str)
+                or not 1 <= len(supplier_reference.strip()) <= 160
+                or any(ord(char) < 32 for char in supplier_reference)
+                or not isinstance(evidence, str) or not 1 <= len(evidence.strip()) <= 200):
+            raise ValueError("Tham chiếu nhà cung cấp hoặc bằng chứng không hợp lệ.")
+        supplier_reference = supplier_reference.strip()
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            case = db.execute("SELECT supplier_reference FROM warranty_cases WHERE ticket_id=?", (ticket,)).fetchone()
+            if case is None:
+                raise ValueError("Không tìm thấy hồ sơ bảo hành.")
+            if case["supplier_reference"] == supplier_reference:
+                return False
+            db.execute("UPDATE warranty_cases SET supplier_reference=?,changed_at=CURRENT_TIMESTAMP "
+                       "WHERE ticket_id=?", (supplier_reference, ticket))
+            db.execute("INSERT INTO warranty_supplier_reference_events "
+                       "(ticket_id,actor,supplier_reference,evidence) VALUES (?,?,?,?)",
+                       (ticket, actor, supplier_reference, evidence.strip()))
+            return True
+
+    def warranty_supplier_reference_history(self, ticket, *, limit=50):
+        with closing(self.shop.connect()) as db:
+            return db.execute(
+                "SELECT actor,supplier_reference,evidence,created_at FROM warranty_supplier_reference_events "
+                "WHERE ticket_id=? ORDER BY id DESC LIMIT ?", (ticket, min(max(int(limit), 1), 100)),
+            ).fetchall()
 
     def set_warranty_expiry(self, ticket, expires_at, actor, reason):
         if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 200:

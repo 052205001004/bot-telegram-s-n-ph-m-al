@@ -1347,6 +1347,9 @@ ADMIN_EN = {
     "Chưa ghi nhận": "Not recorded", "Khoản tài chính riêng, chưa quy đổi": "Separate financial items, unconverted",
     "Hoàn Stars": "Stars refunds", "Chi phí nhà cung cấp nhập thủ công": "Manually recorded supplier costs",
     "Lợi nhuận ròng": "Net profit", "Biên gộp cùng đơn": "Same-order gross margin",
+    "Tham chiếu nhà cung cấp ": "Supplier reference ", "Lưu tham chiếu NCC": "Save supplier reference",
+    "Supplier reference history:": "Supplier reference history:",
+    "Chưa có lịch sử tham chiếu nhà cung cấp.": "No supplier reference history.",
     "Biên gộp theo ngày UTC và tiền tệ": "Gross margin by UTC day and currency",
     "Biên gộp theo tháng UTC và tiền tệ": "Gross margin by UTC month and currency",
     "Biên gộp theo sản phẩm và tiền tệ": "Gross margin by product and currency",
@@ -1997,6 +2000,12 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
         ident = row["id"]
         kind = "Bảo hành" if row["order_id"] else "Hỗ trợ"
         action = ""
+        reference_history = care.warranty_supplier_reference_history(ident, limit=5) if row["order_id"] else ()
+        reference_audit = "<br>".join(
+            f"{escape(item['created_at'])} · {escape(item['supplier_reference'])} · "
+            f"{escape(item['evidence'])}"
+            for item in reference_history
+        ) or "Chưa có lịch sử tham chiếu nhà cung cấp."
         thread_state = threads.get(ident, {"messages": [], "total": 0})
         thread_messages = thread_state["messages"]
         thread = []
@@ -2039,6 +2048,9 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
                 f'<form method="post" action="/warranty/expiry"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
                 f'<input type="hidden" name="id" value="{ident}"><label>Hạn ISO-8601 hoặc để trống <input name="expires_at" maxlength="40" value="{escape(row["expires_at"] or "", quote=True)}"></label>'
                 f'<label>Chính sách/nguồn xác minh <input name="reason" maxlength="200" required></label><button>Lưu eligibility</button></form>'
+                f'<form method="post" action="/warranty/supplier-reference"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
+                f'<input type="hidden" name="id" value="{ident}"><label>Tham chiếu nhà cung cấp <input name="supplier_reference" maxlength="160" value="{escape(row["supplier_reference"] or "", quote=True)}" required></label>'
+                f'<label>Bằng chứng/ghi chú <input name="evidence" maxlength="200" required></label><button>Lưu tham chiếu NCC</button></form>'
             )
             if shop.warranty_attachments is not None:
                 attachments = shop.warranty_attachments.list_for_owner(row["owner"], ident)
@@ -2058,7 +2070,9 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
         rows.append(
             f"<tr><td>{ident}</td><td>{kind}</td><td>{escape(row['body'])}</td>"
             f"<td>{escape(row['warranty_status'] or row['status'])} · {escape(row['eligibility'] or '—')} · "
-            f"{escape(row['expires_at'] or 'no expiry')} · admin {row['assigned_admin'] or '—'}</td>"
+            f"{escape(row['expires_at'] or 'no expiry')} · admin {row['assigned_admin'] or '—'} · "
+            f"Supplier ref: {escape(row['supplier_reference'] or 'none')}<br>"
+            f"Supplier reference history:<br>{reference_audit}</td>"
             f"<td>{''.join(thread)}</td><td>{action}</td></tr>"
         )
     return admin_page("Quản trị", f"""<section>{cards}</section>
@@ -2357,7 +2371,7 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                               "/reseller-profiles/approve", "/reseller-profiles/suspend")
             action_paths = ("/delivery-review", "/restock-review", "/mock-delivery-review",
                             "/warranty/state", "/warranty/assign", "/warranty/expiry",
-                            "/warranty/notification-review")
+                            "/warranty/supplier-reference", "/warranty/notification-review")
             inventory_paths = ("/internal-inventory/enable", "/internal-inventory/import",
                                "/internal-inventory/expire")
             if self.path not in ("/tickets/close", "/tickets/reply", "/pricing", "/products", "/product-details",
@@ -2786,6 +2800,19 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                     ticket_id = int(raw_id)
                     eligibility = care.set_warranty_expiry(ticket_id, expires_at or None, 0, reason)
                     record_admin_change(shop, "warranty_eligibility", ticket_id, eligibility)
+                elif self.path == "/warranty/supplier-reference":
+                    raw_id, = form["id"]
+                    supplier_reference, = form["supplier_reference"]
+                    evidence, = form["evidence"]
+                    if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 19:
+                        raise ValueError("Mã hồ sơ không hợp lệ.")
+                    ticket_id = int(raw_id)
+                    changed = care.set_warranty_supplier_reference(
+                        ticket_id, supplier_reference, 0, evidence,
+                    )
+                    if changed:
+                        record_admin_change(shop, "warranty_supplier_reference", ticket_id,
+                                            f"Supplier reference updated · {evidence.strip()[:100]}")
                 elif self.path == "/warranty/notification-review":
                     raw_id, = form["id"]
                     decision, = form["decision"]

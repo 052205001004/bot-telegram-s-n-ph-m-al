@@ -148,6 +148,16 @@ class CustomerCareTests(unittest.TestCase):
         self.shop.pay_mock(19, order)
         ticket = self.care.create(19, "License does not activate", order)
         self.assertEqual(self.care.warranty_case(19, ticket)["eligibility"], "UNKNOWN")
+        self.assertTrue(self.care.set_warranty_supplier_reference(
+            ticket, "SUP-CASE-19", 99, "supplier ticket confirmed by owner"))
+        self.assertFalse(self.care.set_warranty_supplier_reference(
+            ticket, "SUP-CASE-19", 99, "repeat submission"))
+        supplier_refs = self.care.warranty_supplier_reference_history(ticket)
+        self.assertEqual(len(supplier_refs), 1)
+        self.assertEqual((supplier_refs[0]["supplier_reference"], supplier_refs[0]["evidence"],
+                          supplier_refs[0]["actor"]),
+                         ("SUP-CASE-19", "supplier ticket confirmed by owner", 99))
+        self.assertNotIn("SUP-CASE-19", customer_reply(self.care, 19, ["/warranty_history"]))
         self.care.assign_warranty(ticket, 700, 99, "Assigned to admin")
         self.assertEqual(self.care.set_warranty_expiry(
             ticket, "2099-12-31T23:59:00+07:00", 99, "Verified product policy"), "ELIGIBLE")

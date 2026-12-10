@@ -143,6 +143,40 @@ class AdminTests(unittest.TestCase):
                     )]
                 self.assertEqual(audit, ["ADD", "VIEW"])
 
+    def test_warranty_supplier_reference_is_csrf_protected_and_audited_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "warranty-supplier-ref.sqlite")
+            shop.seed()
+            care = CustomerCare(shop)
+            order, _ = shop.checkout(992, 1, 1)
+            shop.pay_mock(992, order)
+            ticket = care.create(992, "Supplier warranty case", order)
+            with running_admin(shop) as request:
+                status, page = request("GET", "/")
+                self.assertEqual(status, 200)
+                self.assertIn("Lưu tham chiếu NCC", page)
+                csrf = re.search(r'name="csrf" value="([^\"]+)"', page)[1]
+                form = {"csrf": csrf, "id": str(ticket), "supplier_reference": "SUP-CASE-992",
+                        "evidence": "owner opened supplier case"}
+                self.assertEqual(request("POST", "/warranty/supplier-reference", {
+                    **form, "csrf": "wrong",
+                })[0], 403)
+                self.assertEqual(request("POST", "/warranty/supplier-reference", form)[0], 303)
+                self.assertEqual(request("POST", "/warranty/supplier-reference", form)[0], 303)
+                status, page = request("GET", "/")
+                self.assertEqual(status, 200)
+                self.assertIn("Supplier ref: SUP-CASE-992", page)
+                self.assertIn("SUP-CASE-992 · owner opened supplier case", page)
+            history = care.warranty_supplier_reference_history(ticket)
+            self.assertEqual(len(history), 1)
+            self.assertEqual((history[0]["supplier_reference"], history[0]["evidence"]),
+                             ("SUP-CASE-992", "owner opened supplier case"))
+            with closing(shop.connect()) as db:
+                audit_count = db.execute(
+                    "SELECT COUNT(*) FROM admin_actions WHERE action='warranty_supplier_reference'"
+                ).fetchone()[0]
+            self.assertEqual(audit_count, 1)
+
     def test_admin_order_filters_and_xlsx_export_are_authenticated_and_readable(self):
         from openpyxl import load_workbook
         import io
