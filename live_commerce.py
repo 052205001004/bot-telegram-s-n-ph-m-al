@@ -9,11 +9,11 @@ from supplier_checkout import SupplierCheckout
 
 
 class LiveCommerce(StarsSandbox):
-    def __init__(self, shop, catalog, fetch, buy, key, vnd_per_star, clock=time):
+    def __init__(self, shop, catalog, fetch, buy, key, vnd_per_star, clock=time, admin_ids=()):
         self.stars = Stars(shop, key)
         self.fulfillment = Fulfillment(self.stars)
         self.refunds = Refunds(self.stars)
-        self.admin_ids = frozenset()
+        self.admin_ids = frozenset(admin_ids)
         self.catalog = catalog
         self.fetch = fetch
         self.buy = buy

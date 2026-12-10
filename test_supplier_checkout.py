@@ -73,6 +73,37 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.assertFalse(commerce.work(telegram))
         buy.assert_called_once()
 
+    def test_live_refund_route_uses_allowlisted_admin(self):
+        from live_commerce import LiveCommerce
+
+        fetch = Mock(return_value=[SupplierProduct("fixture-sku", "Fixture", 159000, 4, "account")])
+        buy = Mock(return_value=PurchaseResult("fixture-1", "COMPLETED", (("one", "fixture"),)))
+        commerce = LiveCommerce(self.stars.shop, self.catalog, fetch, buy, bytes(32), 1000,
+                                clock=lambda: 100, admin_ids={99})
+        telegram = Mock(return_value=True)
+        invoice = commerce.create_invoice(12, 1, 1)
+        amount = invoice["prices"][0]["amount"]
+        payment = dict(currency="XTR", total_amount=amount, invoice_payload=invoice["payload"],
+                       telegram_payment_charge_id="fixture-charge")
+        query = dict(payment, id="query", **{"from": {"id": 12}})
+        commerce.payment_update({"pre_checkout_query": query}, telegram)
+        self.assertTrue(telegram.call_args.kwargs["ok"])
+        commerce.handle({"message": {"chat": {"type": "private", "id": 12},
+                                     "from": {"id": 12}, "successful_payment": payment}}, telegram)
+        order = commerce.stars.history(12)[0]["order_id"]
+
+        commerce.handle({"message": {"chat": {"type": "private", "id": 12},
+                                     "from": {"id": 12}, "text": f"/refund {order} test"}}, telegram)
+        self.assertEqual(telegram.call_args.kwargs["text"], "Bạn không có quyền hoàn tiền.")
+        self.assertFalse(any(call.args == ("refundStarPayment",) for call in telegram.call_args_list))
+
+        commerce.handle({"message": {"chat": {"type": "private", "id": 99},
+                                     "from": {"id": 99}, "text": f"/refund {order} test"}}, telegram)
+        refunds = [call for call in telegram.call_args_list if call.args == ("refundStarPayment",)]
+        self.assertEqual(len(refunds), 1)
+        self.assertEqual(refunds[0].kwargs["user_id"], 12)
+        self.assertEqual(commerce.stars.history(12)[0]["state"], "REFUND_REFUNDED")
+
     def test_price_rules_match_catalog_checkout_and_existing_quote(self):
         event = self.event()
         rules = self.checkout.pricing
