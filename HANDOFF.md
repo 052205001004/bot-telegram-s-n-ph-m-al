@@ -13,7 +13,7 @@ Current Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = TRUE` for the assessed source s
 - G-01 adds encrypted per-license inventory for MOCK; G-02 moves stale Stars SENDING jobs to manual review without automatic retry.
 - Independent review verified worker quarantine, UTF-16 limits, key separation, and reservation/stock transaction behavior.
 - Final regression: 222/222 passed in 58.833 s; focused/static checks passed.
-- Final V9 commit `fb287807ee921a74b53f9bb571926c0d93c066f8` is pushed to `main`; fetch verified `origin/main` matches.
+- V9 source commit `fb287807ee921a74b53f9bb571926c0d93c066f8` and delivery documentation checkpoint `a56d953b0994dea564ee79f9c62015a953f77759` are pushed; `origin/main` matched after the documentation checkpoint.
 - Continue from current HEAD; do not reset or clean. No live payment/purchase or Docker Engine/deployment work.
 
 ## Lịch sử V7 (preserved)

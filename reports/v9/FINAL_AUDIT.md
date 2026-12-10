@@ -38,4 +38,4 @@
 
 ## Shipping result
 
-Commit `fb287807ee921a74b53f9bb571926c0d93c066f8` is pushed to `main`; fetched `origin/main` equals local HEAD. Independent review found no remaining concrete source defect, and no independent source implementation task remains within the evidence-backed scope. External/live limitations stay explicit.
+Source commit `fb287807ee921a74b53f9bb571926c0d93c066f8` and delivery documentation checkpoint `a56d953b0994dea564ee79f9c62015a953f77759` are pushed to `main`; fetched `origin/main` matched local HEAD after the documentation checkpoint. Independent review found no remaining concrete source defect, and no independent source implementation task remains within the evidence-backed scope. External/live limitations stay explicit.

@@ -11,7 +11,7 @@ Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = TRUE` for assessed source scope; see `r
 - G-01 internal inventory and G-02 stale Stars-send recovery are implemented; independent review verified worker quarantine, UTF-16 bounds, key separation and no-partial-reserve behavior.
 - Final offline regression: 222/222 passed in 58.833 s; focused tests and static/config checks passed.
 - Combined checkout remains per-SKU due missing order-item/refund/partial-failure semantics. Additional supplier/live payment, public reseller, and DB infra are contract or scale blockers, not falsely marked complete.
-- Shipped: `fb287807ee921a74b53f9bb571926c0d93c066f8`; fetched `origin/main` exactly matches local HEAD. No independent implementation task remains in assessed source scope.
+- Source shipped at `fb287807ee921a74b53f9bb571926c0d93c066f8`; the delivery documentation checkpoint `a56d953b0994dea564ee79f9c62015a953f77759` was also pushed and remote-verified. No independent implementation task remains in assessed source scope.
 - Restrictions: no real purchase/payment, no new bot/token, no live supplier POST, no Docker Engine changes/deploy, and preserve all existing credentials, `work/`, databases and worktrees.
 
 **Cập nhật:** 2026-12-10, Asia/Bangkok. Goal Mode đã đạt exit predicate; trạng thái/tiêu chí tại [GOAL.md](GOAL.md).

@@ -8,7 +8,7 @@ Feature-parity source upgrade is now the active objective. V7 remains recorded b
 
 ### V9 checkpoint — 2026-12-10, source and review complete
 
-- Branch `main`, verified HEAD and `origin/main`: `fb287807ee921a74b53f9bb571926c0d93c066f8`.
+- V9 source commit on `main`: `fb287807ee921a74b53f9bb571926c0d93c066f8`; delivery documentation checkpoint: `a56d953b0994dea564ee79f9c62015a953f77759` (remote matched after that push).
 - Baseline: 209/209 tests passed in 54.137 seconds.
 - Tracked tree clean before V9 docs; existing `work/` remains untracked and untouched.
 - Main architecture: Python 3.11, SQLite, Telegram Bot API, CanBoSo catalog/purchase, Stars, threaded background workers, loopback admin and mock-only reseller API.
