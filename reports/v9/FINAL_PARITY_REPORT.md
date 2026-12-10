@@ -9,7 +9,7 @@ The register contains 40 leaf requirements in 20 groups. Three leaves are exclud
 | Measure | Result | Meaning |
 |---|---:|---|
 | Applicable source present | 36/37 (97.3%) | At least some corresponding BWD source exists; partial source counts as present. This is not functional parity. |
-| Complete offline/mock acceptance evidence | 24/37 (64.9%) | Leaves in `V9.1_REQUIREMENTS.tsv` marked `VERIFIED_OFFLINE`; evidence is local tests/fixtures only. |
+| Complete offline/mock acceptance evidence | 26/37 (70.3%) | Leaves in `V9.1_REQUIREMENTS.tsv` marked `VERIFIED_OFFLINE`; evidence is local tests/fixtures only. |
 | Live-verified applicable requirements | 0/37 (0%) | No live Telegram, supplier, payment, or production operation was performed. |
 | Strict parity against the private reference bot | Not calculable | Only screenshots and public contracts are observable; unseen backend behavior cannot be enumerated or scored. |
 
@@ -31,4 +31,4 @@ REA and Telegram-reference analysis is restricted to normal user-visible evidenc
 
 ## Delivery verification
 
-Final offline regression: **290/290 passed in 104.890 s**. Focused Admin/Telegram localization passed 48 tests; customer localization passed 71 tests. This includes explicit private Telegram warranty caption ingress, owner-scoped encrypted storage, bounded 5 MiB downloads and duplicate handling; Web Admin catalog audit across eight pages; and English Telegram Admin fixed replies and dynamic labels. `compileall`, `git diff --check`, and `docker compose config --quiet` passed. AST inventory is 79 Python files/843 symbols. Source commit `ba94f8e256e3d26defd8cac3658731fd0539a700` is pushed and matched `origin/main`; no live service or Docker Engine/container was used.
+Final offline regression: **292/292 passed in 94.358 s** after adding two combined local customer/reseller Admin recovery journeys. Focused Admin/Telegram localization passed 48 tests; customer localization passed 71 tests; integrated journeys passed 2 tests. The suite includes explicit private Telegram warranty caption ingress, owner-scoped encrypted storage, bounded 5 MiB downloads and duplicate handling; Web Admin catalog audit across eight pages; and English Telegram Admin fixed replies and dynamic labels. AST inventory is 80 Python files/847 symbols. Compile-all, Compose config and diff checks passed. Source commit `33043516cf6c15a90f1018a70c1408ce0d8be016` is pushed and matched `origin/main`; no live service or Docker Engine/container was used.

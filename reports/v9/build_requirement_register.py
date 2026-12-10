@@ -10,7 +10,7 @@ OFFLINE_VERIFIED = {
     "V91-02.01", "V91-02.02", "V91-03.01", "V91-03.02", "V91-04.02",
     "V91-06.01", "V91-07.01", "V91-07.02", "V91-08.01", "V91-10.01",
     "V91-11.01", "V91-11.02", "V91-14.01", "V91-14.02", "V91-16.01", "V91-17.01",
-    "V91-13.01", "V91-13.02", "V91-15.01", "V91-15.02", "V91-17.02", "V91-19.01", "V91-20.01", "V91-20.02",
+    "V91-13.01", "V91-13.02", "V91-15.01", "V91-15.02", "V91-17.02", "V91-18.01", "V91-18.02", "V91-19.01", "V91-20.01", "V91-20.02",
 }
 
 SOURCE_SYMBOLS = {
@@ -48,8 +48,8 @@ SOURCE_SYMBOLS = {
     "V91-16.02": "admin_web.payments_page/operations/audit_sections",
     "V91-17.01": "test_shop/test_supplier/test_stars/test_internal_inventory integration suites",
     "V91-17.02": "test_admin_web/test_reseller/test_care/test_db_copy local HTTP/SQLite suites",
-    "V91-18.01": "test_shop/test_telegram_ui/test_care; no single Telegram runtime E2E",
-    "V91-18.02": "test_reseller/test_admin_web/test_stars; combined restart journey incomplete",
+    "V91-18.01": "test_v91_e2e.customer_callback_mock_delivery_order_history_and_warranty",
+    "V91-18.02": "test_v91_e2e.reseller_admin_payment_review_and_restart_recovery",
     "V91-19.01": "Resellers.authenticate, admin_web.handler_for/CSRF, telegram_ui callback validation",
     "V91-19.02": "internal_inventory encryption, Refunds.request, CanBoSoPurchase.buy",
     "V91-20.01": "all production modules; unittest full regression command",
@@ -128,8 +128,8 @@ GROUPS = [
         ("Admin/reseller/warranty/notification/migration/backup HTTP and SQLite boundaries", "test_admin_web.py,test_reseller.py,test_care.py,test_db_copy.py", "unittest local HTTP + temporary SQLite", "IMPLEMENTED", "No browser production workflow."),
     ]),
     ("End-to-end tests", "V9.1 customer/reseller/admin/recovery journeys", [
-        ("Customer catalog/cart/checkout/payment/delivery/history/warranty", "shop.py,telegram_ui.py,care.py", "test_shop.py,test_telegram_ui.py,test_care.py", "PARTIAL", "Journey tested across modules, but no single full runtime Telegram E2E."),
-        ("Reseller/admin/payment-review/restart recovery complete journeys", "reseller.py,admin_web.py,stars.py", "test_reseller.py,test_admin_web.py,test_stars.py", "PARTIAL", "Local segments exist; combined E2E and live states remain unverified."),
+        ("Customer catalog/cart/checkout/payment/delivery/history/warranty", "shop.py,telegram_ui.py,care.py,order_export.py", "test_v91_e2e.py", "MOCK_ONLY", "One local callback journey covers catalog selection, MOCK payment, worker restart/delivery, history and warranty; no live Telegram operation."),
+        ("Reseller/admin/payment-review/restart recovery complete journeys", "reseller.py,admin_web.py,stars.py", "test_v91_e2e.py", "MOCK_ONLY", "One local journey covers reseller checkout, MOCK delivery, Admin review dashboard and Stars stale-send review after restart; no live states."),
     ]),
     ("Security and transaction integrity", "V9.1 security review criteria", [
         ("Auth, owner isolation, API scope, callback validation, CSRF and export permissions", "reseller.py,admin_web.py,telegram_ui.py,order_export.py", "test_reseller.py,test_admin_web.py,test_telegram_ui.py,test_order_export.py", "IMPLEMENTED", "Targeted offline boundary tests; no deployment threat model certification."),
@@ -157,7 +157,7 @@ def build():
                                      else "PARTIAL_OR_NOT_VERIFIED"),
                 "test_result": "Scoped offline/mock tests; see TEST_RESULTS.md" if f"V91-{group_number:02d}.{leaf_number:02d}" in OFFLINE_VERIFIED
                               else "see scoped status note",
-                "commit": "ba94f8e256e3d26defd8cac3658731fd0539a700",
+                "commit": "33043516cf6c15a90f1018a70c1408ce0d8be016",
             })
     with OUT.open("w", encoding="utf-8", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=rows[0].keys(), delimiter="\t", lineterminator="\n")

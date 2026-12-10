@@ -1,6 +1,6 @@
 # V9.1 function-level source comparison
 
-Generated from 79 root Python files (37 test modules) at the current worktree. The AST scan records definitions, syntactic call-name sites, SQL-like strings and environment reads; it is not a whole-program proof. Dynamic imports, callbacks, Telegram dispatch, SQL assembled across helpers and external effects require the prose path review below.
+Generated from 80 root Python files (38 test modules) at the current worktree. The AST scan records definitions, syntactic call-name sites, SQL-like strings and environment reads; it is not a whole-program proof. Dynamic imports, callbacks, Telegram dispatch, SQL assembled across helpers and external effects require the prose path review below.
 
 ## Symbol inventory
 
@@ -21,7 +21,7 @@ Generated from 79 root Python files (37 test modules) at the current worktree. T
 | `admin_web.py` | `parse_inventory_upload` | 48 | none observed | not detected | not detected |
 | `admin_web.py` | `order_overview` | 72 | none observed | yes | not detected |
 | `admin_web.py` | `order_detail_page` | 118 | test_admin_web | yes | not detected |
-| `admin_web.py` | `orders_page` | 162 | none observed | yes | not detected |
+| `admin_web.py` | `orders_page` | 162 | test_v91_e2e | yes | not detected |
 | `admin_web.py` | `payments_page` | 214 | test_admin_web | yes | not detected |
 | `admin_web.py` | `payment_section` | 380 | none observed | yes | not detected |
 | `admin_web.py` | `bar_chart` | 401 | none observed | not detected | not detected |
@@ -49,7 +49,7 @@ Generated from 79 root Python files (37 test modules) at the current worktree. T
 | `admin_web.py` | `gross_contribution_section` | 1225 | none observed | yes | not detected |
 | `admin_web.py` | `delivery_review_section` | 1259 | none observed | yes | not detected |
 | `admin_web.py` | `restock_review_section` | 1297 | none observed | yes | not detected |
-| `admin_web.py` | `operations` | 1359 | test_admin_web | yes | not detected |
+| `admin_web.py` | `operations` | 1359 | test_admin_web, test_v91_e2e | yes | not detected |
 | `admin_web.py` | `mock_delivery_review_section` | 1423 | none observed | yes | not detected |
 | `admin_web.py` | `admin_page` | 1454 | none observed | not detected | not detected |
 | `admin_web.py` | `internal_inventory_page` | 1492 | none observed | yes | not detected |
@@ -101,7 +101,7 @@ Generated from 79 root Python files (37 test modules) at the current worktree. T
 | `care.py` | `CustomerCare.validate_message` | 549 | admin_web | not detected | not detected |
 | `care.py` | `CustomerCare.append_customer_message` | 555 | none observed | yes | not detected |
 | `care.py` | `CustomerCare.append_admin_message` | 572 | admin_web, telegram_admin | yes | not detected |
-| `care.py` | `customer_reply` | 592 | shop, test_care, test_telegram_admin | yes | not detected |
+| `care.py` | `customer_reply` | 592 | shop, test_care, test_telegram_admin, test_v91_e2e | yes | not detected |
 | `care.py` | `ticket_status` | 801 | none observed | not detected | not detected |
 | `care.py` | `warranty_state_label` | 805 | none observed | not detected | not detected |
 | `care.py` | `warranty_eligibility_label` | 818 | none observed | not detected | not detected |
@@ -168,7 +168,7 @@ Generated from 79 root Python files (37 test modules) at the current worktree. T
 | `order_costs.py` | `class OrderCostSnapshots` | 6 | none observed | not detected | not detected |
 | `order_costs.py` | `OrderCostSnapshots.__init__` | 7 | reseller, supplier_restock | yes | not detected |
 | `order_export.py` | `history_footer` | 43 | shop, stars_sandbox | yes | not detected |
-| `order_export.py` | `order_detail` | 60 | shop | yes | not detected |
+| `order_export.py` | `order_detail` | 60 | shop, test_v91_e2e | yes | not detected |
 | `order_export.py` | `class ExportFilters` | 85 | none observed | not detected | not detected |
 | `order_export.py` | `export_filters` | 92 | admin_web, shop, test_order_export | not detected | not detected |
 | `order_export.py` | `export_filters.parse_day` | 93 | none observed | not detected | not detected |
@@ -241,15 +241,15 @@ Generated from 79 root Python files (37 test modules) at the current worktree. T
 | `reseller.py` | `Resellers.revoke_profile_key` | 179 | care, test_reseller | yes | not detected |
 | `reseller.py` | `Resellers.pending_profiles` | 194 | telegram_admin | yes | not detected |
 | `reseller.py` | `Resellers.record_usage` | 201 | test_reseller | yes | not detected |
-| `reseller.py` | `Resellers.issue` | 208 | admin_web, test_admin_web, test_reseller, test_telegram_admin | yes | not detected |
+| `reseller.py` | `Resellers.issue` | 208 | admin_web, test_admin_web, test_reseller, test_telegram_admin, test_v91_e2e | yes | not detected |
 | `reseller.py` | `Resellers.revoke` | 218 | admin_web, test_admin_web, test_reseller | yes | not detected |
 | `reseller.py` | `Resellers.rotate` | 222 | admin_web, test_reseller | yes | not detected |
 | `reseller.py` | `Resellers.authenticate` | 232 | test_care, test_order_export, test_reseller | yes | not detected |
 | `reseller.py` | `Resellers.products` | 268 | test_product_categories, test_reseller | yes | not detected |
 | `reseller.py` | `Resellers.product` | 279 | cart, telegram_ui | yes | not detected |
-| `reseller.py` | `Resellers.checkout` | 287 | shop, stars_sandbox, test_admin_directory, test_admin_web, test_care, test_db_copy, test_financial_ledger, test_fulfillment, test_internal_inventory, test_order_costs, test_order_export, test_refunds, test_reseller, test_restock, test_shop, test_stars, test_supplier_providers, test_telegram_admin, test_wallet, test_warranty_attachments, test_warranty_telegram | yes | not detected |
-| `reseller.py` | `Resellers.lookup` | 316 | fulfillment, refunds, stars, test_reseller | yes | not detected |
-| `reseller.py` | `Resellers.confirm_mock` | 332 | shop, test_admin_web, test_internal_inventory, test_order_export, test_reseller, test_shop, test_supplier_providers | not detected | not detected |
+| `reseller.py` | `Resellers.checkout` | 287 | shop, stars_sandbox, test_admin_directory, test_admin_web, test_care, test_db_copy, test_financial_ledger, test_fulfillment, test_internal_inventory, test_order_costs, test_order_export, test_refunds, test_reseller, test_restock, test_shop, test_stars, test_supplier_providers, test_telegram_admin, test_v91_e2e, test_wallet, test_warranty_attachments, test_warranty_telegram | yes | not detected |
+| `reseller.py` | `Resellers.lookup` | 316 | fulfillment, refunds, stars, test_reseller, test_v91_e2e | yes | not detected |
+| `reseller.py` | `Resellers.confirm_mock` | 332 | shop, test_admin_web, test_internal_inventory, test_order_export, test_reseller, test_shop, test_supplier_providers, test_v91_e2e | not detected | not detected |
 | `reseller.py` | `Resellers.summary` | 348 | supplier_providers, test_internal_inventory, test_supplier_providers | not detected | not detected |
 | `reseller.py` | `handler_for` | 353 | admin_web, test_admin_web, test_reseller | not detected | not detected |
 | `reseller.py` | `class handler_for.Handler` | 354 | none observed | not detected | not detected |
@@ -263,8 +263,8 @@ Generated from 79 root Python files (37 test modules) at the current worktree. T
 | `restock.py` | `Restock.__init__` | 65 | reseller, supplier_restock | yes | not detected |
 | `restock.py` | `Restock.subscribe` | 100 | test_admin_web, test_bot_locale, test_restock, test_supplier_checkout, test_telegram_admin | yes | not detected |
 | `restock.py` | `Restock.unsubscribe` | 108 | telegram_admin, test_admin_web, test_restock | yes | not detected |
-| `restock.py` | `Restock.deliver_one` | 118 | live_commerce, stars_sandbox, test_admin_web, test_bot_locale, test_care, test_fulfillment, test_refunds, test_restock, test_stars, test_supplier_checkout | yes | not detected |
-| `restock.py` | `Restock.review_delivery` | 156 | admin_web, review_delivery, test_admin_web, test_restock, test_stars | yes | not detected |
+| `restock.py` | `Restock.deliver_one` | 118 | live_commerce, stars_sandbox, test_admin_web, test_bot_locale, test_care, test_fulfillment, test_refunds, test_restock, test_stars, test_supplier_checkout, test_v91_e2e | yes | not detected |
+| `restock.py` | `Restock.review_delivery` | 156 | admin_web, review_delivery, test_admin_web, test_restock, test_stars, test_v91_e2e | yes | not detected |
 | `restock.py` | `Restock.claim_callback` | 187 | test_restock | yes | not detected |
 | `restock.py` | `Restock.finish_callback` | 214 | none observed | yes | not detected |
 | `restock.py` | `Restock.format_event` | 223 | test_restock | not detected | not detected |
@@ -282,23 +282,23 @@ Generated from 79 root Python files (37 test modules) at the current worktree. T
 | `shop.py` | `Shop.__init__` | 23 | reseller, supplier_restock | yes | not detected |
 | `shop.py` | `Shop.configure_warranty_attachments` | 94 | admin_web, test_admin_web | not detected | not detected |
 | `shop.py` | `Shop.configure_internal_inventory` | 100 | admin_web, test_admin_web, test_internal_inventory, test_supplier_providers, worker | not detected | yes |
-| `shop.py` | `Shop.mock_price` | 108 | reseller, restock, supplier_providers, telegram_admin, test_shop, test_telegram_ui | yes | not detected |
-| `shop.py` | `Shop.connect` | 125 | admin_directory, admin_web, bot_locale, care, cart, catalog_snapshot, db_copy, financial_ledger, fulfillment, internal_inventory, order_export, pricing, product_admin, product_categories, product_details, refunds, reseller, restock, schema, stars, supplier_checkout, supplier_health, supplier_providers, supplier_registry, supplier_restock, telegram_admin, telegram_ui, test_admin_web, test_bot_locale, test_care, test_db_copy, test_financial_ledger, test_fulfillment, test_internal_inventory, test_order_costs, test_order_export, test_pricing, test_product_categories, test_product_details, test_refunds, test_reseller, test_restock, test_schema, test_shop, test_stars, test_supplier_checkout, test_supplier_health, test_supplier_providers, test_supplier_registry, test_telegram_admin, test_telegram_ui, test_warranty_attachments, wallet, warranty_attachments | not detected | not detected |
-| `shop.py` | `Shop.seed` | 131 | reseller, test_admin_directory, test_admin_web, test_bot_locale, test_care, test_db_copy, test_financial_ledger, test_fulfillment, test_internal_inventory, test_order_costs, test_order_export, test_product_categories, test_refunds, test_reseller, test_restock, test_schema, test_shop, test_stars, test_stars_sandbox, test_supplier_providers, test_supplier_registry, test_telegram_admin, test_telegram_ui, test_wallet, test_warranty_attachments, test_warranty_telegram | yes | not detected |
-| `shop.py` | `Shop.catalog` | 137 | admin_web, telegram_admin, test_admin_web, test_order_costs, test_reseller, test_restock, test_shop, test_telegram_admin, test_telegram_ui | yes | not detected |
+| `shop.py` | `Shop.mock_price` | 108 | reseller, restock, supplier_providers, telegram_admin, test_shop, test_telegram_ui, test_v91_e2e | yes | not detected |
+| `shop.py` | `Shop.connect` | 125 | admin_directory, admin_web, bot_locale, care, cart, catalog_snapshot, db_copy, financial_ledger, fulfillment, internal_inventory, order_export, pricing, product_admin, product_categories, product_details, refunds, reseller, restock, schema, stars, supplier_checkout, supplier_health, supplier_providers, supplier_registry, supplier_restock, telegram_admin, telegram_ui, test_admin_web, test_bot_locale, test_care, test_db_copy, test_financial_ledger, test_fulfillment, test_internal_inventory, test_order_costs, test_order_export, test_pricing, test_product_categories, test_product_details, test_refunds, test_reseller, test_restock, test_schema, test_shop, test_stars, test_supplier_checkout, test_supplier_health, test_supplier_providers, test_supplier_registry, test_telegram_admin, test_telegram_ui, test_v91_e2e, test_warranty_attachments, wallet, warranty_attachments | not detected | not detected |
+| `shop.py` | `Shop.seed` | 131 | reseller, test_admin_directory, test_admin_web, test_bot_locale, test_care, test_db_copy, test_financial_ledger, test_fulfillment, test_internal_inventory, test_order_costs, test_order_export, test_product_categories, test_refunds, test_reseller, test_restock, test_schema, test_shop, test_stars, test_stars_sandbox, test_supplier_providers, test_supplier_registry, test_telegram_admin, test_telegram_ui, test_v91_e2e, test_wallet, test_warranty_attachments, test_warranty_telegram | yes | not detected |
+| `shop.py` | `Shop.catalog` | 137 | admin_web, telegram_admin, test_admin_web, test_order_costs, test_reseller, test_restock, test_shop, test_telegram_admin, test_telegram_ui, test_v91_e2e | yes | not detected |
 | `shop.py` | `Shop.category_products_page` | 157 | test_catalog_snapshot, test_shop | not detected | not detected |
-| `shop.py` | `Shop.checkout` | 181 | reseller, stars_sandbox, test_admin_directory, test_admin_web, test_care, test_db_copy, test_financial_ledger, test_fulfillment, test_internal_inventory, test_order_costs, test_order_export, test_refunds, test_reseller, test_restock, test_shop, test_stars, test_supplier_providers, test_telegram_admin, test_wallet, test_warranty_attachments, test_warranty_telegram | yes | not detected |
+| `shop.py` | `Shop.checkout` | 181 | reseller, stars_sandbox, test_admin_directory, test_admin_web, test_care, test_db_copy, test_financial_ledger, test_fulfillment, test_internal_inventory, test_order_costs, test_order_export, test_refunds, test_reseller, test_restock, test_shop, test_stars, test_supplier_providers, test_telegram_admin, test_v91_e2e, test_wallet, test_warranty_attachments, test_warranty_telegram | yes | not detected |
 | `shop.py` | `Shop.checkout_group` | 217 | telegram_ui, test_shop | yes | not detected |
 | `shop.py` | `Shop.order_group` | 283 | test_shop, test_telegram_ui | yes | not detected |
 | `shop.py` | `Shop.confirm_mock_group` | 299 | test_shop, test_telegram_ui | yes | not detected |
 | `shop.py` | `Shop.refresh_order_group` | 364 | stars | yes | not detected |
 | `shop.py` | `Shop.group_order_ids` | 401 | telegram_ui, test_shop, test_telegram_ui | yes | not detected |
 | `shop.py` | `Shop.pay_mock_group` | 408 | test_shop | not detected | not detected |
-| `shop.py` | `Shop.confirm_mock` | 415 | reseller, test_admin_web, test_internal_inventory, test_order_export, test_reseller, test_shop, test_supplier_providers | yes | not detected |
-| `shop.py` | `Shop.fulfill_mock` | 455 | reseller, test_admin_web, test_internal_inventory, test_shop, worker | yes | not detected |
+| `shop.py` | `Shop.confirm_mock` | 415 | reseller, test_admin_web, test_internal_inventory, test_order_export, test_reseller, test_shop, test_supplier_providers, test_v91_e2e | yes | not detected |
+| `shop.py` | `Shop.fulfill_mock` | 455 | reseller, test_admin_web, test_internal_inventory, test_shop, test_v91_e2e, worker | yes | not detected |
 | `shop.py` | `Shop.retry_mock_delivery` | 524 | admin_web, test_internal_inventory | yes | not detected |
 | `shop.py` | `Shop.pay_mock` | 568 | test_admin_directory, test_admin_web, test_care, test_financial_ledger, test_order_export, test_shop, test_telegram_admin, test_wallet, test_warranty_attachments, test_warranty_telegram | not detected | not detected |
-| `shop.py` | `Shop.orders` | 572 | test_admin_web, test_care, test_db_copy, test_internal_inventory, test_restock, test_shop, test_telegram_ui | yes | not detected |
+| `shop.py` | `Shop.orders` | 572 | test_admin_web, test_care, test_db_copy, test_internal_inventory, test_restock, test_shop, test_telegram_ui, test_v91_e2e | yes | not detected |
 | `shop.py` | `main` | 582 | admin_web, db_copy, reseller, review_delivery, review_purchase, test_admin_directory, test_admin_settings, test_admin_web, test_bot_locale, test_financial_ledger, test_internal_inventory, test_order_costs, test_order_export, test_pricing, test_product_categories, test_product_details, test_shop, test_supplier_health, test_supplier_providers, test_supplier_registry, test_telegram_ui, test_warranty_attachments, test_warranty_telegram, worker | yes | yes |
 | `shop.py` | `main.call` | 683 | care, live_commerce, refunds, restock, stars, stars_sandbox, telegram_ui | not detected | not detected |
 | `shop.py` | `main.product_view` | 707 | none observed | not detected | not detected |
@@ -309,17 +309,17 @@ Generated from 79 root Python files (37 test modules) at the current worktree. T
 | `stars.py` | `Stars.__init__` | 14 | reseller, supplier_restock | yes | not detected |
 | `stars.py` | `Stars.seal` | 62 | fulfillment | not detected | not detected |
 | `stars.py` | `Stars.open` | 66 | purchase, supplier | not detected | not detected |
-| `stars.py` | `Stars.invoice` | 69 | stars_sandbox, supplier_checkout, telegram_ui, test_admin_web, test_care, test_fulfillment, test_refunds, test_stars, test_wallet | yes | not detected |
+| `stars.py` | `Stars.invoice` | 69 | stars_sandbox, supplier_checkout, telegram_ui, test_admin_web, test_care, test_fulfillment, test_refunds, test_stars, test_v91_e2e, test_wallet | yes | not detected |
 | `stars.py` | `Stars.invoice_existing` | 96 | stars_sandbox | yes | not detected |
 | `stars.py` | `Stars.group_orders` | 104 | telegram_ui, test_telegram_ui | yes | not detected |
 | `stars.py` | `Stars.next_group_invoice` | 115 | telegram_ui, test_telegram_ui | not detected | not detected |
-| `stars.py` | `Stars.lookup` | 126 | fulfillment, refunds, reseller, test_reseller | yes | not detected |
-| `stars.py` | `Stars.precheckout` | 138 | live_commerce, supplier_checkout, test_admin_web, test_care, test_fulfillment, test_order_export, test_refunds, test_stars, test_supplier_checkout, test_telegram_admin, test_telegram_ui, test_wallet | yes | not detected |
-| `stars.py` | `Stars.paid` | 155 | test_admin_web, test_care, test_fulfillment, test_order_export, test_refunds, test_stars, test_supplier_checkout, test_telegram_admin, test_wallet | yes | not detected |
-| `stars.py` | `Stars.prepare_delivery` | 182 | test_admin_web, test_care, test_order_export, test_refunds, test_stars | yes | not detected |
-| `stars.py` | `Stars.deliver_one` | 191 | live_commerce, stars_sandbox, test_admin_web, test_bot_locale, test_care, test_fulfillment, test_refunds, test_restock, test_stars, test_supplier_checkout | yes | not detected |
-| `stars.py` | `Stars.history` | 232 | stars_sandbox, test_care, test_refunds, test_stars, test_supplier_checkout, test_telegram_ui | yes | not detected |
-| `stars.py` | `Stars.review_delivery` | 244 | admin_web, review_delivery, test_admin_web, test_restock, test_stars | yes | not detected |
+| `stars.py` | `Stars.lookup` | 126 | fulfillment, refunds, reseller, test_reseller, test_v91_e2e | yes | not detected |
+| `stars.py` | `Stars.precheckout` | 138 | live_commerce, supplier_checkout, test_admin_web, test_care, test_fulfillment, test_order_export, test_refunds, test_stars, test_supplier_checkout, test_telegram_admin, test_telegram_ui, test_v91_e2e, test_wallet | yes | not detected |
+| `stars.py` | `Stars.paid` | 155 | test_admin_web, test_care, test_fulfillment, test_order_export, test_refunds, test_stars, test_supplier_checkout, test_telegram_admin, test_v91_e2e, test_wallet | yes | not detected |
+| `stars.py` | `Stars.prepare_delivery` | 182 | test_admin_web, test_care, test_order_export, test_refunds, test_stars, test_v91_e2e | yes | not detected |
+| `stars.py` | `Stars.deliver_one` | 191 | live_commerce, stars_sandbox, test_admin_web, test_bot_locale, test_care, test_fulfillment, test_refunds, test_restock, test_stars, test_supplier_checkout, test_v91_e2e | yes | not detected |
+| `stars.py` | `Stars.history` | 232 | stars_sandbox, test_care, test_refunds, test_stars, test_supplier_checkout, test_telegram_ui, test_v91_e2e | yes | not detected |
+| `stars.py` | `Stars.review_delivery` | 244 | admin_web, review_delivery, test_admin_web, test_restock, test_stars, test_v91_e2e | yes | not detected |
 | `stars.py` | `Stars.handle_update` | 272 | stars_sandbox, test_stars | yes | not detected |
 | `stars_sandbox.py` | `class StarsSandbox` | 10 | none observed | not detected | not detected |
 | `stars_sandbox.py` | `StarsSandbox.__init__` | 11 | reseller, supplier_restock | not detected | not detected |
@@ -345,7 +345,7 @@ Generated from 79 root Python files (37 test modules) at the current worktree. T
 | `supplier_checkout.py` | `SupplierCheckout._intent` | 34 | none observed | yes | not detected |
 | `supplier_checkout.py` | `SupplierCheckout.resume_intent` | 53 | live_commerce | not detected | not detected |
 | `supplier_checkout.py` | `SupplierCheckout.quote` | 85 | admin_web, live_commerce, test_care, test_order_costs, test_supplier_checkout, warranty_telegram | yes | not detected |
-| `supplier_checkout.py` | `SupplierCheckout.precheckout` | 153 | live_commerce, stars, test_admin_web, test_care, test_fulfillment, test_order_export, test_refunds, test_stars, test_supplier_checkout, test_telegram_admin, test_telegram_ui, test_wallet | yes | not detected |
+| `supplier_checkout.py` | `SupplierCheckout.precheckout` | 153 | live_commerce, stars, test_admin_web, test_care, test_fulfillment, test_order_export, test_refunds, test_stars, test_supplier_checkout, test_telegram_admin, test_telegram_ui, test_v91_e2e, test_wallet | yes | not detected |
 | `supplier_health.py` | `class SupplierHealth` | 39 | none observed | not detected | not detected |
 | `supplier_health.py` | `SupplierHealth.__init__` | 47 | reseller, supplier_restock | not detected | not detected |
 | `supplier_health.py` | `SupplierHealth._timestamp` | 52 | none observed | not detected | not detected |
@@ -396,7 +396,7 @@ Generated from 79 root Python files (37 test modules) at the current worktree. T
 | `supplier_registry.py` | `SupplierRegistry.review_failure` | 277 | test_supplier_registry | yes | not detected |
 | `supplier_registry.py` | `SupplierRegistry.review_failure.reconcile` | 302 | review_purchase, test_fulfillment, test_supplier_providers | not detected | not detected |
 | `supplier_registry.py` | `SupplierRegistry.failover_allowed` | 339 | test_supplier_registry | yes | not detected |
-| `supplier_registry.py` | `SupplierRegistry.execute` | 345 | admin_directory, admin_web, bot_locale, care, cart, catalog_snapshot, db_copy, financial_ledger, fulfillment, internal_inventory, order_export, pricing, product_admin, product_categories, product_details, refunds, reseller, restock, schema, shop, stars, supplier_checkout, supplier_health, supplier_providers, supplier_restock, telegram_admin, telegram_ui, test_admin_web, test_bot_locale, test_care, test_db_copy, test_financial_ledger, test_fulfillment, test_internal_inventory, test_order_costs, test_order_export, test_pricing, test_product_categories, test_product_details, test_refunds, test_reseller, test_restock, test_schema, test_shop, test_stars, test_supplier_checkout, test_supplier_health, test_supplier_providers, test_supplier_registry, test_telegram_admin, test_telegram_ui, test_warranty_attachments, wallet, warranty_attachments | yes | not detected |
+| `supplier_registry.py` | `SupplierRegistry.execute` | 345 | admin_directory, admin_web, bot_locale, care, cart, catalog_snapshot, db_copy, financial_ledger, fulfillment, internal_inventory, order_export, pricing, product_admin, product_categories, product_details, refunds, reseller, restock, schema, shop, stars, supplier_checkout, supplier_health, supplier_providers, supplier_restock, telegram_admin, telegram_ui, test_admin_web, test_bot_locale, test_care, test_db_copy, test_financial_ledger, test_fulfillment, test_internal_inventory, test_order_costs, test_order_export, test_pricing, test_product_categories, test_product_details, test_refunds, test_reseller, test_restock, test_schema, test_shop, test_stars, test_supplier_checkout, test_supplier_health, test_supplier_providers, test_supplier_registry, test_telegram_admin, test_telegram_ui, test_v91_e2e, test_warranty_attachments, wallet, warranty_attachments | yes | not detected |
 | `supplier_restock.py` | `class SupplierRestock` | 8 | none observed | not detected | not detected |
 | `supplier_restock.py` | `SupplierRestock.__init__` | 9 | reseller | not detected | not detected |
 | `supplier_restock.py` | `SupplierRestock.sql` | 13 | restock | not detected | not detected |
@@ -427,7 +427,7 @@ Generated from 79 root Python files (37 test modules) at the current worktree. T
 | `telegram_ui.py` | `TelegramUI.__init__` | 184 | reseller, supplier_restock | yes | not detected |
 | `telegram_ui.py` | `TelegramUI.claim_checkout` | 218 | test_telegram_ui | yes | not detected |
 | `telegram_ui.py` | `TelegramUI.finish_checkout` | 257 | none observed | yes | not detected |
-| `telegram_ui.py` | `TelegramUI.handle_callback` | 267 | shop, test_telegram_ui | not detected | not detected |
+| `telegram_ui.py` | `TelegramUI.handle_callback` | 267 | shop, test_telegram_ui, test_v91_e2e | not detected | not detected |
 | `telegram_ui.py` | `TelegramUI.checkout_callback` | 410 | none observed | not detected | not detected |
 | `telegram_ui.py` | `TelegramUI.checkout_group_callback` | 470 | none observed | not detected | not detected |
 | `telegram_ui.py` | `TelegramUI.callback_quantity` | 529 | none observed | not detected | not detected |
@@ -811,6 +811,10 @@ Generated from 79 root Python files (37 test modules) at the current worktree. T
 | `test_telegram_ui.py` | `TelegramInlineUITests.test_cart_callbacks_adjust_remove_and_reject_read_only_or_other_owner` | 556 | none observed | not detected | not detected |
 | `test_telegram_ui.py` | `TelegramInlineUITests.test_cart_mock_buy_and_callback_replay_create_one_order` | 586 | none observed | yes | not detected |
 | `test_telegram_ui.py` | `TelegramInlineUITests.test_cart_stars_invoice_replay_is_idempotent_and_stock_is_checked` | 603 | none observed | yes | not detected |
+| `test_v91_e2e.py` | `class V91EndToEndTests` | 17 | none observed | not detected | not detected |
+| `test_v91_e2e.py` | `V91EndToEndTests.setUp` | 18 | none observed | not detected | not detected |
+| `test_v91_e2e.py` | `V91EndToEndTests.test_customer_callback_mock_delivery_order_history_and_warranty` | 25 | none observed | not detected | not detected |
+| `test_v91_e2e.py` | `V91EndToEndTests.test_reseller_admin_payment_review_and_restart_recovery` | 64 | none observed | yes | not detected |
 | `test_wallet.py` | `class WalletTests` | 12 | none observed | not detected | not detected |
 | `test_wallet.py` | `WalletTests.test_history_is_mode_and_owner_scoped` | 13 | none observed | not detected | not detected |
 | `test_warranty_attachments.py` | `class WarrantyAttachmentTests` | 12 | none observed | not detected | not detected |

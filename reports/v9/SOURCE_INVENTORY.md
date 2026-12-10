@@ -27,7 +27,7 @@
 
 ## V9.1 continuation source scan
 
-- Current scan after grouped checkout, concrete supplier adapters, financial ledger, Telegram warranty ingress and Admin localization: **79 root Python files and 843 class/function/method symbols**. `FUNCTION_LEVEL_COMPARISON.md` was regenerated from the current checkout. Static name-based callers remain a review aid, not a whole-program graph.
+- Current scan after grouped checkout, concrete supplier adapters, financial ledger, Telegram warranty ingress, Admin localization and combined mock journeys: **80 root Python files and 847 class/function/method symbols**. `FUNCTION_LEVEL_COMPARISON.md` was regenerated from the current checkout. Static name-based callers remain a review aid, not a whole-program graph.
 - `supplier_providers.py` adds CanBoSo account, durable local mock and encrypted internal-inventory adapters. CanBoSo reconciliation deliberately returns UNKNOWN because Buyer API 2.3.0 publishes no operation-ID cancellation/fencing. The registry remains a boundary; `LiveCommerce` still executes its existing CanBoSo path.
 - Group checkout now validates price/stock and persists parent/item state, pays every child atomically in MOCK, and coordinates sequential per-child Stars invoices with replay resume and customer group history. It does not invent a cross-order Telegram invoice.
 - `financial_ledger.py` records immutable, idempotent VND/XTR sale/refund events in the same SQLite payment transaction. Admin Web supports evidence-bound, idempotent manual supplier expenses and shows ledger totals while masking Telegram charge references. Supplier costs and external balances are not automatically reconciled.
