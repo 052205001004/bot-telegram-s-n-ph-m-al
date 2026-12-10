@@ -165,6 +165,37 @@ class PurchaseTests(unittest.TestCase):
                        product_type="upgrade_account")
         self.opener.open.assert_not_called()
 
+    def test_paid_upgrade_requires_payment_details_and_final_quantity(self):
+        from purchase import PurchaseNeedsReview
+
+        pending = {
+            "success": True,
+            "order": {
+                "orderCode": "ORDER_UPGRADE_PENDING", "status": "paid", "productId": "upgrade-sku",
+                "productType": "upgrade_account", "quantity": 1,
+            },
+        }
+        client = CanBoSoPurchase("fixture", enabled=True, opener=self.opener)
+        for response in (pending,
+                         {**pending, "payment": {"amount": 159000, "currency": "VND"}},
+                         {**pending, "order": {**pending["order"], "finalQuantity": 1}}):
+            self.opener.open.return_value = io.BytesIO(json.dumps(response).encode())
+            with self.subTest(response=response), self.assertRaises(PurchaseNeedsReview):
+                client.buy("upgrade-sku", 1, "upgrade-pending-operation",
+                           purchase_inputs={"customer_email": "buyer@example.com"},
+                           product_type="upgrade_account")
+
+        pending_valid = {
+            **pending,
+            "order": {**pending["order"], "finalQuantity": 1},
+            "payment": {"amount": 159000, "currency": "VND", "balance": 841000},
+        }
+        self.opener.open.return_value = io.BytesIO(json.dumps(pending_valid).encode())
+        result = client.buy("upgrade-sku", 1, "upgrade-pending-operation",
+                            purchase_inputs={"customer_email": "buyer@example.com"},
+                            product_type="upgrade_account")
+        self.assertEqual((result.state, result.fulfillment_status), ("PENDING", "processing"))
+
     def test_slot_inputs_and_response_fail_closed_before_or_after_request(self):
         client = CanBoSoPurchase("fixture", enabled=True, opener=self.opener)
         invalid = (

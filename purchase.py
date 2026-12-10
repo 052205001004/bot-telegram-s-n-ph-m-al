@@ -110,6 +110,19 @@ def parse_purchase(data, product_id, quantity, purchase_inputs=None, product_typ
         charged_amount, charged_currency, balance_after = _payment(data)
         if is_slot and (charged_amount is None or charged_currency is None or balance_after is None):
             raise ValueError
+        if is_upgrade:
+            if (type(order.get("finalQuantity")) is not int
+                    or order["finalQuantity"] != 1
+                    or data.get("delivery", {}).get("accounts")
+                    or charged_amount is None or charged_currency is None):
+                raise ValueError
+            if order["status"] == "paid":
+                return PurchaseResult(code, "PENDING", (), charged_amount, charged_currency,
+                                      balance_after, "processing")
+            if order["status"] != "completed":
+                raise ValueError
+            return PurchaseResult(code, "COMPLETED", (), charged_amount, charged_currency,
+                                  balance_after, "upgraded")
         if order["status"] == "paid":
             if is_slot and order.get("fulfillmentStatus") != "waiting_seller":
                 raise ValueError
@@ -125,20 +138,6 @@ def parse_purchase(data, product_id, quantity, purchase_inputs=None, product_typ
                 raise ValueError
             return PurchaseResult(code, "COMPLETED", (), charged_amount, charged_currency,
                                   balance_after, "invited")
-        if is_upgrade:
-            if (type(order.get("finalQuantity")) is not int
-                    or order["finalQuantity"] != 1
-                    or data.get("delivery", {}).get("accounts")):
-                raise ValueError
-            if order["status"] == "paid":
-                if charged_amount is None or charged_currency is None:
-                    raise ValueError
-                return PurchaseResult(code, "PENDING", (), charged_amount, charged_currency,
-                                      balance_after, "processing")
-            if order["status"] != "completed" or charged_amount is None or charged_currency is None:
-                raise ValueError
-            return PurchaseResult(code, "COMPLETED", (), charged_amount, charged_currency,
-                                  balance_after, "upgraded")
         accounts = data["delivery"]["accounts"]
         final = order["finalQuantity"]
         if not isinstance(accounts, list) or type(final) is not int or final < quantity:
