@@ -22,3 +22,4 @@
 - 2026-12-10 (Asia/Bangkok). Nối inbox nhập kho mock với worker Telegram có opt-in. 46/46 đạt, Compose config hợp lệ. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Nối thông báo CanBoSo từ snapshot và đăng ký SKU. 47/47 bài đạt. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Thêm công cụ backup/restore SQLite có integrity và FK checks. 49/49 bài đạt. SOURCE_CODE_COMPLETE = FALSE.
+- 2026-12-10 (Asia/Bangkok). Chi tiết sản phẩm và giỏ hàng SQLite. 50/50 bài đạt. SOURCE_CODE_COMPLETE = FALSE.

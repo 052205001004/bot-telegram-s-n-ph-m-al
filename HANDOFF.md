@@ -73,3 +73,5 @@
 - Thông báo CanBoSo tạo từ snapshot tăng tồn, tách khỏi inbox mock. LIVE_RESTOCK_PUSH mặc định tắt. Đã kiểm thử giả lập, chưa gửi qua Telegram thật.
 
 - Thêm backup/restore SQLite sang tệp mới và script khởi động PowerShell/sh. Kiểm thử backup với WAL, khôi phục đọc lại đơn và lỗi dữ liệu nguồn.
+
+- Đã thêm chi tiết sản phẩm và giỏ lưu theo chủ sở hữu, hỗ trợ checkout từng sản phẩm. Chưa hỗ trợ gộp nhiều SKU vào một hóa đơn.

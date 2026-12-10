@@ -144,6 +144,7 @@ def main():
     from catalog_snapshot import CatalogSnapshot
     from background import background
     from telegram_admin import TelegramAdmin
+    from cart import Cart, ProductView
 
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST", "LIVE_PURCHASE"):
@@ -228,6 +229,22 @@ def main():
             raise OSError("Telegram Bot API từ chối yêu cầu.")
         return data["result"]
 
+    def product_view(product_id):
+        if live_catalog:
+            _, rows = live_catalog.read()
+            for row in rows:
+                if row["id"] == product_id:
+                    return ProductView(
+                        row["name"], shop.pricing.resolve(row["cost"], row["sku"], row["kind"]),
+                        row["stock"],
+                    )
+        else:
+            for row in shop.catalog():
+                if row["id"] == product_id:
+                    return ProductView(row["name"], shop.mock_price(row), row["stock"])
+        return None
+
+    cart = Cart(shop, "canboso" if live_catalog else mode, product_view)
     offset = 0
     allowed = ["message", "pre_checkout_query"] if sandbox else ["message"]
     push_setting = "LIVE_RESTOCK_PUSH" if live_catalog is not None else "MOCK_RESTOCK_PUSH"
@@ -265,7 +282,17 @@ def main():
                 owner = message["from"]["id"]
                 args = message["text"].split()
                 try:
-                    if args and args[0] in admin.commands:
+                    if len(args) == 2 and args[0] == "/confirm_cart":
+                        if mode == "LIVE_READ_ONLY":
+                            answer = "Giao dịch đang khóa."
+                        else:
+                            product = int(args[1])
+                            quantity = cart.quantity(owner, product)
+                            if sandbox:
+                                call("sendInvoice", **sandbox.create_invoice(owner, product, quantity))
+                                continue
+                            answer = mock_reply(shop, owner, ["/buy", str(product), str(quantity)], mode)
+                    elif args and args[0] in admin.commands:
                         answer = admin.reply(owner, args)
                     elif mode == "LIVE_READ_ONLY" and args and args[0] in ("/buy", "/pay"):
                         answer = "Giao dịch đang khóa. Bạn có thể xem danh mục."
@@ -278,7 +305,9 @@ def main():
                     else:
                         if args == ["/start"]:
                             care.register(owner)
-                        answer = customer_reply(care, owner, args)
+                        answer = cart.reply(owner, args, checkout=mode != "LIVE_READ_ONLY")
+                        if answer is None:
+                            answer = customer_reply(care, owner, args)
                         if answer is None and restock is not None:
                             answer = restock_reply(restock, owner, args)
                         if answer is None:
@@ -289,7 +318,7 @@ def main():
                     "sendMessage", chat_id=chat["id"], text=answer,
                     reply_markup={"keyboard": [
                         [{"text": "Danh mục"}, {"text": "Đơn của tôi"}],
-                        [{"text": "Hỗ trợ"}, {"text": "Bảo hành"}],
+                        [{"text": "Hỗ trợ"}, {"text": "Bảo hành"}, {"text": "Giỏ hàng"}],
                         [{"text": "Tài khoản"}] + ([{"text": "Thông báo"}] if restock else [])
                     ],
                                   "resize_keyboard": True}

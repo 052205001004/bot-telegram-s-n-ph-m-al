@@ -1,0 +1,25 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from cart import Cart, ProductView
+from shop import Shop
+
+
+class CartTests(unittest.TestCase):
+    def test_cart_persists_and_does_not_leak_across_users_or_catalogs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "cart.sqlite")
+            view = lambda ident: ProductView("Fixture", 180000, 3) if ident == 1 else None
+            cart = Cart(shop, "MOCK", view)
+            self.assertIn("180,000", cart.reply(7, ["/product", "1"]))
+            with self.assertRaises(ValueError):
+                cart.set(7, 1, 4)
+            cart.set(7, 1, 2)
+            self.assertEqual(Cart(shop, "MOCK", view).quantity(7, 1), 2)
+            self.assertIn("360,000", cart.reply(7, ["/cart"]))
+            for other, owner in [(cart, 8), (Cart(shop, "canboso", view), 7)]:
+                with self.assertRaises(ValueError):
+                    other.quantity(owner, 1)
+            cart.set(7, 1, 0)
+            self.assertEqual(cart.reply(7, ["/cart"]), "Giỏ hàng trống.")

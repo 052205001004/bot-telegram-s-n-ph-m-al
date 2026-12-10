@@ -45,3 +45,6 @@ Danh mục CanBoSo có ID sản phẩm để dùng với /subscribe. Inbox nhậ
 - Khôi phục thử sang tệp mới: `./scripts/backup.ps1 -Source bwd-backup.sqlite -Destination bwd-restored.sqlite`. Xác minh đơn và cấu hình trước khi chuyển SHOP_DB hoặc LIVE_SHOP_DB. Dừng tiến trình trước khi đổi đường dẫn DB.
 - Bản sao được kiểm tra tính toàn vẹn và khóa ngoại. Tệp đã tồn tại không bị ghi đè. Thư mục đích cần hỗ trợ hard link, ví dụ NTFS. Giữ bản sao và khóa mã hóa live ở nơi có quyền truy cập phù hợp.
 - Script khởi động local: `./scripts/start.ps1` hoặc `sh scripts/start.sh`, sau khi đặt các biến môi trường cần dùng.
+
+## Chi tiết và giỏ hàng
+Dùng `/product <mã>`, `/cart_set <mã> <số lượng>` và `/cart`. `/confirm_cart <mã>` đặt từng sản phẩm bằng số lượng đã lưu và kiểm tra lại tồn kho. LIVE_READ_ONLY chỉ xem. Giỏ mock, sandbox và CanBoSo có vùng dữ liệu riêng.
