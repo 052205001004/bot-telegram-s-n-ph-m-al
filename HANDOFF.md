@@ -11,6 +11,12 @@ Source base `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` matched `origin/main`; ba
 
 # Bàn giao phiên LHBAppPremiumAI Shop (source BWD Auto Shop)
 
+## Cloudflare preview upload checkpoint (2026-12-11)
+
+- Cloudflare Workers Free ($0/current) was visible in the authenticated profile; official Pages docs show static assets are free/unlimited on Free. Created an empty direct-upload Pages project `lhbapp-premium-preview` (`lhbapp-premium-preview.pages.dev` prospective hostname). No assets were uploaded and no deployment/URL is live.
+- Upload chooser is blocked because the Codex Chrome extension does not have **Allow access to file URLs** enabled. No extension permission was changed. Owner can enable it in `chrome://extensions` → Codex extension → Details, then return to the already open Pages upload page. Only `cloudflare/storefront/` should be selected. The source app defaults checkout/payments off and remains fail-closed without the API backend.
+- Wrangler is still unusable: missing internal `cloudflare/resources/pages/projects/deployments/history/history.js`; one cache-preferred reinstall stalled and was stopped. No Terms accepted, secrets touched, Supabase connected, SePay webhook enabled, or live config changed.
+
 ## V10 — active checkpoint
 
 ### OCB / SePay continuation (source/mock only)

@@ -8,13 +8,13 @@
 - [x] Reusable Worker → PostgreSQL end-to-end harness: `npm run test:postgres --prefix cloudflare/worker` (catalog, checkout, fake HMAC webhook, ledger, scheduled mock fulfillment and retry).
 - [x] Apply migration and run order/payment/replay/rollback/ledger/mock fulfillment tests on disposable local PostgreSQL 16.
 - [ ] Apply the migration to Supabase cloud and verify that runtime separately; cloud remains untouched.
-- [ ] Deploy Cloudflare Worker; no Worker URL exists, Wrangler installation stalled.
+- [ ] Deploy Cloudflare Worker; no Worker URL exists. Wrangler is incomplete; the dashboard has an empty Pages project `lhbapp-premium-preview`, but Chrome blocked file upload until the owner enables “Allow access to file URLs” for the Codex extension (report updated; no files deployed).
 - [ ] Configure owner-controlled SePay OCB Test Mode credentials/receiver and run end-to-end webhook.
 - [ ] Finish owner-authored terms/privacy, private admin reconciliation, backup/restore, and final report.
 
 ## V10 current checkpoint — 2026-12-11 (source/mock; cloud verification pending)
 
-- Current cloud evidence and acceptance gates: [V10 Cloud Staging Status](reports/V10_CLOUD_STAGING_STATUS.md). Supabase project `dncznikfkuqdbtgmdmer` is Healthy with zero migrations/backups; Cloudflare still has no Worker and no storefront URL. The migration has not been applied, and no SePay Test Mode event has passed through a public endpoint.
+- Current cloud evidence and acceptance gates: [V10 Cloud Staging Status](reports/V10_CLOUD_STAGING_STATUS.md). Supabase project `dncznikfkuqdbtgmdmer` is Healthy with zero migrations/backups; Cloudflare Workers Free ($0) was verified, and the empty Pages project `lhbapp-premium-preview` was created, but upload was blocked by Chrome file URL access permission. No Worker or public storefront URL exists. The migration has not been applied, and no SePay Test Mode event has passed through a public endpoint.
 - This slice adds a VI/EN storefront and supplied logo, a disabled-by-default Cloudflare Worker, a Supabase mock-only schema, idempotent order/payment/fulfillment RPC source, and tests. Checkout requires a current terms version and explicit customer acceptance; its version and timestamp are stored on the order. Supplier mode is MOCK only. Telegram digital goods remain on Stars.
 - Latest prior source checkpoint: Python **432/432**, Worker **18/18**, source tests **13/13**, npm audit 0 vulnerabilities. This follow-up also passes focused migration contracts **8/8**, an isolated PostgreSQL 16 runtime acceptance path, and full Python regression **432/432 in 151.727 s**. No Supabase cloud migration, deployed Worker, SePay Test Mode event, or HitMeow API call was executed.
 - The supplier API credential disclosed in chat remains exposed and must be rotated. It was not used. Preserve all prior implementation and the existing untracked `work/` directory.
