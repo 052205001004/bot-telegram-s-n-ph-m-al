@@ -1,11 +1,12 @@
 # Bàn giao phiên BWD Auto Shop
 
-## V9.2 — implementation complete; shipping verification pending
+## V9.2 — complete
 
 - Base: `main` and `origin/main` at `445badc32d6df287dbfd3cbcc4f67c8e06c6b001`; V9.2 source integrates auditable manual refund approval/reconciliation, four separate internal credit buckets, configurable owner support, Telegram and Web Admin finance workflows, notifications, migrations and wallet XLSX export.
+- Source commit `7f69a26943ec8c1ab4757a4a2d81703c4bf4c1f5` was pushed to `main`; fetched `origin/main` matched before the final documentation checkpoint. Final docs checkpoint was also pushed and compared successfully.
 - Evidence: **324/324** tests pass (`.venv\\Scripts\\python.exe -m unittest -q`, 65.007 s); targeted V9.2/Admin/refund group passed 100/100; changed modules compile, `git diff --check`, Dockerfile module-closure tests, and `docker compose config --quiet` pass.
 - Refund action is reachable only after allowlisted Telegram confirmation or authenticated Web Admin confirmation. Checkout adapters do not execute `/refund`; actual provider behavior was not invoked. Internal credit is not Stars and cannot pay for Telegram digital goods.
-- Next: stage only the named V9.2 source/docs files, commit and push `main`, fetch and verify exact `HEAD == origin/main`; preserve the existing untracked `work/`. No live transactions, credential changes, bot creation, Docker Engine changes or deployment.
+- The shipping exit predicate is met. The existing untracked `work/` was preserved. No live transactions, credential changes, bot creation, Docker Engine changes or deployment.
 - Detailed decisions and iteration evidence: `reports/v9/V9.2_PLAN.md`; compatibility/regression results: `reports/v9/TEST_RESULTS.md`.
 
 ## V9.1 — historical checkpoint

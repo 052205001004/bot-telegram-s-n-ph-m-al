@@ -1,12 +1,12 @@
 # BWD Auto Shop V6
 
-## V9.2 — implementation complete; shipping verification in progress
+## V9.2 — complete
 
 Exit predicate: V9.2 refund decisions are admin-authorized, durable, auditable and idempotent; Stars refunds still pass through the existing adapter/reconciliation; distinct internal credit buckets are ledger-backed, never used for digital-goods checkout; customers can reach configured support; Telegram/Web Admin actions are connected to backend; migrations preserve existing rows; focused and full automated tests pass; documentation is updated; source and handoff commits are pushed to `main` and fetched `origin/main` matches. No live transaction, token/key change, bot creation, Docker Engine modification or deployment.
 
 Required scope: manual refund request/review/decision and truthful status/notification; Stars actual refund only after admin approval through `Refunds.request`; owner support username configurable in Admin; VI/EN support panel and order/warranty navigation; internal store, promotional, compensation, and authorized-reseller credit buckets with immutable integer ledger events, history, search, nonnegative balance and idempotency; Telegram Admin commands/confirmations and Web Admin wallet/refund/support flows; XLSX wallet export; versioned SQLite migrations; automated tests. Internal credit is not Stars and cannot pay for Telegram digital goods.
 
-Execution checklist (Pstack Swarm, base `445badc32d6df287dbfd3cbcc4f67c8e06c6b001`): architecture and acceptance framed; isolated ledger/refund/support modules integrated with Telegram/Web Admin; focused and full regression pass (**324/324**); source/docs checks recorded in `reports/v9/V9.2_PLAN.md`. Remaining exit steps are commit, push, fetch, and exact `origin/main` comparison. No live transaction, credential change, bot creation, Docker Engine modification or deployment.
+Execution checklist (Pstack Swarm, base `445badc32d6df287dbfd3cbcc4f67c8e06c6b001`): architecture and acceptance framed; isolated ledger/refund/support modules integrated with Telegram/Web Admin; focused and full regression pass (**324/324**); source/docs checks pass. Source commit `7f69a26943ec8c1ab4757a4a2d81703c4bf4c1f5` and the final documentation checkpoint are pushed to `main`; fetched `origin/main` was compared with local HEAD after each push. No live transaction, credential change, bot creation, Docker Engine modification or deployment.
 
 ## V9.1 continuation — active
 

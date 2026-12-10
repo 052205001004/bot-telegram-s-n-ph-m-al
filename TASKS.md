@@ -1,13 +1,13 @@
 # BWD Auto Shop — trạng thái nhiệm vụ hiện tại
 
-## V9.2 — implementation complete; shipping verification pending
+## V9.2 — complete
 
 - Base: `main` / `445badc32d6df287dbfd3cbcc4f67c8e06c6b001`, equal to fetched `origin/main`; preserve pre-existing untracked `work/`.
 - Exit predicate and execution checklist: `GOAL.md` and `reports/v9/V9.2_PLAN.md`.
 - Implemented: isolated typed credit ledger, manual refund approval state machine, configurable support contact, Telegram/Web Admin, notices, XLSX export, versioned migrations and updated docs/reports.
 - Acceptance: no automatic refund decision from customer defect report; all balance/refund mutations authorize and confirm, are atomic/idempotent/audited, preserve Stars adapter/reconciliation, and never route internal credit to digital-goods payment.
 - Verification: **324/324** full-suite tests pass; Python compile check, `git diff --check`, Dockerfile module-closure tests and `docker compose config --quiet` pass. No live transactions, credential changes, bot creation, Docker Engine changes or deployment.
-- Remaining: create `main` commit(s), push, fetch and compare exact `origin/main` SHA; preserve untracked `work/`.
+- Shipping: source and documentation commits are pushed to `main`; fetch and exact `origin/main` comparison passed. The existing untracked `work/` remains untouched.
 
 ## V9.1 — active continuation
 

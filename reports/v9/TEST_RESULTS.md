@@ -6,6 +6,7 @@
 - Full offline regression: `.venv\\Scripts\\python.exe -m unittest -q` — **324 tests passed in 65.007 s** after correcting Dockerfile module closure and legacy support wording expectations.
 - Changed Python modules passed `py_compile`; `git diff --check`, Dockerfile runtime module-closure test, and `docker compose config --quiet` passed.
 - Fake/local transports only. No Telegram/CanBoSo API, live payment/refund, Docker Engine/container, or deployment was used.
+- Delivery: source commit `7f69a26943ec8c1ab4757a4a2d81703c4bf4c1f5` and the documentation checkpoint were pushed to `main`; fetched remote comparison passed after both pushes.
 
 ## Baseline
 

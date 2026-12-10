@@ -1,6 +1,6 @@
 # BWD Auto Shop — hướng dẫn bắt đầu
 
-V9.2 implementation is complete. Ordinary refunds require an owner/admin decision; the existing Stars adapter and reconciliation remain in place. The separate typed internal-credit ledger is never usable for digital-goods checkout; owner-configured support, Telegram/Web Admin workflows and wallet XLSX export are connected. **324/324** offline tests pass. The final commit and exact `origin/main` comparison are the remaining shipping steps; see [GOAL.md](GOAL.md), [TASKS.md](TASKS.md) and `reports/v9/V9.2_PLAN.md`.
+V9.2 is complete and pushed to `main`; the final fetched `origin/main` matches. Ordinary refunds require an owner/admin decision; the existing Stars adapter and reconciliation remain in place. The separate typed internal-credit ledger is never usable for digital-goods checkout; owner-configured support, Telegram/Web Admin workflows and wallet XLSX export are connected. **324/324** offline tests pass. See [GOAL.md](GOAL.md), [TASKS.md](TASKS.md) and `reports/v9/V9.2_PLAN.md`.
 
 ## V9.2 operations
 
