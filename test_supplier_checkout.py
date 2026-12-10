@@ -164,3 +164,27 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.assertFalse(self.checkout.precheckout(12, event))
         invoice = self.checkout.quote(12, 1, 2)
         self.assertEqual(invoice["prices"][0]["amount"], 398)
+
+    def test_category_price_is_quoted_and_revalidated_before_payment(self):
+        category = self.stars.shop.categories.create("AI plans")
+        self.stars.shop.categories.assign("CANBOSO", "fixture-sku", category)
+        self.checkout.pricing.set_rule(7, "kind", "account", 2000)
+        self.checkout.pricing.set_rule(7, "category", category, 2500)
+
+        catalog_text = self.catalog.show(None, None, 1, "", clock=lambda: 100)
+        self.assertIn("199,000 đ", catalog_text)
+        invoice = self.checkout.quote(12, 1, 2)
+        self.assertEqual(invoice["prices"][0]["amount"], 398)
+        query = dict(currency="XTR", total_amount=398, invoice_payload=invoice["payload"], id="cat-q1")
+
+        self.checkout.pricing.set_rule(7, "category", category, 2600)
+        self.assertFalse(self.checkout.precheckout(12, query))
+        updated = self.checkout.quote(12, 1, 2)
+        self.assertEqual(updated["prices"][0]["amount"], 402)
+        self.assertTrue(self.checkout.precheckout(12, dict(
+            currency="XTR", total_amount=402, invoice_payload=updated["payload"], id="cat-q2",
+        )))
+
+        self.stars.shop.categories.unassign("CANBOSO", "fixture-sku")
+        fallback = self.checkout.quote(12, 1, 2)
+        self.assertEqual(fallback["prices"][0]["amount"], 382)

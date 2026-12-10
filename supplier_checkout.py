@@ -35,11 +35,14 @@ class SupplierCheckout:
         return db.execute(
             "SELECT i.order_id,i.product,i.qty,o.total,q.catalog_id,q.cost AS quoted_cost,"
             "c.sku,c.cost,c.stock,c.active,c.kind,"
-            "j.sku AS bound_sku,si.amount AS invoice_amount,q.expires,cs.fetched_at "
+            "j.sku AS bound_sku,si.amount AS invoice_amount,q.expires,cs.fetched_at,"
+            "a.category_id "
             "FROM checkout_intents i "
             "JOIN orders o ON o.id=i.order_id "
             "LEFT JOIN supplier_quotes q ON q.order_id=o.id "
             "LEFT JOIN canboso_products c ON c.id=q.catalog_id "
+            "LEFT JOIN product_category_assignments a "
+            "ON a.catalog='CANBOSO' AND a.product_key=c.sku "
             "LEFT JOIN canboso_snapshot cs ON cs.singleton=1 "
             "LEFT JOIN supplier_jobs j ON j.order_id=o.id "
             "LEFT JOIN stars_invoices si ON si.order_id=o.id "
@@ -63,7 +66,10 @@ class SupplierCheckout:
         if (row["expires"] is None or now >= row["expires"] or row["fetched_at"] is None
                 or not 0 <= now - row["fetched_at"] < 60):
             raise ValueError("Báo giá đã hết hạn. Hãy mở lại danh mục để tạo hóa đơn mới.")
-        current_total = (self.pricing.resolve(row["cost"], row["sku"], row["kind"])
+        current_total = (self.pricing.resolve(
+                             row["cost"], row["sku"], row["kind"],
+                             category_id=row["category_id"],
+                         )
                          * quantity) if row["cost"] is not None else None
         if (not row["active"] or row["kind"] != "account" or row["stock"] is None
                 or row["stock"] < quantity or row["cost"] != row["quoted_cost"]
@@ -107,8 +113,13 @@ class SupplierCheckout:
                     if amount is None:
                         amount = (total + self.vnd_per_star - 1) // self.vnd_per_star
             if existing is None:
+                category = db.execute(
+                    "SELECT category_id FROM product_category_assignments "
+                    "WHERE catalog='CANBOSO' AND product_key=?", (selected["sku"],),
+                ).fetchone()
                 total = self.pricing.resolve(
-                    selected["cost"], selected["sku"], selected["kind"], db
+                    selected["cost"], selected["sku"], selected["kind"], db,
+                    category_id=category["category_id"] if category else None,
                 ) * quantity
                 amount = (total + self.vnd_per_star - 1) // self.vnd_per_star
                 link = db.execute(
@@ -143,15 +154,20 @@ class SupplierCheckout:
         with closing(self.shop.connect()) as db:
             match = db.execute("""
                 SELECT q.cost AS quoted_cost, q.expires, p.cost, p.stock, p.active, p.kind,
-                       o.qty, o.total, p.sku, c.fetched_at
+                       o.qty, o.total, p.sku, c.fetched_at, a.category_id
                 FROM stars_invoices i JOIN orders o ON o.id=i.order_id
                 JOIN supplier_quotes q ON q.order_id=o.id
                 JOIN supplier_jobs j ON j.order_id=o.id
                 JOIN canboso_products p ON p.id=q.catalog_id AND p.sku=j.sku
+                LEFT JOIN product_category_assignments a
+                  ON a.catalog='CANBOSO' AND a.product_key=p.sku
                 CROSS JOIN canboso_snapshot c
                 WHERE i.payload=? AND o.owner=?
             """, (query.get("invoice_payload"), owner)).fetchone()
-            expected = (self.pricing.resolve(match["cost"], match["sku"], match["kind"], db)
+            expected = (self.pricing.resolve(
+                            match["cost"], match["sku"], match["kind"], db,
+                            category_id=match["category_id"],
+                        )
                         * match["qty"]) if match else None
         if (match is None or now >= match["expires"] or not 0 <= now - match["fetched_at"] < 60
                 or not match["active"] or match["kind"] != "account"

@@ -33,6 +33,17 @@ class RestockTests(unittest.TestCase):
         self.assertEqual(self.restock.unread(3)[0]["id"], events[0]["id"])
         self.assertIn("/buy 1 1", restock_reply(self.restock, 1, ["/notifications"]))
 
+    def test_mock_restock_notice_uses_assigned_category_markup(self):
+        category = self.shop.categories.create("AI packages")
+        self.shop.categories.assign("MOCK", 1, category)
+        self.shop.pricing.set_rule(1, "category", category, 2500)
+        self.restock.subscribe(1, 1)
+        self.stock(21)
+
+        message = self.restock.format_event(self.restock.unread(1)[0])
+
+        self.assertIn("199,000 đ", message)
+
     def test_inbox_survives_restart_and_only_owner_can_ack(self):
         self.restock.subscribe(1, 1)
         self.stock(21)

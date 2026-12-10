@@ -9,6 +9,83 @@ from telegram_admin import TelegramAdmin
 
 
 class AdminTelegramTests(unittest.TestCase):
+    def test_admin_markup_supports_only_existing_bwd_categories(self):
+        from product_categories import ProductCategories
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "markup.sqlite")
+            shop.seed()
+            admin = TelegramAdmin(shop, [99])
+            help_text = admin.reply(99, ["/admin"])
+            self.assertIn("<shop|kind|category|sku>", help_text)
+
+            self.assertIn("không có quyền", admin.reply(7, ["/admin_markup", "category", "999", "2500"]))
+            self.assertEqual(
+                admin.reply(99, ["/admin_markup", "category", "999", "2500"]),
+                "Không tìm thấy nhóm sản phẩm.",
+            )
+            with closing(shop.connect()) as db:
+                self.assertEqual(db.execute(
+                    "SELECT COUNT(*) FROM pricing_rules WHERE scope='category'"
+                ).fetchone()[0], 0)
+                self.assertEqual(db.execute(
+                    "SELECT COUNT(*) FROM pricing_changes WHERE scope='category'"
+                ).fetchone()[0], 0)
+
+            category = ProductCategories(shop).create("Accounts")
+            self.assertEqual(
+                admin.reply(99, ["/admin_markup", "category", str(category), "2500"]),
+                "Đã lưu quy tắc giá.",
+            )
+            with closing(shop.connect()) as db:
+                rule = db.execute(
+                    "SELECT target,basis_points FROM pricing_rules WHERE scope='category'"
+                ).fetchone()
+                history = db.execute(
+                    "SELECT actor,target,basis_points FROM pricing_changes WHERE scope='category'"
+                ).fetchone()
+            self.assertEqual(tuple(rule), (str(category), 2500))
+            self.assertEqual(tuple(history), (99, str(category), 2500))
+
+    def test_admin_markup_cleans_rule_if_category_is_deleted_during_write(self):
+        from unittest.mock import patch
+        from product_categories import ProductCategories
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "markup-race.sqlite")
+            shop.seed()
+            categories = ProductCategories(shop)
+            category = categories.create("Accounts")
+            admin = TelegramAdmin(shop, [99])
+
+            checks = 0
+
+            def disappear_before_postcheck(manager, ident):
+                nonlocal checks
+                checks += 1
+                if checks == 1:
+                    return True
+                # Remove only the category row to exercise the handler's
+                # cleanup path independently of ProductCategories.delete().
+                with closing(shop.connect()) as db, db:
+                    db.execute("DELETE FROM product_categories WHERE id=?", (ident,))
+                return False
+
+            with patch.object(ProductCategories, "exists", autospec=True,
+                              side_effect=disappear_before_postcheck):
+                reply = admin.reply(99, ["/admin_markup", "category", str(category), "2500"])
+
+            self.assertEqual(reply, "Không tìm thấy nhóm sản phẩm.")
+            with closing(shop.connect()) as db:
+                self.assertIsNone(db.execute(
+                    "SELECT 1 FROM pricing_rules WHERE scope='category' AND target=?",
+                    (str(category),),
+                ).fetchone())
+                self.assertEqual(db.execute(
+                    "SELECT COUNT(*) FROM pricing_changes WHERE scope='category' AND target=?",
+                    (str(category),),
+                ).fetchone()[0], 1)
+
     def test_admin_customer_reports_are_allowlisted_paged_and_scoped(self):
         with tempfile.TemporaryDirectory() as folder:
             shop = Shop(Path(folder) / "customers.sqlite")

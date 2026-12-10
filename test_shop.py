@@ -1,9 +1,12 @@
+import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 from shop import Shop, price
+from pricing import retail
 
 
 class ShopTests(unittest.TestCase):
@@ -16,6 +19,30 @@ class ShopTests(unittest.TestCase):
     def test_pricing(self):
         self.assertEqual(price(159000), 180000)
         self.assertEqual(price(1100), 7000)
+
+    def test_mock_category_markup_applies_to_display_and_checkout_then_unassigns_cleanly(self):
+        category = self.shop.categories.create("AI packages")
+        self.shop.categories.assign("MOCK", 1, category)
+        self.shop.pricing.set_rule(7, "shop", "*", 1500)
+        self.shop.pricing.set_rule(7, "category", category, 2500)
+
+        expected = retail(159000, 2500)
+        self.assertEqual(self.shop.mock_price(self.shop.catalog()[0]), expected)
+        order, total = self.shop.checkout(10, 1, 2)
+        self.assertEqual(total, expected * 2)
+        self.assertEqual(self.shop.orders(10)[0]["id"], order)
+
+        self.shop.categories.unassign("MOCK", 1)
+        self.assertEqual(self.shop.mock_price(self.shop.catalog()[0]), retail(159000, 1500))
+
+    def test_empty_mock_category_page_is_rendered(self):
+        category = self.shop.categories.create("Empty category")
+
+        answer, products = self.shop.category_products_page(category, locale="en")
+
+        self.assertEqual(products, [])
+        self.assertIn("Empty category", answer)
+        self.assertIn("No products found.", answer)
 
     def test_payment_and_ownership(self):
         order, total = self.shop.checkout(10, 1, 2)
@@ -71,3 +98,36 @@ class ShopTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in self.shop.orders(10, 2)], orders[1::-1])
         with self.assertRaises(ValueError):
             self.shop.orders(10, 0)
+
+    def test_live_read_only_background_refresh_records_catalog_health(self):
+        from contextlib import contextmanager
+        from catalog_snapshot import CatalogSnapshot
+        from shop import main
+        from supplier import SupplierProduct
+        from supplier_health import SupplierHealth
+
+        path = Path(self.shop.path).with_name("live-read-only.sqlite")
+
+        class StopBackground(Exception):
+            pass
+
+        @contextmanager
+        def stop_after_catalog_refresh(commerce, call, *, refresh=False, notify=None):
+            refresh()
+            raise StopBackground
+            yield
+
+        with patch.dict(os.environ, {
+            "SHOP_MODE": "LIVE_READ_ONLY", "BOT_TOKEN": "fixture-token",
+            "CANBOSO_API_KEY": "fixture-key", "SHOP_DB": str(path),
+        }, clear=True), patch("supplier.fetch_products", return_value=[
+            SupplierProduct("fixture-sku", "Fixture product", 10000, 4, "account"),
+        ]), patch("background.background", stop_after_catalog_refresh):
+            with self.assertRaises(StopBackground):
+                main()
+
+        live_shop = Shop(path)
+        self.assertEqual(CatalogSnapshot(live_shop).read()[1][0]["sku"], "fixture-sku")
+        self.assertEqual(SupplierHealth(live_shop).snapshot(
+            CatalogSnapshot(live_shop).read()[0] + 1,
+        )["status"], "FRESH")

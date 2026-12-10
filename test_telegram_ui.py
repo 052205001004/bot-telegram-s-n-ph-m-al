@@ -373,10 +373,16 @@ class TelegramInlineUITests(unittest.TestCase):
         call = Mock()
         group = self.query(7, "shop:buy:1:1", 41, chat_type="group")
         group["message"]["chat"]["id"] = -100
+        self.shop.languages.set(7, "en")
         self.ui.handle_callback(group, None, "MOCK", call)
         with closing(self.shop.connect()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 0)
         self.assertIn("private chat", call.call_args.kwargs["text"])
+
+        self.shop.languages.set(7, "vi")
+        call.reset_mock()
+        self.ui.handle_callback(group, None, "MOCK", call)
+        self.assertIn("chat riêng", call.call_args.kwargs["text"])
 
         readonly_text, readonly_markup = product_screen(
             self.cart, 7, 1, checkout=False, mode="LIVE_READ_ONLY", locale="en"

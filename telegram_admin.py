@@ -4,6 +4,7 @@ from contextlib import closing
 from schema import migrate
 from pricing import Pricing
 from care import CustomerCare
+from product_categories import ProductCategories
 
 
 
@@ -41,7 +42,7 @@ class TelegramAdmin:
                         "/admin_order <mã đơn>\n/admin_products\n/admin_customers [trang]\n"
                         "/admin_customer <Telegram ID>\n/admin_resellers [trang]\n"
                         "/admin_subscribers [trang]\n/admin_unsubscribe <Telegram ID> <mock|canboso> <mã>\n"
-                        "/admin_markup <shop|kind|sku> <mục> <điểm cơ bản>" + stock_menu)
+                        "/admin_markup <shop|kind|category|sku> <mục|mã nhóm> <điểm cơ bản>" + stock_menu)
             case ["/admin_customers", *params]:
                 page = self.parse_page(params)
                 if page is None:
@@ -154,8 +155,24 @@ class TelegramAdmin:
                     for p in self.shop.catalog()[:15]
                 ) or "Chưa có sản phẩm."
             case ["/admin_markup", scope, target, points]:
+                categories = None
+                if scope == "category":
+                    if not self.valid_identifier(target):
+                        return "Dùng /admin_markup category <mã nhóm> <điểm cơ bản>."
+                    category_id = int(target)
+                    categories = ProductCategories(self.shop)
+                    if not categories.exists(category_id):
+                        return "Không tìm thấy nhóm sản phẩm."
+                    target = str(category_id)
                 self.pricing.set_rule(owner, scope, target, int(points))
-                return "Đã lưu quy tắc giá CanBoSo."
+                if categories is not None and not categories.exists(category_id):
+                    with closing(self.shop.connect()) as db, db:
+                        db.execute(
+                            "DELETE FROM pricing_rules WHERE scope='category' AND target=?",
+                            (target,),
+                        )
+                    return "Không tìm thấy nhóm sản phẩm."
+                return "Đã lưu quy tắc giá."
             case ["/admin_close", ticket, *words]:
                 resolution = " ".join(words) or None
                 if resolution and len(resolution) > 500:

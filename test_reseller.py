@@ -2,10 +2,12 @@ import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from unittest.mock import patch
 
 from reseller import ApiError, Resellers, handler_for
 from shop import Shop
@@ -80,6 +82,24 @@ class ResellerTests(unittest.TestCase):
         self.assertEqual(self.api.lookup(self.id, limit=1, offset=1), [first])
         self.api.revoke(self.id)
         self.assertIsNone(self.api.rotate(self.id))
+
+    def test_products_returns_deterministic_sql_pages_without_loading_full_catalog(self):
+        with closing(self.shop.connect()) as db, db:
+            db.executemany(
+                "INSERT INTO products(id,name,cost,stock) VALUES (?,?,?,?)",
+                [(9, "Nine", 1000, 9), (3, "Three", 2000, 3), (6, "Six", 3000, 6)],
+            )
+
+        with patch.object(self.shop, "catalog", side_effect=AssertionError("full catalog loaded")):
+            first = self.api.products(limit=2, offset=0)
+            second = self.api.products(limit=2, offset=2)
+            beyond = self.api.products(limit=2, offset=4)
+
+        self.assertEqual([item["id"] for item in first], [1, 3])
+        self.assertEqual([item["id"] for item in second], [6, 9])
+        self.assertEqual(beyond, [])
+        self.assertTrue(all(set(item) == {"id", "name", "stock", "price_vnd"}
+                            for item in first + second))
 
     def test_mock_confirmation_owner_price_and_concurrent_replay(self):
         order = self.api.checkout(self.id, "confirmation", 1, 2)

@@ -10,6 +10,8 @@ from bot_locale import CustomerLanguages, tr
 from order_export import history_footer, order_detail
 from order_costs import OrderCostSnapshots
 from pricing import Pricing
+from product_categories import ProductCategories
+from catalog_ui import render_category_page
 
 
 def price(cost: int) -> int:
@@ -48,11 +50,26 @@ class Shop:
             )""",
         )))
         self.pricing = Pricing(self)
+        self.categories = ProductCategories(self)
         self.languages = CustomerLanguages(self)
         self.order_costs = OrderCostSnapshots(self)
 
     def mock_price(self, item, db=None):
-        return self.pricing.resolve(item["cost"], f"mock:{item['id']}", None, db)
+        if db is None:
+            with closing(self.connect()) as connection:
+                return self.mock_price(item, connection)
+        keys = item.keys() if hasattr(item, "keys") else ()
+        if "category_id" in keys:
+            category_id = item["category_id"]
+        else:
+            assigned = db.execute(
+                "SELECT category_id FROM product_category_assignments "
+                "WHERE catalog='MOCK' AND product_key=?", (str(item["id"]),),
+            ).fetchone()
+            category_id = assigned["category_id"] if assigned else None
+        return self.pricing.resolve(
+            item["cost"], f"mock:{item['id']}", None, db, category_id=category_id,
+        )
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -66,9 +83,49 @@ class Shop:
                 "INSERT OR IGNORE INTO products VALUES (1, 'Gói số thử nghiệm', 159000, 20)"
             )
 
-    def catalog(self):
+    def catalog(self, category_id=None, *, include_category=False):
         with closing(self.connect()) as db:
+            if category_id is not None:
+                if type(category_id) is not int or not 0 < category_id < 2**63:
+                    raise ValueError("Mã nhóm sản phẩm không hợp lệ.")
+                return db.execute("""
+                    SELECT p.*,a.category_id FROM products p
+                    JOIN product_category_assignments a
+                      ON a.catalog='MOCK' AND a.product_key=CAST(p.id AS TEXT)
+                    WHERE a.category_id=? ORDER BY p.id
+                """, (category_id,)).fetchall()
+            if include_category:
+                return db.execute("""
+                    SELECT p.*,a.category_id FROM products p
+                    LEFT JOIN product_category_assignments a
+                      ON a.catalog='MOCK' AND a.product_key=CAST(p.id AS TEXT)
+                    ORDER BY p.id
+                """).fetchall()
             return db.execute("SELECT * FROM products ORDER BY id").fetchall()
+
+    def category_products_page(self, category_id, page=1, query="", *, checkout=True, locale="vi"):
+        if not self.categories.exists(category_id):
+            raise ValueError("Nhóm sản phẩm không tồn tại. Xem /categories.")
+        category = next((row for row in self.categories.categories()
+                         if row["id"] == category_id), None)
+        if category is None:
+            raise ValueError("Nhóm sản phẩm không tồn tại. Xem /categories.")
+        result = self.categories.products_page(
+            "MOCK", category_id, page, page_size=8, query=query,
+        )
+        rows = result["items"] if page <= result["pages"] else []
+        products = []
+        for row in rows:
+            product = dict(row)
+            product["price"] = self.pricing.resolve(
+                product["cost"], f"mock:{product['id']}", None,
+                category_id=product["category_id"],
+            )
+            products.append(product)
+        answer = render_category_page(
+            category, products, page, result["pages"], checkout=checkout, locale=locale,
+        )
+        return answer, products
 
     def checkout(self, owner, product, qty, *, idempotency_key=None):
         if type(qty) is not int or not 1 <= qty <= 99:
@@ -183,7 +240,7 @@ def main():
     from product_details import ProductDetails
     from wallet import wallet_reply
     from order_export import export_orders, telegram_csv
-    from catalog_ui import catalog_request, category_help
+    from catalog_ui import category_keyboard, catalog_request, category_help
     from supplier import render_catalog
     from bot_locale import command_args, customer_error, customer_invoice, language_reply, main_keyboard
     from telegram_ui import TelegramUI, cart_screen, catalog_keyboard, product_screen
@@ -285,7 +342,10 @@ def main():
                 if row["id"] == product_id:
                     metadata = product_details.get("CANBOSO", row["sku"]) or {}
                     return ProductView(
-                        row["name"], shop.pricing.resolve(row["cost"], row["sku"], row["kind"]),
+                        row["name"], shop.pricing.resolve(
+                            row["cost"], row["sku"], row["kind"],
+                            category_id=row["category_id"],
+                        ),
                         row["stock"], row["kind"] == "account", metadata.get("description", ""),
                         metadata.get("duration", ""), metadata.get("warranty_policy", ""),
                     )
@@ -312,8 +372,7 @@ def main():
     def refresh_catalog():
         from time import time
 
-        started = time()
-        live_catalog.store(fetch_products(supplier_key), started)
+        live_catalog.refresh(lambda: fetch_products(supplier_key), clock=time)
 
     with background(sandbox, call, refresh=refresh_catalog if live_catalog else None, notify=notify):
         while True:
@@ -403,26 +462,42 @@ def main():
                         answer = tr(locale, "Giao dịch đang khóa. Bạn có thể xem danh mục.",
                                     "Purchases are disabled. You can browse the catalog.")
                     elif args == ["/categories"]:
-                        answer = category_help(locale)
+                        catalog_name = "CANBOSO" if live_catalog is not None else "MOCK"
+                        answer = category_help(locale, shop.categories.categories(catalog_name))
                     elif (navigation := catalog_request(args)) is not None:
                         page, query, kind = navigation
+                        category_id = int(kind[4:]) if kind and kind.startswith("bwd-") else None
                         if live_catalog is not None:
-                            answer = live_catalog.show(None, price, page, query,
-                                                       checkout=live_sales, kind=kind, locale=locale)
-                            catalog_rows = [row for row in live_catalog.read()[1]
-                                            if kind is None or row["kind"] == kind]
+                            if category_id is not None:
+                                answer, catalog_rows = live_catalog.category_products_page(
+                                    category_id, page, query, checkout=live_sales, locale=locale,
+                                )
+                                reply_markup = category_keyboard(catalog_rows) or reply_markup
+                            else:
+                                answer = live_catalog.show(None, price, page, query,
+                                                           checkout=live_sales, kind=kind, locale=locale)
+                                catalog_rows = [row for row in live_catalog.read()[1]
+                                                if kind is None or row["kind"] == kind]
                         else:
-                            catalog_rows = [row for row in shop.catalog() if kind in (None, "account")]
-                            products = [(f"{row['id']}. {row['name']}", shop.mock_price(row), row["stock"])
-                                        for row in catalog_rows]
-                            answer = render_catalog(
-                                products, lambda value: value, page, query, locale=locale, action=tr(
-                                    locale, "Xem /product <mã> hoặc đặt /buy <mã> <số lượng>.",
-                                    "Use /product <ID> to view or /buy <ID> <quantity> to order.",
-                                ),
-                            )
-                        answer += tr(locale, "\nXem nhóm bằng /categories.", "\nBrowse categories with /categories.")
-                        reply_markup = catalog_keyboard(catalog_rows, page, query, locale=locale) or reply_markup
+                            if category_id is not None:
+                                answer, catalog_rows = shop.category_products_page(
+                                    category_id, page, query, checkout=True, locale=locale,
+                                )
+                                reply_markup = category_keyboard(catalog_rows) or reply_markup
+                            else:
+                                catalog_rows = [row for row in shop.catalog(include_category=True)
+                                                if kind in (None, "account")]
+                                products = [(f"{row['id']}. {row['name']}", shop.mock_price(row), row["stock"])
+                                            for row in catalog_rows]
+                                answer = render_catalog(
+                                    products, lambda value: value, page, query, locale=locale, action=tr(
+                                        locale, "Xem /product <mã> hoặc đặt /buy <mã> <số lượng>.",
+                                        "Use /product <ID> to view or /buy <ID> <quantity> to order.",
+                                    ),
+                                )
+                        if category_id is None:
+                            answer += tr(locale, "\nXem nhóm bằng /categories.", "\nBrowse categories with /categories.")
+                            reply_markup = catalog_keyboard(catalog_rows, page, query, locale=locale) or reply_markup
                     else:
                         if args == ["/start"]:
                             care.register(owner)

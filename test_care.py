@@ -1,7 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
 from pathlib import Path
 from contextlib import closing
+from threading import Barrier
 
 from care import CustomerCare, customer_reply
 from shop import Shop
@@ -73,6 +75,7 @@ class CustomerCareTests(unittest.TestCase):
         ticket = self.care.create(41, "Legacy ticket")
         with closing(self.shop.connect()) as db, db:
             db.execute("DROP TABLE ticket_messages")
+            db.execute("DROP TABLE warranty_slot_email_requests")
             db.execute("UPDATE schema_versions SET version=2 WHERE component='customer_care'")
 
         upgraded = CustomerCare(self.shop)
@@ -112,6 +115,109 @@ class CustomerCareTests(unittest.TestCase):
         first = self.care.create(1, "Lỗi", order)
         self.assertEqual(first, self.care.create(1, "Lỗi", order))
         self.assertEqual(len(self.care.list(1)), 1)
+
+    def test_new_warranty_report_is_added_to_existing_thread_and_duplicate_is_idempotent(self):
+        order, _ = self.shop.checkout(13, 1, 1)
+        self.shop.pay_mock(13, order)
+        ticket = self.care.create(13, "First report", order)
+
+        self.assertEqual(self.care.create(13, "Second report", order), ticket)
+        self.assertEqual(self.care.create(13, "Second report", order), ticket)
+        messages = self.care.messages(ticket)
+        self.assertEqual([(row["sender"], row["body"]) for row in messages],
+                         [("CUSTOMER", "Second report")])
+        screen = customer_reply(self.care, 13, ["/ticket", str(ticket)], locale="en")
+        self.assertIn("First report", screen)
+        self.assertIn("Second report", screen)
+
+    def test_slot_email_request_is_manual_review_only_and_owner_scoped(self):
+        owner = 14
+        order, _ = self.shop.checkout(owner, 1, 1)
+        self.shop.pay_mock(owner, order)
+
+        response = customer_reply(
+            self.care, owner, ["/warranty_email", order, "new.address@example.com"], locale="en"
+        )
+
+        self.assertIn("submitted for admin review", response)
+        self.assertIn("provider email has not changed", response)
+        ticket = self.care.list(owner)[0]["id"]
+        self.assertIn("new.address@example.com", self.care.ticket(owner, ticket)["body"])
+        with self.assertRaisesRegex(ValueError, "Email không hợp lệ"):
+            customer_reply(self.care, owner,
+                           ["/warranty_email", order, "not-an-email"], locale="en")
+        with self.assertRaisesRegex(ValueError, "đơn đã giao"):
+            self.care.create_slot_email_change(owner + 1, order, "new.address@example.com")
+
+    def test_slot_email_request_is_idempotent_across_locales_and_tracks_new_addresses(self):
+        owner = 15
+        order, _ = self.shop.checkout(owner, 1, 1)
+        self.shop.pay_mock(owner, order)
+
+        ticket = self.care.create_slot_email_change(
+            owner, order, "first.address@example.com", locale="en"
+        )
+        self.assertEqual(self.care.create_slot_email_change(
+            owner, order, " FIRST.ADDRESS@example.com ", locale="vi"
+        ), ticket)
+        self.assertEqual(self.care.messages(ticket), [])
+
+        self.assertEqual(self.care.create_slot_email_change(
+            owner, order, "second.address@example.com", locale="vi"
+        ), ticket)
+        self.assertEqual(len(self.care.messages(ticket)), 1)
+        self.assertIn("second.address@example.com", self.care.messages(ticket)[0]["body"])
+        self.assertEqual(self.care.create_slot_email_change(
+            owner, order, "SECOND.ADDRESS@example.com", locale="en"
+        ), ticket)
+        self.assertEqual(len(self.care.messages(ticket)), 1)
+
+        restarted = CustomerCare(Shop(self.shop.path))
+        self.assertEqual(restarted.create_slot_email_change(
+            owner, order, "second.address@example.com", locale="en"
+        ), ticket)
+        self.assertEqual(len(restarted.messages(ticket)), 1)
+
+        legacy_order, _ = self.shop.checkout(owner, 1, 1)
+        self.shop.pay_mock(owner, legacy_order)
+        legacy_ticket = self.care.create(
+            owner,
+            "Request to change the slot email to legacy@example.com. Pending manual review; "
+            "BWD has not changed the provider account.",
+            legacy_order,
+        )
+        self.assertEqual(self.care.create_slot_email_change(
+            owner, legacy_order, "LEGACY@example.com", locale="vi"
+        ), legacy_ticket)
+        self.assertEqual(self.care.messages(legacy_ticket), [])
+
+    def test_concurrent_slot_email_retries_across_locales_are_idempotent(self):
+        owner = 16
+        order, _ = self.shop.checkout(owner, 1, 1)
+        self.shop.pay_mock(owner, order)
+        workers = 8
+        start = Barrier(workers)
+
+        def submit(index):
+            start.wait(timeout=10)
+            email = "same.address@example.com" if index % 2 else "SAME.ADDRESS@example.com"
+            locale = "en" if index % 2 else "vi"
+            return self.care.create_slot_email_change(owner, order, email, locale=locale)
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            tickets = list(pool.map(submit, range(workers)))
+
+        ticket = tickets[0]
+        self.assertEqual(set(tickets), {ticket})
+        self.assertEqual(self.care.list(owner)[0]["id"], ticket)
+        self.assertEqual(self.care.messages(ticket), [])
+
+        self.assertEqual(self.care.create_slot_email_change(
+            owner, order, "different.address@example.com", locale="en"
+        ), ticket)
+        messages = self.care.messages(ticket)
+        self.assertEqual(len(messages), 1)
+        self.assertIn("different.address@example.com", messages[0]["body"])
 
     def test_stars_warranty_requires_delivery_and_correct_owner(self):
         from stars import Stars
@@ -167,6 +273,7 @@ class CustomerCareTests(unittest.TestCase):
         checkout = SupplierCheckout(self.shop, catalog, sandbox.stars, sandbox.fulfillment, 1000, clock=lambda: 11)
         with self.assertRaises(ValueError):
             checkout.quote(1, 1, 1)
-        self.assertIn("Slot email changes are currently unavailable", customer_reply(self.care, 1, ["/warranty"], locale="en"))
+        self.assertIn("Request a slot email change for manual review",
+                      customer_reply(self.care, 1, ["/warranty"], locale="en"))
         with closing(self.shop.connect()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM tickets").fetchone()[0], 0)

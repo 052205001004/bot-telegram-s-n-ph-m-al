@@ -221,7 +221,7 @@ class Restock:
             """), (state, response, invoice, owner, message_id, product)).rowcount == 1
 
     def format_event(self, event, locale="vi"):
-        retail = self.shop.pricing.resolve(event["cost"], f"mock:{event['product']}", None)
+        retail = self.shop.mock_price({"id": event["product"], "cost": event["cost"]})
         return render_event(event, retail, f"/buy {event['product']} 1", locale)
 
     def unread(self, owner: int):

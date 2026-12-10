@@ -1,4 +1,5 @@
 from contextlib import closing
+from hashlib import sha256
 from schema import migrate, statements
 from bot_locale import tr
 
@@ -31,12 +32,61 @@ class CustomerCare:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE INDEX ticket_messages_ticket ON ticket_messages(ticket_id,id);
-            """))))
+            """)), (
+                """CREATE TABLE warranty_slot_email_requests (
+                    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+                    request_hash TEXT NOT NULL CHECK(length(request_hash)=64),
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY(ticket_id,request_hash)
+                )""",
+            )))
 
     def register(self, owner):
         with closing(self.shop.connect()) as db, db:
             db.execute("INSERT OR IGNORE INTO customers(id) VALUES (?)", (owner,))
             return db.execute("SELECT joined_at FROM customers WHERE id=?", (owner,)).fetchone()[0]
+
+    @staticmethod
+    def _has_delivered_order(db, owner, order_id):
+        eligible = db.execute(
+            "SELECT 1 FROM orders WHERE id=? AND owner=? AND delivery IS NOT NULL",
+            (order_id, owner),
+        ).fetchone()
+        if not eligible and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stars_jobs'"
+        ).fetchone():
+            eligible = db.execute(
+                "SELECT 1 FROM orders o JOIN stars_jobs j ON j.order_id=o.id "
+                "WHERE o.id=? AND o.owner=? AND j.state='SENT' "
+                "AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=o.id)",
+                (order_id, owner),
+            ).fetchone()
+        return eligible is not None
+
+    @staticmethod
+    def _slot_email_request_hash(order_id, email):
+        normalized = email.strip().casefold()
+        return sha256(f"{order_id}\0{normalized}".encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _slot_email_request_already_visible(db, ticket_id, email):
+        normalized = email.strip().casefold()
+        prefixes = (
+            "Request to change the slot email to ",
+            "Yêu cầu đổi email slot sang ",
+        )
+        bodies = db.execute(
+            "SELECT body FROM tickets WHERE id=? UNION ALL "
+            "SELECT body FROM ticket_messages WHERE ticket_id=?",
+            (ticket_id, ticket_id),
+        ).fetchall()
+        for row in bodies:
+            for prefix in prefixes:
+                if row["body"].startswith(prefix):
+                    candidate = row["body"][len(prefix):].split(". ", 1)[0].strip()
+                    if candidate.casefold() == normalized:
+                        return True
+        return False
 
     def create(self, owner, body, order_id=None):
         body = body.strip()
@@ -46,31 +96,84 @@ class CustomerCare:
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT OR IGNORE INTO customers(id) VALUES (?)", (owner,))
             if order_id is not None:
-                eligible = db.execute(
-                    "SELECT 1 FROM orders WHERE id=? AND owner=? AND delivery IS NOT NULL",
-                    (order_id, owner)
-                ).fetchone()
-                if not eligible and db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stars_jobs'"
-                ).fetchone():
-                    eligible = db.execute(
-                        "SELECT 1 FROM orders o JOIN stars_jobs j ON j.order_id=o.id "
-                        "WHERE o.id=? AND o.owner=? AND j.state='SENT' "
-                        "AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=o.id)",
-                        (order_id, owner),
-                    ).fetchone()
-                if not eligible:
+                if not self._has_delivered_order(db, owner, order_id):
                     raise ValueError("Không tìm thấy đơn đã giao của bạn.")
                 existing = db.execute(
-                    "SELECT id FROM tickets WHERE order_id=? AND owner=? AND status='OPEN'",
+                    "SELECT id,body FROM tickets WHERE order_id=? AND owner=? AND status='OPEN'",
                     (order_id, owner)
                 ).fetchone()
                 if existing:
-                    return existing[0]
+                    if body != existing["body"]:
+                        db.execute("""
+                            INSERT INTO ticket_messages(ticket_id,sender,body)
+                            SELECT ?, 'CUSTOMER', ? WHERE NOT EXISTS (
+                                SELECT 1 FROM ticket_messages
+                                WHERE ticket_id=? AND sender='CUSTOMER' AND body=?
+                            )
+                        """, (existing["id"], body, existing["id"], body))
+                    return existing["id"]
             return db.execute(
                 "INSERT INTO tickets(owner, order_id, body) VALUES (?, ?, ?)",
                 (owner, order_id, body)
             ).lastrowid
+
+    def create_slot_email_change(self, owner, order_id, email, *, locale="vi"):
+        email = email.strip() if isinstance(email, str) else ""
+        local, separator, domain = email.partition("@")
+        labels = domain.split(".")
+        if (len(email) > 254 or not separator or not local or len(local) > 64
+                or not domain or "@" in domain or any(character.isspace() for character in email)
+                or local.startswith(".") or local.endswith(".") or ".." in local
+                or any(not (character.isalnum() or character in ".!#$%&'*+/=?^_`{|}~-")
+                       for character in local)
+                or len(labels) < 2 or any(not label or len(label) > 63
+                                          or label.startswith("-") or label.endswith("-")
+                                          or any(not (character.isalnum() or character == "-")
+                                                 for character in label)
+                                          for label in labels)):
+            raise ValueError("Email không hợp lệ.")
+        body = tr(
+            locale,
+            f"Yêu cầu đổi email slot sang {email}. Cần quản trị viên xem xét thủ công; "
+            "BWD chưa thay đổi tài khoản tại nhà cung cấp.",
+            f"Request to change the slot email to {email}. Pending manual review; "
+            "BWD has not changed the provider account.",
+        )
+        request_hash = self._slot_email_request_hash(order_id, email)
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR IGNORE INTO customers(id) VALUES (?)", (owner,))
+            if not self._has_delivered_order(db, owner, order_id):
+                raise ValueError("Không tìm thấy đơn đã giao của bạn.")
+
+            existing = db.execute(
+                "SELECT id FROM tickets WHERE order_id=? AND owner=? AND status='OPEN'",
+                (order_id, owner),
+            ).fetchone()
+            if existing is None:
+                ticket = db.execute(
+                    "INSERT INTO tickets(owner,order_id,body) VALUES (?,?,?)",
+                    (owner, order_id, body),
+                ).lastrowid
+                db.execute(
+                    "INSERT INTO warranty_slot_email_requests(ticket_id,request_hash) VALUES (?,?)",
+                    (ticket, request_hash),
+                )
+                return ticket
+
+            ticket = existing["id"]
+            inserted = db.execute(
+                "INSERT OR IGNORE INTO warranty_slot_email_requests(ticket_id,request_hash) "
+                "VALUES (?,?)", (ticket, request_hash),
+            ).rowcount
+            if not inserted or self._slot_email_request_already_visible(db, ticket, email):
+                return ticket
+
+            db.execute(
+                "INSERT INTO ticket_messages(ticket_id,sender,body) VALUES (?,'CUSTOMER',?)",
+                (ticket, body),
+            )
+            return ticket
 
     def list(self, owner):
         with closing(self.shop.connect()) as db:
@@ -240,9 +343,25 @@ def customer_reply(care, owner, args, *, locale="vi"):
             return tr(locale, f"Yêu cầu hỗ trợ #{ticket} đang mở.", f"Support ticket #{ticket} is open.")
         case ["Bảo", "hành"] | ["/warranty"]:
             return tr(locale, "Lấy mã đơn đã giao từ /orders rồi báo lỗi bằng /warranty <mã đơn> <mô tả>.\n"
-                      "Xem lịch sử bằng /warranty_history. BWD hiện chưa hỗ trợ đổi email cho slot.",
+                      "Yêu cầu đổi email slot cần quản trị viên kiểm tra: /warranty_email <mã đơn> <email>. "
+                      "Yêu cầu được xem xét thủ công; BWD không đổi email tại nhà cung cấp. "
+                      "Xem lịch sử bằng /warranty_history.",
                       "Find a delivered order in /orders, then report a problem with /warranty <order ID> <description>.\n"
-                      "View your warranty requests with /warranty_history. Slot email changes are currently unavailable.")
+                      "Request a slot email change for manual review with /warranty_email <order ID> <email>. "
+                      "BWD does not change the provider account. View history with /warranty_history.")
+        case ["/warranty_email", *params]:
+            if (len(params) != 2 or not params[0] or len(params[0]) > 128
+                    or any(ord(character) < 32 for character in params[0])):
+                return tr(locale, "Dùng /warranty_email <mã đơn> <email>.",
+                          "Use /warranty_email <order ID> <email>.")
+            ticket = care.create_slot_email_change(owner, params[0], params[1], locale=locale)
+            return tr(
+                locale,
+                f"Yêu cầu đổi email slot #{ticket} đã được gửi để quản trị viên xem xét. "
+                "Email tại nhà cung cấp chưa thay đổi.",
+                f"Slot email request #{ticket} was submitted for admin review. "
+                "The provider email has not changed.",
+            )
         case ["/warranty_history", *params]:
             if params and (len(params) != 1 or not params[0].isascii() or not params[0].isdigit()
                            or len(params[0]) > 8 or int(params[0]) == 0):

@@ -8,15 +8,19 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from time import time
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+from admin_directory import AdminDirectory
+from admin_settings import runtime_settings_snapshot
 from care import CustomerCare
 from shop import Shop
 from product_admin import ProductAdmin
+from product_categories import ProductCategories
 from product_details import ProductDetails
 from restock import Restock
 from reseller import Resellers
 from telegram_admin import TelegramAdmin
+from supplier_health import SupplierHealth
 
 
 def ticket_rows(shop):
@@ -33,7 +37,7 @@ def close_ticket(shop, ticket_id):
         ).rowcount)
 
 
-def order_overview(db, tables):
+def order_overview(db, tables, *, limit=50, offset=0):
     has_stars = {"stars_invoices", "stars_jobs", "stars_refunds"} <= tables
     joins = ""
     fields = "NULL AS xtr, NULL AS job, NULL AS refund, NULL AS supplier"
@@ -52,7 +56,7 @@ def order_overview(db, tables):
         "o.delivery IS NOT NULL AS mock_delivered," + fields +
         " FROM orders o JOIN products p ON p.id=o.product"
         " LEFT JOIN mock_payments m ON m.order_id=o.id" + joins +
-        " ORDER BY o.rowid DESC LIMIT 50"
+        " ORDER BY o.rowid DESC LIMIT ? OFFSET ?", (limit, offset)
     ).fetchall()
     result = []
     for row in rows:
@@ -72,10 +76,133 @@ def order_overview(db, tables):
             status = "Chờ xác nhận"
         amount = f"{row['xtr']:,} XTR" if row["xtr"] is not None else f"{row['total']:,} đ"
         result.append(
-            f"<tr><td>{escape(row['id'])}</td><td>{escape(row['name'])}</td>"
+            f"<tr><td><a href='/orders/{quote(row['id'], safe='')}'>{escape(row['id'])}</a></td>"
+            f"<td>{escape(row['name'])}</td>"
             f"<td>{row['qty']}</td><td>{amount}</td><td>{escape(status)}</td></tr>"
         )
     return "".join(result)
+
+
+def order_detail_page(shop, order_id):
+    if not isinstance(order_id, str) or not 1 <= len(order_id) <= 128 \
+            or any(ord(character) < 33 for character in order_id):
+        return admin_page("Đơn hàng", "<p>Mã đơn không hợp lệ.</p>")
+    with closing(shop.connect()) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        row = db.execute("""
+            SELECT o.id,o.owner,o.qty,o.total,p.name,o.delivery IS NOT NULL AS delivered,
+                   EXISTS(SELECT 1 FROM mock_payments m WHERE m.order_id=o.id) AS mock_paid
+            FROM orders o JOIN products p ON p.id=o.product WHERE o.id=?
+        """, (order_id,)).fetchone()
+        if row is None:
+            return admin_page("Đơn hàng", "<p>Không tìm thấy đơn.</p>")
+        stars = None
+        refund = None
+        supplier = None
+        if "stars_invoices" in tables:
+            stars = db.execute("SELECT amount,charge_id,paid_at FROM stars_invoices WHERE order_id=?",
+                               (order_id,)).fetchone()
+        if "stars_refunds" in tables:
+            refund = db.execute("SELECT state FROM stars_refunds WHERE order_id=?", (order_id,)).fetchone()
+        if "supplier_jobs" in tables:
+            supplier = db.execute("SELECT state FROM supplier_jobs WHERE order_id=?", (order_id,)).fetchone()
+    refund_labels = {
+        "REFUNDED": "Đã hoàn",
+        "NEEDS_REVIEW": "Hoàn cần đối soát",
+        "REQUESTING": "Đang hoàn tiền",
+    }
+    refund_status = (refund_labels.get(refund["state"], "Hoàn tiền: " + refund["state"])
+                     if refund else None)
+    payment = (refund_status if refund_status else
+               "Đã thanh toán Stars" if stars and stars["charge_id"] else
+               "Chờ thanh toán Stars" if stars else
+               "Đã xác nhận giả lập" if row["mock_paid"] else "Chưa xác nhận")
+    state = ("Đã giao" if row["delivered"] else
+             "Nhà cung cấp: " + supplier["state"] if supplier else "Chưa giao")
+    details = report_table(
+        "Chi tiết đơn (không hiển thị nội dung giao)",
+        ("Mã đơn", "Khách", "Sản phẩm", "Số lượng", "Tổng VND", "Thanh toán", "Giao hàng"),
+        [(row["id"], row["owner"], row["name"], row["qty"], f"{row['total']:,}", payment, state)], "",
+    )
+    return admin_page("Đơn hàng", details + f'<p><a href="/orders">Danh sách đơn</a></p>')
+
+
+def orders_page(shop, page=1, *, page_size=50):
+    page = max(1, min(int(page), 10**9))
+    with closing(shop.connect()) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        total = db.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+        pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, pages)
+        rows = order_overview(db, tables, limit=page_size, offset=(page - 1) * page_size)
+    links = []
+    if page > 1:
+        links.append(f'<a href="/orders?page={page - 1}">Trang trước</a>')
+    if page < pages:
+        links.append(f'<a href="/orders?page={page + 1}">Trang sau</a>')
+    contents = ("<p>Chi tiết chỉ có trạng thái; nội dung giao và mã thanh toán không hiển thị.</p>"
+                "<table><thead><tr><th>Mã đơn</th><th>Sản phẩm</th><th>SL</th><th>Giá trị</th>"
+                f"<th>Trạng thái</th></tr></thead><tbody>{rows}</tbody></table>"
+                f"<p>Trang {page}/{pages} · {total} đơn {' · '.join(links)}</p>")
+    return admin_page("Đơn hàng", contents)
+
+
+def payments_page(shop, page=1, *, page_size=50):
+    page = max(1, min(int(page), 10**9))
+    page_size = max(1, min(int(page_size), 100))
+    with closing(shop.connect()) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        db.execute("BEGIN")
+        sources = []
+        if "mock_payments" in tables:
+            sources.append("""
+                SELECT m.confirmed_at AS occurred,o.id AS order_id,o.owner,p.name AS product,
+                       m.amount,'VND' AS currency,'Đã xác nhận giả lập' AS status
+                FROM mock_payments m JOIN orders o ON o.id=m.order_id
+                JOIN products p ON p.id=o.product
+            """)
+        if "stars_invoices" in tables:
+            refund_join = "LEFT JOIN stars_refunds r ON r.order_id=i.order_id" if "stars_refunds" in tables else ""
+            refund_field = "r.state" if "stars_refunds" in tables else "NULL"
+            sources.append(f"""
+                SELECT i.paid_at AS occurred,o.id AS order_id,o.owner,p.name AS product,
+                       i.amount,'XTR' AS currency,
+                       CASE WHEN {refund_field}='REFUNDED' THEN 'Đã hoàn'
+                            WHEN {refund_field}='NEEDS_REVIEW' THEN 'Hoàn cần đối soát'
+                            WHEN {refund_field}='REQUESTING' THEN 'Đang hoàn tiền'
+                            WHEN i.charge_id IS NOT NULL THEN 'Đã thanh toán'
+                            ELSE 'Chờ thanh toán' END AS status
+                FROM stars_invoices i JOIN orders o ON o.id=i.order_id
+                JOIN products p ON p.id=o.product {refund_join}
+            """)
+        union = " UNION ALL ".join(sources)
+        total = db.execute(
+            f"SELECT COUNT(*) FROM ({union}) AS payment_rows" if union else "SELECT 0"
+        ).fetchone()[0]
+        pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, pages)
+        if union:
+            items = db.execute(f"""
+                SELECT occurred,order_id,owner,product,amount,currency,status
+                FROM ({union}) AS payment_rows
+                ORDER BY occurred IS NULL,occurred DESC,order_id DESC,currency ASC
+                LIMIT ? OFFSET ?
+            """, (page_size, (page - 1) * page_size)).fetchall()
+        else:
+            items = []
+    links = []
+    if page > 1:
+        links.append(f'<a href="/payments?page={page - 1}">Trang trước</a>')
+    if page < pages:
+        links.append(f'<a href="/payments?page={page + 1}">Trang sau</a>')
+    table = report_table(
+        "Sổ thanh toán (không hiển thị mã charge)",
+        ("Thời điểm UTC", "Đơn", "Khách", "Sản phẩm", "Số tiền", "Đơn vị", "Trạng thái"),
+        [(row["occurred"] or "Chưa thanh toán", row["order_id"], row["owner"], row["product"],
+          f"{row['amount']:,}", row["currency"], row["status"]) for row in items],
+        "Chưa có hóa đơn hoặc thanh toán.",
+    )
+    return admin_page("Thanh toán", table + f'<p>Trang {page}/{pages} · {total} hồ sơ {" · ".join(links)}</p>')
 
 
 def payment_section(db, tables):
@@ -235,21 +362,267 @@ def notification_section(db, tables):
             "".join(rows) + "</tbody></table>")
 
 
-def inventory_section(shop, csrf):
-    products = shop.catalog()[:50]
-    rows = "".join(
-        f"<li>#{p['id']} · {escape(p['name'])} · tồn {p['stock']} · "
-        f"vốn {p['cost']:,} đ · bán {shop.mock_price(p):,} đ</li>"
-        for p in products
+def supplier_health_section(shop, mode, *, now=None):
+    if mode not in ("LIVE_READ_ONLY", "LIVE_PURCHASE"):
+        return ""
+    health = SupplierHealth(shop).snapshot(time() if now is None else now)
+    labels = {
+        "UNKNOWN": "Chưa có kết quả làm mới",
+        "FRESH": "Danh mục mới",
+        "STALE": "Danh mục đã cũ",
+        "REFRESH_FAILED": "Lần làm mới gần nhất thất bại",
+    }
+
+    def timestamp(value):
+        if value is None:
+            return "Chưa có"
+        try:
+            return datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        except (OverflowError, OSError, ValueError):
+            return "Không hợp lệ"
+
+    table = report_table(
+        "Tình trạng nhà cung cấp",
+        ("Trạng thái", "Lần thử gần nhất", "Làm mới thành công gần nhất", "Loại lỗi"),
+        [(labels[health["status"]], timestamp(health["last_attempt_at"]),
+          timestamp(health["last_success_at"]), health["error_type"] or "—")],
+        "Chưa có lần làm mới.",
     )
-    return f"""<h2>Sản phẩm giả lập</h2><ul>{rows}</ul>
-<form method="post" action="/products">
+    return table
+
+
+def inventory_section(shop, csrf, *, mode="MOCK", editable=False, query="", page=1, page_size=50):
+    query = query.strip()[:80]
+    page = max(1, min(int(page), 10**9))
+    page_size = max(1, min(int(page_size), 100))
+    supplier = mode in ("LIVE_READ_ONLY", "LIVE_PURCHASE")
+    catalog = "CANBOSO" if supplier else "MOCK"
+    ProductCategories(shop)
+    pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    with closing(shop.connect()) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if supplier and "canboso_products" not in tables:
+            return "<h2>Sản phẩm CanBoSo</h2><p>Chưa có ảnh chụp danh mục.</p>"
+        if supplier:
+            where = "active=1 AND (name LIKE ? ESCAPE '\\' OR sku LIKE ? ESCAPE '\\')"
+            params = (pattern, pattern)
+            total = db.execute(f"SELECT COUNT(*) FROM canboso_products WHERE {where}", params).fetchone()[0]
+        else:
+            where = "name LIKE ? ESCAPE '\\' OR CAST(id AS TEXT) LIKE ?"
+            params = (pattern, pattern)
+            total = db.execute(f"SELECT COUNT(*) FROM products WHERE {where}", params).fetchone()[0]
+        pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, pages)
+        if supplier:
+            products = db.execute(
+                "SELECT p.sku AS product_key,p.name,p.cost,p.stock,p.kind,a.category_id "
+                "FROM canboso_products p LEFT JOIN product_category_assignments a "
+                "ON a.catalog='CANBOSO' AND a.product_key=p.sku "
+                f"WHERE {where.replace('active=1', 'p.active=1').replace('name LIKE', 'p.name LIKE').replace('sku LIKE', 'p.sku LIKE')} "
+                "ORDER BY p.name COLLATE NOCASE,p.sku LIMIT ? OFFSET ?",
+                (*params, page_size, (page - 1) * page_size),
+            ).fetchall()
+        else:
+            products = db.execute(
+                "SELECT CAST(p.id AS TEXT) AS product_key,p.name,p.cost,p.stock,NULL AS kind,a.category_id "
+                "FROM products p LEFT JOIN product_category_assignments a "
+                "ON a.catalog='MOCK' AND a.product_key=CAST(p.id AS TEXT) "
+                f"WHERE {where.replace('name LIKE', 'p.name LIKE').replace('CAST(id AS TEXT)', 'CAST(p.id AS TEXT)')} "
+                "ORDER BY p.name COLLATE NOCASE,p.id LIMIT ? OFFSET ?",
+                (*params, page_size, (page - 1) * page_size),
+            ).fetchall()
+        rows = []
+        for product in products:
+            sku = product["product_key"] if supplier else f"mock:{product['product_key']}"
+            retail = shop.pricing.resolve(
+                product["cost"], sku, product["kind"], db,
+                category_id=product["category_id"],
+            )
+            stock = "Chưa rõ" if product["stock"] is None else str(product["stock"])
+            rows.append(
+                f"<tr><td>{escape(product['product_key'])}</td><td>{escape(product['name'])}</td>"
+                f"<td>{stock}</td><td>{product['cost']:,} đ</td><td>{retail:,} đ</td></tr>"
+            )
+    encoded_query = quote(query, safe="")
+    nav = ""
+    if page > 1:
+        nav += f'<a href="/?inventory_q={encoded_query}&inventory_page={page - 1}">Trang trước</a> '
+    if page < pages:
+        nav += f'<a href="/?inventory_q={encoded_query}&inventory_page={page + 1}">Trang sau</a>'
+    section = f"""<h2>Sản phẩm {catalog} ({total})</h2>
+<form method="get" action="/">
+<label>Tìm theo {"SKU hoặc tên" if supplier else "ID hoặc tên"} <input name="inventory_q" maxlength="80" value="{escape(query, quote=True)}"></label>
+<button>Tìm</button></form>
+<table><thead><tr><th>Mã</th><th>Sản phẩm</th><th>Tồn kho</th><th>Giá nhập</th><th>Giá bán</th></tr></thead>
+<tbody>{''.join(rows)}</tbody></table><p>Trang {page}/{pages} · {total} sản phẩm {nav}</p>"""
+    if not editable or supplier:
+        return section
+    return section + f"""<form method="post" action="/products">
 <input type="hidden" name="csrf" value="{csrf}">
 <label>ID (0 để tạo mới) <input name="id" type="number" min="0" value="0" required></label>
 <label>Tên <input name="name" maxlength="120" required></label>
 <label>Giá vốn <input name="cost" type="number" min="0" required></label>
 <label>Tồn kho <input name="stock" type="number" min="0" required></label>
 <button>Lưu sản phẩm</button></form>"""
+
+
+def category_section(shop, csrf, mode, categories, *, query="", page=1, page_size=50):
+    catalog = "CANBOSO" if mode in ("LIVE_READ_ONLY", "LIVE_PURCHASE") else "MOCK"
+    query = query.strip()[:80]
+    page = max(1, min(int(page), 10**9))
+    page_size = max(1, min(int(page_size), 100))
+    pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    options = categories.categories()
+    with closing(shop.connect()) as db:
+        tables = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        if catalog == "MOCK":
+            where = "p.name LIKE ? ESCAPE '\\' OR CAST(p.id AS TEXT) LIKE ?"
+            total = db.execute(f"SELECT COUNT(*) FROM products p WHERE {where}",
+                               (pattern, pattern)).fetchone()[0]
+            source_query = ("SELECT 'MOCK' AS catalog,CAST(p.id AS TEXT) AS product_key,p.name,c.id AS category_id "
+                            "FROM products p LEFT JOIN product_category_assignments a "
+                            "ON a.catalog='MOCK' AND a.product_key=CAST(p.id AS TEXT) "
+                            "LEFT JOIN product_categories c ON c.id=a.category_id "
+                            f"WHERE {where} ORDER BY p.name COLLATE NOCASE,p.id")
+        elif "canboso_products" in tables:
+            where = "p.active=1 AND (p.name LIKE ? ESCAPE '\\' OR p.sku LIKE ? ESCAPE '\\')"
+            total = db.execute(f"SELECT COUNT(*) FROM canboso_products p WHERE {where}",
+                               (pattern, pattern)).fetchone()[0]
+            source_query = ("SELECT 'CANBOSO' AS catalog,p.sku AS product_key,p.name,c.id AS category_id "
+                            "FROM canboso_products p LEFT JOIN product_category_assignments a "
+                            "ON a.catalog='CANBOSO' AND a.product_key=p.sku "
+                            "LEFT JOIN product_categories c ON c.id=a.category_id "
+                            f"WHERE {where} ORDER BY p.name COLLATE NOCASE,p.sku")
+        else:
+            total = 0
+            source_query = None
+        pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, pages)
+        if source_query is None:
+            products = []
+        else:
+            products = db.execute(source_query + " LIMIT ? OFFSET ?",
+                                  (pattern, pattern, page_size, (page - 1) * page_size)).fetchall()
+    category_rows = []
+    for category in options:
+        ident = category["id"]
+        category_rows.append(
+            f"<tr><td>{ident}</td><td>{escape(category['name'])}</td>"
+            f"<td>{category['product_count']}</td><td>"
+            f"<form method='post' action='/categories/rename'><input type='hidden' name='csrf' "
+            f"value='{escape(csrf, quote=True)}'><input type='hidden' name='id' value='{ident}'>"
+            f"<input name='name' maxlength='80' value='{escape(category['name'], quote=True)}' required>"
+            "<button>Đổi tên</button></form>"
+            f"<form method='post' action='/categories/delete'><input type='hidden' name='csrf' "
+            f"value='{escape(csrf, quote=True)}'><input type='hidden' name='id' value='{ident}'>"
+            "<button>Xóa nhóm</button></form></td></tr>"
+        )
+    assignments = []
+    for product in products:
+        source, key, name, selected = (product["catalog"], product["product_key"],
+                                       product["name"], product["category_id"])
+        choices = '<option value="">Không phân nhóm</option>' + "".join(
+            f'<option value="{row["id"]}"{" selected" if row["id"] == selected else ""}>'
+            f'{escape(row["name"])}</option>' for row in options
+        )
+        assignments.append(
+            f"<tr><td>{escape(key)}</td><td>{escape(name[:100])}</td><td>"
+            f"<form method='post' action='/categories/assign'>"
+            f"<input type='hidden' name='csrf' value='{escape(csrf, quote=True)}'>"
+            f"<input type='hidden' name='catalog' value='{source}'>"
+            f"<input type='hidden' name='product_key' value='{escape(key, quote=True)}'>"
+            f"<select name='category_id'>{choices}</select><button>Lưu nhóm</button></form></td></tr>"
+        )
+    encoded_query = quote(query, safe="")
+    nav = ""
+    if page > 1:
+        nav += f'<a href="/?category_q={encoded_query}&category_page={page - 1}">Trang trước</a> '
+    if page < pages:
+        nav += f'<a href="/?category_q={encoded_query}&category_page={page + 1}">Trang sau</a>'
+    return f"""<h2>Quản lý nhóm sản phẩm BWD · {catalog}</h2>
+<p>Nhóm và ánh xạ do BWD sở hữu; dữ liệu catalog CanBoSo chỉ được đọc.</p>
+<form method="post" action="/categories/create"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">
+<label>Tên nhóm <input name="name" maxlength="80" required></label><button>Tạo nhóm</button></form>
+<table><thead><tr><th>ID</th><th>Tên nhóm</th><th>Sản phẩm</th><th>Thao tác</th></tr></thead>
+<tbody>{''.join(category_rows)}</tbody></table>
+<h3>Gán nhóm cho sản phẩm ({total})</h3>
+<form method="get" action="/">
+<label>Tìm mã hoặc tên <input name="category_q" maxlength="80" value="{escape(query, quote=True)}"></label>
+<button>Tìm</button></form>
+<table><thead><tr><th>Mã</th><th>Sản phẩm</th><th>Nhóm</th></tr></thead><tbody>{''.join(assignments)}</tbody></table>
+<p>Trang {page}/{pages} {nav}</p>"""
+
+
+def settings_section(mode, environ=None):
+    rows = runtime_settings_snapshot(mode, environ)
+    table = report_table("Cài đặt runtime (chỉ đọc)", ("Cấu hình", "Trạng thái"),
+                         [(row["label"], row["status"]) for row in rows],
+                         "Không có cài đặt runtime.")
+    return admin_page(
+        "Cài đặt", "<p>Chỉ hiển thị mode và các công tắc không bí mật; trang này không sửa cấu hình.</p>" + table
+    )
+
+
+def customers_page(shop, page=1, owner_search=None, *, page_size=25):
+    try:
+        data = AdminDirectory(shop).list_customers(
+            page=page, page_size=page_size, owner_search=owner_search,
+        )
+    except ValueError:
+        return admin_page("Khách hàng", "<p>Bộ lọc khách hàng không hợp lệ.</p>")
+    pages = max(1, (data["total"] + page_size - 1) // page_size)
+    body = []
+    for customer in data["items"]:
+        owner = customer["owner"]
+        body.append(
+            f'<tr><td><a href="/customers/{owner}">#{owner}</a></td>'
+            f'<td>{escape(customer["joined_at"])}</td><td>{customer["order_count"]}</td>'
+            f'<td>{customer["open_ticket_count"]}</td></tr>'
+        )
+    table = (
+        "<h2>Khách hàng đã đăng ký</h2><table><thead><tr><th>Mã khách</th><th>Ngày tham gia UTC</th>"
+        "<th>Đơn</th><th>Ticket mở</th></tr></thead><tbody>" + "".join(body) + "</tbody></table>"
+        if body else "<h2>Khách hàng đã đăng ký</h2><p>Chưa có khách hàng.</p>"
+    )
+    search = "" if owner_search is None else str(owner_search)
+    links = []
+    if data["page"] > 1:
+        links.append(f'<a href="/customers?page={data["page"] - 1}&owner={quote(search, safe="")}">Trang trước</a>')
+    if data["page"] < pages:
+        links.append(f'<a href="/customers?page={data["page"] + 1}&owner={quote(search, safe="")}">Trang sau</a>')
+    return admin_page("Khách hàng", f"""<form method="get" action="/customers">
+<label>Tìm theo tiền tố ID <input name="owner" inputmode="numeric" maxlength="19" value="{escape(search, quote=True)}"></label>
+<button>Tìm</button></form>{table}<p>Trang {data['page']}/{pages} · {data['total']} khách {' · '.join(links)}</p>""")
+
+
+def customer_detail_page(shop, owner):
+    try:
+        detail = AdminDirectory(shop).customer_detail(owner)
+    except ValueError:
+        return admin_page("Khách hàng", "<p>Mã khách không hợp lệ.</p>")
+    if detail is None:
+        return admin_page("Khách hàng", "<p>Không tìm thấy khách hàng.</p>")
+    customer = detail["customer"]
+    order_rows = "".join(
+        f'<tr><td><a href="/orders/{quote(row["order_id"], safe="")}">{escape(row["order_id"])}</a></td>'
+        f'<td>{escape(row["product_name"] or "(sản phẩm đã xóa)")}</td><td>{row["quantity"]}</td>'
+        f'<td>{row["total"]:,}</td><td>{"Có" if row["delivered"] else "Chưa"}</td></tr>'
+        for row in detail["orders"]
+    )
+    orders = ("<h2>Đơn gần đây</h2><table><thead><tr><th>Mã đơn</th><th>Sản phẩm</th><th>SL</th>"
+              "<th>Tổng VND</th><th>Đã giao</th></tr></thead><tbody>" + order_rows + "</tbody></table>"
+              if order_rows else "<h2>Đơn gần đây</h2><p>Khách chưa có đơn.</p>")
+    tickets = report_table(
+        "Ticket gần đây", ("ID", "Đơn", "Trạng thái", "Nội dung", "Phản hồi"),
+        [(row["ticket_id"], row["order_id"] or "—", row["status"], row["body"], row["resolution"] or "—")
+         for row in detail["tickets"]], "Khách chưa có ticket.",
+    )
+    return admin_page(
+        "Khách hàng",
+        f"<p>Khách #{customer['owner']} · tham gia UTC {escape(customer['joined_at'])}</p>"
+        + orders + tickets + '<p><a href="/customers">Danh sách khách hàng</a></p>',
+    )
 
 
 def product_details_section(shop, csrf, mode):
@@ -325,6 +698,12 @@ def record_reseller_action(shop, action, key_id):
         db.execute("""
             INSERT INTO admin_actions(actor,action,target,value) VALUES (0,?,?,NULL)
         """, (action, key_id))
+
+
+def record_admin_change(shop, action, target, value=None):
+    with closing(shop.connect()) as db, db:
+        db.execute("INSERT INTO admin_actions(actor,action,target,value) VALUES (0,?,?,?)",
+                   (action, str(target), value))
 
 
 def report_table(title, columns, rows, empty):
@@ -599,7 +978,11 @@ def admin_page(title, contents):
     navigation = "".join(
         f'<a href="{url}"' + (' aria-current="page"' if title == heading else '') + f'>{label}</a>'
         for url, heading, label in (("/", "Quản trị", "Tổng quan"), ("/operations", "Vận hành", "Vận hành"),
-                                   ("/resellers", "Đại lý", "API đại lý"))
+                                   ("/resellers", "Đại lý", "API đại lý"),
+                                   ("/customers", "Khách hàng", "Khách hàng"),
+                                   ("/orders", "Đơn hàng", "Đơn hàng"),
+                                   ("/payments", "Thanh toán", "Thanh toán"),
+                                   ("/settings", "Cài đặt", "Cài đặt"))
     )
     return f"""<!doctype html><html lang="vi"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -627,7 +1010,9 @@ button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}
 <main><h1>BWD Auto Shop · {title}</h1>{contents}</main></div></html>"""
 
 
-def dashboard(shop, csrf, *, mock_products=False, mode="MOCK"):
+def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="", inventory_page=1,
+              category_query="", category_page=1):
+    category_manager = ProductCategories(shop)
     with closing(shop.connect()) as db:
         db.execute("BEGIN")
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -644,9 +1029,18 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK"):
         rules = db.execute(
             "SELECT scope, target, basis_points FROM pricing_rules ORDER BY scope,target LIMIT 50"
         ).fetchall()
+    category_options = category_manager.categories()
+    category_names = {str(row["id"]): row["name"] for row in category_options}
     prices = "".join(
-        f"<li>{escape(r['scope'])} · {escape(r['target'])} · {r['basis_points']} điểm cơ bản</li>"
+        f"<li>{escape(r['scope'])} · "
+        f"{escape(r['target'])}"
+        f"{(' · ' + escape(category_names.get(r['target'], 'nhóm không còn tồn tại')) if r['scope'] == 'category' else '')}"
+        f" · {r['basis_points']} điểm cơ bản</li>"
         for r in rules
+    )
+    category_price_choices = "".join(
+        f'<option value="{row["id"]}">{escape(row["name"])} · #{row["id"]}</option>'
+        for row in category_options
     )
     cards = "".join(f"<div><b>{value:,}</b><br>{label}</div>" for label, value in stats)
     rows = []
@@ -690,18 +1084,24 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK"):
 {charts}
 {payments}
 {notifications}
+{supplier_health_section(shop, mode)}
 {reseller_section(shop, csrf)}
 <h2>Đơn hàng gần đây</h2>
 <table><thead><tr><th>Mã đơn</th><th>Sản phẩm</th><th>Số lượng</th><th>Giá trị</th>
 <th>Trạng thái</th></tr></thead><tbody>{order_rows}</tbody></table>
-{inventory_section(shop, csrf) if mock_products else ""}
+{inventory_section(shop, csrf, mode=mode, editable=mock_products,
+                   query=inventory_query, page=inventory_page)}
+{category_section(shop, csrf, mode, category_manager,
+                   query=category_query, page=category_page)}
 {product_details_section(shop, csrf, mode)}
 <h2>Quy tắc giá</h2>
 <form method="post" action="/pricing">
 <input type="hidden" name="csrf" value="{csrf}">
 <label>Phạm vi <select name="scope"><option value="shop">Toàn shop</option>
-<option value="kind">Loại hàng</option><option value="sku">SKU</option></select></label>
+<option value="kind">Loại hàng</option><option value="category">Nhóm BWD</option><option value="sku">SKU</option></select></label>
 <label>Mục <input name="target" value="*" maxlength="128" required></label>
+<label>Nhóm BWD (chỉ dùng khi phạm vi là nhóm) <select name="category_id">
+<option value="">Chọn nhóm</option>{category_price_choices}</select></label>
 <label>Điểm cơ bản <input name="points" type="number" min="0" max="100000" value="1300" required></label>
 <button>Lưu quy tắc</button></form><ul>{prices}</ul>
 <h2>Yêu cầu mới nhất</h2><table><thead><tr><th>Mã</th><th>Loại</th><th>Nội dung</th>
@@ -727,6 +1127,7 @@ def handler_for(shop, password, *, mode="MOCK"):
         delivery_key = None
     if products is not None:
         Restock(shop)
+    categories = ProductCategories(shop)
     expected = b"Basic " + base64.b64encode(("admin:" + password).encode())
     csrf = secrets.token_urlsafe(32)
 
@@ -754,13 +1155,60 @@ def handler_for(shop, password, *, mode="MOCK"):
 
         def do_GET(self):
             if self.authorized():
-                if self.path == "/":
-                    self.respond(200, dashboard(shop, csrf, mock_products=products is not None, mode=mode))
-                elif self.path == "/operations":
+                parsed = urlsplit(self.path)
+                query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=10)
+                if parsed.path == "/":
+                    inventory_query = query.get("inventory_q", [""])[0]
+                    inventory_page = query.get("inventory_page", ["1"])[0]
+                    category_query = query.get("category_q", [""])[0]
+                    category_page = query.get("category_page", ["1"])[0]
+                    if (len(inventory_query) > 80 or len(category_query) > 80
+                            or not inventory_page.isascii() or not inventory_page.isdigit()
+                            or len(inventory_page) > 10 or not category_page.isascii()
+                            or not category_page.isdigit() or len(category_page) > 10):
+                        self.respond(400)
+                        return
+                    self.respond(200, dashboard(
+                        shop, csrf, mock_products=products is not None, mode=mode,
+                        inventory_query=inventory_query, inventory_page=int(inventory_page),
+                        category_query=category_query, category_page=int(category_page),
+                    ))
+                elif parsed.path == "/operations":
                     self.respond(200, operations(shop, mode, csrf=csrf,
                                                  delivery_review_enabled=delivery_key is not None))
-                elif self.path == "/resellers":
+                elif parsed.path == "/resellers":
                     self.respond(200, admin_page("Đại lý", reseller_section(shop, csrf)))
+                elif parsed.path == "/settings":
+                    self.respond(200, settings_section(mode))
+                elif parsed.path == "/customers":
+                    page = query.get("page", ["1"])[0]
+                    owner = query.get("owner", [""])[0]
+                    if (not page.isascii() or not page.isdigit() or len(page) > 10
+                            or len(owner) > 19):
+                        self.respond(400)
+                        return
+                    self.respond(200, customers_page(shop, int(page), owner or None))
+                elif parsed.path.startswith("/customers/"):
+                    owner = parsed.path.removeprefix("/customers/")
+                    if not owner.isascii() or not owner.isdigit() or len(owner) > 19:
+                        self.respond(400)
+                        return
+                    self.respond(200, customer_detail_page(shop, owner))
+                elif parsed.path.startswith("/orders/"):
+                    order_id = unquote(parsed.path.removeprefix("/orders/"))
+                    self.respond(200, order_detail_page(shop, order_id))
+                elif parsed.path == "/orders":
+                    page = query.get("page", ["1"])[0]
+                    if not page.isascii() or not page.isdigit() or len(page) > 10:
+                        self.respond(400)
+                        return
+                    self.respond(200, orders_page(shop, int(page)))
+                elif parsed.path == "/payments":
+                    page = query.get("page", ["1"])[0]
+                    if not page.isascii() or not page.isdigit() or len(page) > 10:
+                        self.respond(400)
+                        return
+                    self.respond(200, payments_page(shop, int(page)))
                 else:
                     self.respond(404)
 
@@ -770,6 +1218,8 @@ def handler_for(shop, password, *, mode="MOCK"):
             reseller_paths = ("/resellers/issue", "/resellers/revoke", "/resellers/rotate")
             action_paths = ("/delivery-review", "/restock-review")
             if self.path not in ("/tickets/close", "/tickets/reply", "/pricing", "/products", "/product-details",
+                                 "/categories/create", "/categories/rename", "/categories/delete",
+                                 "/categories/assign",
                                  *reseller_paths, *action_paths):
                 self.respond(404)
                 return
@@ -872,6 +1322,71 @@ def handler_for(shop, password, *, mode="MOCK"):
                         + restock_review_section(shop, csrf)
                     ))
                     return
+                elif self.path == "/categories/create":
+                    name, = form["name"]
+                    category_id = categories.create(name)
+                    record_admin_change(shop, "create_product_category", category_id, name.strip())
+                elif self.path == "/categories/rename":
+                    raw_id, = form["id"]
+                    name, = form["name"]
+                    if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 19:
+                        raise ValueError
+                    category_id = int(raw_id)
+                    if not 0 < category_id < 2**63:
+                        raise ValueError
+                    if not categories.rename(category_id, name):
+                        self.respond(404)
+                        return
+                    record_admin_change(shop, "rename_product_category", category_id, name.strip())
+                elif self.path == "/categories/delete":
+                    raw_id, = form["id"]
+                    if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 19:
+                        raise ValueError
+                    category_id = int(raw_id)
+                    if not 0 < category_id < 2**63:
+                        raise ValueError
+                    if not categories.delete(category_id):
+                        self.respond(404)
+                        return
+                    record_admin_change(shop, "delete_product_category", category_id)
+                elif self.path == "/categories/assign":
+                    catalog, = form["catalog"]
+                    expected_catalog = "CANBOSO" if mode in ("LIVE_READ_ONLY", "LIVE_PURCHASE") else "MOCK"
+                    if catalog != expected_catalog:
+                        self.respond(403)
+                        return
+                    product_key, = form["product_key"]
+                    category_id, = form["category_id"]
+                    if catalog == "MOCK":
+                        if not product_key.isascii() or not product_key.isdigit() or len(product_key) > 19:
+                            raise ValueError
+                        with closing(shop.connect()) as db:
+                            exists = db.execute(
+                                "SELECT 1 FROM products WHERE id=?", (int(product_key),)
+                            ).fetchone() is not None
+                    else:
+                        with closing(shop.connect()) as db:
+                            tables = {row[0] for row in db.execute(
+                                "SELECT name FROM sqlite_master WHERE type='table'")}
+                            exists = ("canboso_products" in tables and db.execute(
+                                "SELECT 1 FROM canboso_products WHERE sku=? AND active=1", (product_key,)
+                            ).fetchone() is not None)
+                    if not exists:
+                        self.respond(404)
+                        return
+                    if category_id:
+                        if (not category_id.isascii() or not category_id.isdigit()
+                                or len(category_id) > 19):
+                            raise ValueError
+                        numeric_category = int(category_id)
+                        if not 0 < numeric_category < 2**63:
+                            raise ValueError
+                        categories.assign(catalog, product_key, numeric_category)
+                        record_admin_change(shop, "assign_product_category",
+                                            f"{catalog}:{product_key}", category_id)
+                    else:
+                        categories.unassign(catalog, product_key)
+                        record_admin_change(shop, "unassign_product_category", f"{catalog}:{product_key}")
                 elif self.path == "/product-details":
                     catalog, = form["catalog"]
                     expected_catalog = ("CANBOSO" if mode in ("LIVE_READ_ONLY", "LIVE_PURCHASE")
@@ -912,9 +1427,38 @@ def handler_for(shop, password, *, mode="MOCK"):
                         return
                 elif self.path == "/pricing":
                     scope, = form["scope"]
-                    target, = form["target"]
                     points, = form["points"]
+                    if scope == "category":
+                        raw_category, = form["category_id"]
+                        if (not raw_category.isascii() or not raw_category.isdigit()
+                                or len(raw_category) > 19):
+                            raise ValueError
+                        category_id = int(raw_category)
+                        if not 0 < category_id < 2**63:
+                            raise ValueError
+                        exists = categories.exists(category_id)
+                        if not exists:
+                            raise ValueError("Nhóm sản phẩm không tồn tại.")
+                        target = str(category_id)
+                    else:
+                        target, = form["target"]
                     shop.pricing.set_rule(0, scope, target, int(points))
+                    if scope == "category":
+                        # A concurrent category deletion removes its rule too. If it
+                        # committed immediately before set_rule, discard this orphan.
+                        missing_category = False
+                        with closing(shop.connect()) as db, db:
+                            exists = db.execute(
+                                "SELECT 1 FROM product_categories WHERE id=?", (category_id,)
+                            ).fetchone() is not None
+                            if not exists:
+                                db.execute(
+                                    "DELETE FROM pricing_rules WHERE scope='category' AND target=?",
+                                    (target,),
+                                )
+                                missing_category = True
+                        if missing_category:
+                            raise ValueError("Nhóm sản phẩm không tồn tại.")
                 elif self.path == "/tickets/reply":
                     identifier, = form["id"]
                     message, = form["message"]

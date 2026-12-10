@@ -35,8 +35,7 @@ class LiveCommerce(StarsSandbox):
         return self.checkout.quote(owner, product, quantity, idempotency_key=idempotency_key)
 
     def refresh(self):
-        started = self.clock()
-        self.catalog.store(self.fetch(), started)
+        return self.catalog.refresh(self.fetch, clock=self.clock)
 
     def payment_update(self, update, call):
         query = update.get("pre_checkout_query")

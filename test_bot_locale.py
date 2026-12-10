@@ -64,6 +64,16 @@ def labels(reply):
 
 
 class CustomerLanguageTests(unittest.TestCase):
+    def test_invalid_category_page_error_is_translated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "shop.sqlite"
+            replies = poll(db, [
+                message(1, 12, "/language en"),
+                message(2, 12, "/category bwd-1 0"),
+            ])
+
+            self.assertEqual(replies[-1][1]["text"], "Invalid category page.")
+
     def test_mock_shop_wires_curated_product_details_into_customer_message(self):
         with tempfile.TemporaryDirectory() as folder:
             db = Path(folder) / "shop.sqlite"
@@ -249,6 +259,69 @@ class CustomerLanguageTests(unittest.TestCase):
             self.assertIn("BWD catalog · Page 1/1", result)
             self.assertIn("Tên gói · 180,000 VND · Stock Unknown", result)
             self.assertIn("This catalog is read-only.", result)
+
+    def test_customer_mock_categories_are_bounded_searchable_and_use_category_price(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "shop.sqlite"
+            shop = Shop(db)
+            shop.seed()
+            with closing(shop.connect()) as conn, conn:
+                conn.execute("INSERT INTO products(id,name,cost,stock) VALUES (2,'Other item',159000,4)")
+            category = shop.categories.create("AI plans")
+            shop.categories.assign("MOCK", 1, category)
+            shop.pricing.set_rule(7, "shop", "*", 1500)
+            shop.pricing.set_rule(7, "category", category, 2500)
+
+            replies = poll(db, [
+                message(1, 12, "/categories"),
+                message(2, 12, f"/category bwd-{category}"),
+                message(3, 12, f"/category bwd-{category} 1 thử nghiệm"),
+                message(4, 12, "/product 1"),
+            ])
+
+            self.assertIn(f"AI plans · /category bwd-{category}", replies[0][1]["text"])
+            self.assertIn("199,000 đ", replies[1][1]["text"])
+            self.assertIn("Gói số thử nghiệm", replies[1][1]["text"])
+            self.assertNotIn("Other item", replies[1][1]["text"])
+            self.assertEqual(
+                replies[1][1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"],
+                "shop:product:1",
+            )
+            self.assertIn("Gói số thử nghiệm", replies[2][1]["text"])
+            self.assertIn("Giá tham khảo 199,000 đ", replies[3][1]["text"])
+
+    def test_customer_canboso_categories_use_local_snapshot_without_provider_fetch(self):
+        from time import time
+
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "live.sqlite"
+            shop = Shop(db)
+            snapshot = CatalogSnapshot(shop)
+            snapshot.store([
+                SupplierProduct("sku-a", "Fixture A", 159000, 5, "account"),
+                SupplierProduct("sku-b", "Fixture B", 159000, 6, "account"),
+            ], time())
+            category = shop.categories.create("AI plans")
+            shop.categories.assign("CANBOSO", "sku-a", category)
+            shop.pricing.set_rule(7, "kind", "account", 2000)
+            shop.pricing.set_rule(7, "category", category, 2500)
+
+            with patch("supplier.fetch_products", side_effect=AssertionError("provider fetch forbidden")) as fetch:
+                replies = poll(db, [
+                    message(1, 12, "/language en"),
+                    message(2, 12, "/categories"),
+                    message(3, 12, f"/category bwd-{category}"),
+                    message(4, 12, "/product 1"),
+                ], environment={
+                    "SHOP_MODE": "LIVE_READ_ONLY", "CANBOSO_API_KEY": "fixture-key",
+                }, disable_background=True)
+                fetch.assert_not_called()
+
+            self.assertIn(f"AI plans · /category bwd-{category}", replies[1][1]["text"])
+            self.assertIn("Fixture A · 199,000 VND", replies[2][1]["text"])
+            self.assertNotIn("Fixture B", replies[2][1]["text"])
+            self.assertIn("This catalog is read-only.", replies[2][1]["text"])
+            self.assertIn("Estimated price 199,000 VND", replies[3][1]["text"])
 
 
 

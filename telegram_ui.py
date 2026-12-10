@@ -254,6 +254,7 @@ class TelegramUI:
         data = query.get("data", "")
         parts = data.split(":") if isinstance(data, str) else []
         action = parts[1] if len(parts) > 1 and parts[0] == "shop" else ""
+        locale = self.shop.languages.get(owner) if type(owner) is int and owner > 0 else "vi"
         valid_shape = (
             action == "product" and len(parts) == 3
             or action in ("quantity", "add") and len(parts) == 4
@@ -263,7 +264,8 @@ class TelegramUI:
         )
         callback_text = None
         if chat.get("type") != "private" or type(owner) is not int or chat.get("id") != owner:
-            callback_text = "This button is available in your private chat."
+            callback_text = tr(locale, "Nút này chỉ dùng được trong chat riêng.",
+                               "This button is available in your private chat.")
         elif not valid_shape:
             callback_text = tr(self.shop.languages.get(owner), "Nút này không hợp lệ hoặc đã hết hạn.",
                                "This button is invalid or expired.")
@@ -273,7 +275,6 @@ class TelegramUI:
         if callback_text:
             return True
 
-        locale = self.shop.languages.get(owner)
         product_text = parts[2]
         if not product_text.isascii() or not product_text.isdigit() or len(product_text) > 19:
             call("sendMessage", chat_id=owner,

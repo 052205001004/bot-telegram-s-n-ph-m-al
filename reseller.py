@@ -87,10 +87,15 @@ class Resellers:
             return row["id"]
 
     def products(self, limit=100, offset=0):
-        return [
-            {"id": row["id"], "name": row["name"], "stock": row["stock"], "price_vnd": self.shop.mock_price(row)}
-            for row in self.shop.catalog()[offset:offset + limit]
-        ]
+        with closing(self.shop.connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM products ORDER BY id LIMIT ? OFFSET ?", (limit, offset)
+            ).fetchall()
+            return [
+                {"id": row["id"], "name": row["name"], "stock": row["stock"],
+                 "price_vnd": self.shop.mock_price(row, db)}
+                for row in rows
+            ]
 
     def product(self, product_id):
         with closing(self.shop.connect()) as db:

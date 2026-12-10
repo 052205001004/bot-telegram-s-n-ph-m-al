@@ -2,13 +2,14 @@ import base64
 import re
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlencode
 from unittest.mock import Mock, patch
+from time import time
 
 from admin_web import handler_for
 from care import CustomerCare
@@ -16,7 +17,163 @@ from product_details import ProductDetails
 from shop import Shop
 
 
+@contextmanager
+def running_admin(shop, mode="MOCK"):
+    password = "test-dashboard-password"
+    auth = {"Authorization": "Basic " + base64.b64encode(
+        f"admin:{password}".encode()).decode()}
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler_for(shop, password, mode=mode)) as server:
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+
+        def request(method, path, form=None, *, authenticated=True):
+            headers = dict(auth) if authenticated else {}
+            body = None
+            if form is not None:
+                body = urlencode(form)
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
+            connection.request(method, path, body=body, headers=headers)
+            response = connection.getresponse()
+            result = response.status, response.read().decode()
+            return result
+
+        try:
+            yield request
+        finally:
+            connection.close()
+            server.shutdown()
+            worker.join()
+
+
 class AdminTests(unittest.TestCase):
+    def test_dashboard_category_markup_applies_to_inventory_and_deletion_clears_rule(self):
+        from admin_web import dashboard
+        from product_categories import ProductCategories
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "category-pricing.sqlite")
+            shop.seed()
+            CustomerCare(shop)
+            categories = ProductCategories(shop)
+            category = categories.create("Accounts")
+            categories.assign("MOCK", 1, category)
+            initial = dashboard(shop, "test-csrf", mock_products=True)
+            self.assertIn('value="category">Nhóm BWD', initial)
+            self.assertIn(f'option value="{category}">Accounts · #{category}', initial)
+
+            with running_admin(shop) as request:
+                status, html = request("GET", "/")
+                self.assertEqual(status, 200)
+                csrf = re.search(r'name="csrf" value="([^\"]+)"', html)[1]
+                self.assertEqual(request("POST", "/pricing", {
+                    "csrf": "wrong", "scope": "category", "category_id": category,
+                    "target": "*", "points": "2500",
+                })[0], 403)
+                self.assertEqual(request("POST", "/pricing", {
+                    "csrf": csrf, "scope": "category", "category_id": "999",
+                    "target": "*", "points": "2500",
+                })[0], 400)
+                self.assertEqual(request("POST", "/pricing", {
+                    "csrf": csrf, "scope": "category", "category_id": category,
+                    "target": "ignored", "points": "2500",
+                })[0], 303)
+                status, html = request("GET", "/")
+                self.assertEqual(status, 200)
+                self.assertIn(f"category · {category} · Accounts · 2500 điểm cơ bản", html)
+                self.assertIn("199,000 đ", html)
+
+                self.assertEqual(request("POST", "/categories/delete", {
+                    "csrf": csrf, "id": str(category),
+                })[0], 303)
+
+            replacement = categories.create("Replacement")
+            self.assertGreater(replacement, category)
+            with closing(shop.connect()) as db:
+                self.assertIsNone(db.execute(
+                    "SELECT 1 FROM pricing_rules WHERE scope='category' AND target=?",
+                    (str(category),),
+                ).fetchone())
+                self.assertEqual(db.execute(
+                    "SELECT COUNT(*) FROM pricing_changes WHERE scope='category' AND target=?",
+                    (str(category),),
+                ).fetchone()[0], 1)
+            self.assertEqual(shop.pricing.resolve(100000, "mock:1", None,
+                                                  category_id=replacement), 113000)
+
+    def test_payment_page_labels_a_requesting_refund_as_in_progress(self):
+        from admin_web import order_detail_page, payments_page
+        from stars import Stars
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "requesting-refund.sqlite")
+            shop.seed()
+            stars = Stars(shop, bytes(32))
+            order, _ = shop.checkout(17, 1, 1)
+            invoice = stars.invoice(17, order, 12)
+            payment = {
+                "currency": "XTR", "total_amount": 12, "invoice_payload": invoice["payload"],
+                "id": "requesting-refund-fixture", "telegram_payment_charge_id": "charge-fixture",
+            }
+            self.assertTrue(stars.precheckout(17, payment))
+            stars.paid(17, payment)
+            with closing(shop.connect()) as db, db:
+                db.execute(
+                    "INSERT INTO stars_refunds(order_id,state,reason) VALUES (?,'REQUESTING','fixture')",
+                    (order,),
+                )
+
+            html = payments_page(shop)
+            self.assertIn("Đang hoàn tiền", html)
+            self.assertNotIn("Đã thanh toán</td>", html)
+            self.assertNotIn("charge-fixture", html)
+
+            detail = order_detail_page(shop, order)
+            self.assertIn("Đang hoàn tiền", detail)
+            self.assertNotIn("Đã hoàn: REQUESTING", detail)
+
+    def test_dashboard_category_actions_accept_valid_19_digit_ids(self):
+        from product_categories import ProductCategories
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "large-category-id.sqlite")
+            shop.seed()
+            categories = ProductCategories(shop)
+            with closing(shop.connect()) as db, db:
+                db.execute(
+                    "UPDATE product_category_sequence SET last_id=? WHERE singleton=1",
+                    (999999999999999999,),
+                )
+            category = categories.create("Long ID group")
+            category_text = str(category)
+            self.assertEqual(len(category_text), 19)
+
+            with running_admin(shop) as request:
+                status, html = request("GET", "/")
+                self.assertEqual(status, 200)
+                csrf = re.search(r'name="csrf" value="([^\"]+)"', html)[1]
+                self.assertEqual(request("POST", "/categories/rename", {
+                    "csrf": csrf, "id": category_text, "name": "Renamed group",
+                })[0], 303)
+                self.assertEqual(request("POST", "/categories/assign", {
+                    "csrf": csrf, "catalog": "MOCK", "product_key": "1",
+                    "category_id": category_text,
+                })[0], 303)
+                self.assertEqual(request("POST", "/pricing", {
+                    "csrf": csrf, "scope": "category", "category_id": category_text,
+                    "target": "ignored", "points": "2500",
+                })[0], 303)
+                self.assertEqual(request("POST", "/categories/delete", {
+                    "csrf": csrf, "id": category_text,
+                })[0], 303)
+
+            self.assertIsNone(categories.for_product("MOCK", "1"))
+            with closing(shop.connect()) as db:
+                self.assertIsNone(db.execute(
+                    "SELECT 1 FROM pricing_rules WHERE scope='category' AND target=?",
+                    (category_text,),
+                ).fetchone())
+
     def test_operations_reports_only_paid_orders_with_immutable_cost_basis(self):
         from admin_web import operations
 
@@ -292,6 +449,187 @@ class AdminTests(unittest.TestCase):
                     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 self.assertIn("tickets", tables)
                 self.assertEqual("restock_inbox" in tables, mode == "MOCK")
+
+    def test_dashboard_routes_categories_and_payment_pages_are_authenticated_and_bounded(self):
+        from admin_web import payments_page
+        from product_categories import ProductCategories
+        from stars import Stars
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "dashboard.sqlite")
+            shop.seed()
+            care = CustomerCare(shop)
+            care.register(77)
+            first_order, _ = shop.checkout(77, 1, 1)
+            second_order, _ = shop.checkout(77, 1, 1)
+            shop.pay_mock(77, first_order)
+            shop.pay_mock(77, second_order)
+            stars = Stars(shop, bytes(32))
+            stars_order, _ = shop.checkout(77, 1, 1)
+            invoice = stars.invoice(77, stars_order, 12)
+            payment = {
+                "currency": "XTR", "total_amount": 12, "invoice_payload": invoice["payload"],
+                "id": "dashboard-fixture", "telegram_payment_charge_id": "charge-secret-fixture",
+            }
+            self.assertTrue(stars.precheckout(77, payment))
+            stars.paid(77, payment)
+            pending_order, _ = shop.checkout(77, 1, 1)
+            stars.invoice(77, pending_order, 13)
+            with closing(shop.connect()) as db, db:
+                db.executemany(
+                    "INSERT INTO products(id,name,cost,stock) VALUES (?,?,?,?)",
+                    ((ident, f"Catalog {ident:03d}", 10000, 8) for ident in range(2, 57)),
+                )
+                db.execute("INSERT INTO products(id,name,cost,stock) VALUES (57,?,?,?)",
+                           ("Catalog 057 %_ <script>", 10000, 8))
+            categories = ProductCategories(shop)
+            category = categories.create("Customer accounts")
+            categories.assign("MOCK", 1, category)
+
+            with running_admin(shop) as request:
+                status, _ = request("GET", "/settings", authenticated=False)
+                self.assertEqual(status, 401)
+                status, html = request("GET", "/")
+                self.assertEqual(status, 200)
+                self.assertIn("Gán nhóm cho sản phẩm (57)", html)
+                self.assertIn("Customer accounts", html)
+                csrf = re.search(r'name="csrf" value="([^\"]+)"', html)[1]
+                self.assertEqual(request("POST", "/categories/create", {
+                    "csrf": "wrong", "name": "Blocked category",
+                })[0], 403)
+                self.assertEqual(request("POST", "/categories/create", {
+                    "csrf": csrf, "name": "Web category",
+                })[0], 303)
+                self.assertEqual(request("POST", "/categories/assign", {
+                    "csrf": "wrong", "catalog": "MOCK", "product_key": "2",
+                    "category_id": str(category),
+                })[0], 403)
+                self.assertEqual(request("POST", "/categories/assign", {
+                    "csrf": csrf, "catalog": "MOCK", "product_key": "2",
+                    "category_id": str(category),
+                })[0], 303)
+                self.assertEqual(categories.for_product("MOCK", 2),
+                                 {"id": category, "name": "Customer accounts"})
+
+                status, second_inventory_page = request("GET", "/?inventory_page=2")
+                self.assertEqual(status, 200)
+                self.assertIn("Catalog 056", second_inventory_page)
+                self.assertIn("Trang 2/2", second_inventory_page)
+                status, filtered_inventory = request("GET", "/?inventory_q=Catalog%20054")
+                self.assertEqual(status, 200)
+                self.assertIn("Catalog 054", filtered_inventory)
+                self.assertNotIn("Catalog 053", filtered_inventory)
+                status, second_category_page = request("GET", "/?category_page=2")
+                self.assertEqual(status, 200)
+                self.assertIn("Catalog 056", second_category_page)
+                self.assertIn("Trang 2/2", second_category_page)
+                status, filtered_categories = request("GET", "/?category_q=Catalog%20054")
+                self.assertEqual(status, 200)
+                self.assertIn("Catalog 054", filtered_categories)
+                self.assertNotIn("Catalog 053", filtered_categories)
+                status, literal_percent = request("GET", "/?inventory_q=%25")
+                self.assertEqual(status, 200)
+                self.assertIn("Catalog 057 %_ &lt;script&gt;", literal_percent)
+                self.assertNotIn("<script>", literal_percent)
+                status, literal_underscore = request("GET", "/?category_q=%5F")
+                self.assertEqual(status, 200)
+                self.assertIn("Catalog 057 %_ &lt;script&gt;", literal_underscore)
+                self.assertNotIn("Catalog 056", literal_underscore)
+
+                with patch.dict("os.environ", {
+                    "BOT_TOKEN": "bot-token-secret-fixture",
+                    "CANBOSO_API_KEY": "supplier-key-secret-fixture",
+                    "ADMIN_PASSWORD": "admin-password-secret-fixture",
+                    "SHOP_DB": "private-path-secret-fixture",
+                }):
+                    status, settings = request("GET", "/settings")
+                self.assertEqual(status, 200)
+                for secret in ("bot-token-secret-fixture", "supplier-key-secret-fixture",
+                               "admin-password-secret-fixture", "private-path-secret-fixture"):
+                    self.assertNotIn(secret, settings)
+                for path in ("/customers?owner=77", f"/customers/77", "/orders", f"/orders/{first_order}",
+                             "/payments"):
+                    status, body = request("GET", path)
+                    self.assertEqual(status, 200, path)
+                    self.assertNotIn("charge-secret-fixture", body)
+                    self.assertNotIn("delivered-secret", body)
+
+            queries = []
+            original_connect = shop.connect
+
+            class TracedConnection:
+                def __init__(self, connection):
+                    self.connection = connection
+
+                def execute(self, sql, parameters=()):
+                    queries.append(sql)
+                    return self.connection.execute(sql, parameters)
+
+                def close(self):
+                    self.connection.close()
+
+            with patch.object(shop, "connect", side_effect=lambda: TracedConnection(original_connect())):
+                page_one = payments_page(shop, page_size=1)
+                page_two = payments_page(shop, page=2, page_size=1)
+                page_three = payments_page(shop, page=3, page_size=1)
+                last_page = payments_page(shop, page=4, page_size=1)
+            settled_orders = {first_order, second_order, stars_order}
+            page_orders = [
+                {ident for ident in settled_orders if ident in body}
+                for body in (page_one, page_two, page_three)
+            ]
+            self.assertTrue(all(len(page) == 1 for page in page_orders))
+            self.assertEqual(set.union(*page_orders), settled_orders)
+            self.assertFalse(page_orders[0] & page_orders[1])
+            self.assertFalse(page_orders[0] & page_orders[2])
+            self.assertFalse(page_orders[1] & page_orders[2])
+            self.assertIn(pending_order, last_page)
+            self.assertIn("4 hồ sơ", page_one + page_two + page_three)
+            self.assertNotIn("charge-secret-fixture", page_one + page_two + page_three)
+            self.assertTrue(any("UNION ALL" in query and "LIMIT ? OFFSET ?" in query for query in queries))
+            self.assertTrue(any("COUNT(*) FROM (" in query and "UNION ALL" in query for query in queries))
+
+    def test_live_inventory_and_health_read_only_pages_use_local_snapshot(self):
+        from catalog_snapshot import CatalogSnapshot
+        from supplier import SupplierProduct
+        from supplier_health import SupplierHealth
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "live-read-only.sqlite")
+            shop.seed()
+            products = [
+                SupplierProduct(f"sku-{ident:03d}", f"Supplier item {ident:03d}", 10000, ident, "account")
+                for ident in range(1, 52)
+            ]
+            snapshot = CatalogSnapshot(shop)
+            self.assertEqual(snapshot.refresh(lambda: products, clock=time), 51)
+            self.assertEqual(SupplierHealth(shop).snapshot(time())["status"], "FRESH")
+
+            with running_admin(shop, mode="LIVE_READ_ONLY") as request:
+                status, _ = request("GET", "/", authenticated=False)
+                self.assertEqual(status, 401)
+                with patch("supplier.fetch_products", side_effect=AssertionError("Dashboard requested supplier")):
+                    status, html = request("GET", "/")
+                    self.assertEqual(status, 200)
+                    self.assertIn("Danh mục mới", html)
+                    self.assertIn("Lần thử gần nhất", html)
+                    self.assertIn("Làm mới thành công gần nhất", html)
+                    self.assertNotIn('action="/products"', html)
+                    self.assertNotIn("Lưu sản phẩm", html)
+                    self.assertIn("Supplier item 001", html)
+                    status, second_page = request("GET", "/?inventory_page=2")
+                    self.assertEqual(status, 200)
+                    self.assertIn("sku-051", second_page)
+                    self.assertIn("Trang 2/2", second_page)
+                    status, filtered = request("GET", "/?inventory_q=sku-050")
+                    self.assertEqual(status, 200)
+                    inventory = filtered.split('<h2>Sản phẩm CANBOSO (1)</h2>', 1)[1].split('</table>', 1)[0]
+                    self.assertIn("sku-050", inventory)
+                    self.assertNotIn("sku-049", inventory)
+                    status, category_page = request("GET", "/?category_page=2")
+                    self.assertEqual(status, 200)
+                    self.assertIn("sku-051", category_page)
+                    self.assertIn("Trang 2/2", category_page)
 
     def test_ticket_management_requires_auth_and_csrf(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -21,8 +21,14 @@ class SupplierRestock(Restock):
     def format_event(self, event, locale="vi"):
         with closing(self.shop.connect()) as db:
             product = db.execute(
-                "SELECT sku, kind FROM canboso_products WHERE id=?", (event["product"],)
+                "SELECT p.sku,p.kind,a.category_id FROM canboso_products p "
+                "LEFT JOIN product_category_assignments a "
+                "ON a.catalog='CANBOSO' AND a.product_key=p.sku WHERE p.id=?",
+                (event["product"],),
             ).fetchone()
-        retail = self.shop.pricing.resolve(event["cost"], product["sku"], product["kind"])
+        retail = self.shop.pricing.resolve(
+            event["cost"], product["sku"], product["kind"],
+            category_id=product["category_id"],
+        )
         action = f"/buy {event['product']} 1" if self.checkout else "/catalog"
         return render_event(event, retail, action, locale)
