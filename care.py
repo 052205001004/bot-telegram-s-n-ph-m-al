@@ -96,10 +96,32 @@ def customer_reply(care, owner, args, *, locale="vi"):
             joined = care.register(owner)
             with closing(care.shop.connect()) as db:
                 count = db.execute("SELECT COUNT(*) FROM orders WHERE owner=?", (owner,)).fetchone()[0]
+                paid_vnd = db.execute(
+                    "SELECT COALESCE(SUM(o.total),0) FROM orders o "
+                    "JOIN mock_payments p ON p.order_id=o.id WHERE o.owner=?", (owner,)
+                ).fetchone()[0]
+                tables = {row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )}
+                paid_xtr = 0
+                if "stars_invoices" in tables:
+                    refund_filter = (
+                        "AND NOT EXISTS (SELECT 1 FROM stars_refunds r "
+                        "WHERE r.order_id=i.order_id AND r.state='REFUNDED')"
+                        if "stars_refunds" in tables else ""
+                    )
+                    paid_xtr = db.execute(
+                        "SELECT COALESCE(SUM(i.amount),0) FROM stars_invoices i "
+                        "JOIN orders o ON o.id=i.order_id "
+                        "WHERE o.owner=? AND i.charge_id IS NOT NULL " + refund_filter,
+                        (owner,),
+                    ).fetchone()[0]
             return tr(
                 locale,
-                f"Tài khoản BWD #{owner}\nNgày đăng ký (UTC): {joined}\nSố đơn đã tạo: {count}\nXem /orders hoặc /wallet.",
-                f"BWD account #{owner}\nJoined (UTC): {joined}\nOrders placed: {count}\nSee /orders or /wallet.",
+                f"Tài khoản BWD #{owner}\nNgày đăng ký (UTC): {joined}\nSố đơn đã tạo: {count}\n"
+                f"Đã thanh toán: {paid_vnd:,} VND · {paid_xtr:,} XTR\nXem /orders hoặc /wallet.",
+                f"BWD account #{owner}\nJoined (UTC): {joined}\nOrders placed: {count}\n"
+                f"Paid: {paid_vnd:,} VND · {paid_xtr:,} XTR\nSee /orders or /wallet.",
             )
         case ["Hỗ", "trợ"] | ["/support"]:
             return tr(locale, "Gửi yêu cầu bằng /support <mô tả>. Xem trạng thái bằng /tickets.",

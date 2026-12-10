@@ -17,11 +17,35 @@ class CustomerCareTests(unittest.TestCase):
 
     def test_account_and_support(self):
         self.assertEqual(self.care.register(1), self.care.register(1))
+        account = customer_reply(self.care, 1, ["/account"], locale="en")
+        self.assertIn("Paid: 0 VND · 0 XTR", account)
         self.assertIn("#1", customer_reply(self.care, 1, ["/support", "Cần", "giúp"]))
         self.assertEqual(len(self.care.list(1)), 1)
         self.assertEqual(self.care.list(2), [])
         with self.assertRaises(ValueError):
             self.care.create(1, " ")
+
+    def test_profile_totals_keep_confirmed_vnd_and_xtr_separate(self):
+        from refunds import Refunds
+        from stars_sandbox import StarsSandbox
+
+        owner = 33
+        _, vnd_total = self.shop.checkout(owner, 1, 2)
+        self.shop.pay_mock(owner, self.shop.orders(owner)[0]["id"])
+        sandbox = StarsSandbox(self.shop, bytes(32), 7)
+        invoice = sandbox.create_invoice(owner, 1, 1)
+        payment = dict(
+            currency="XTR", total_amount=7, invoice_payload=invoice["payload"],
+            id="profile-query", telegram_payment_charge_id="profile-charge",
+        )
+        self.assertTrue(sandbox.stars.precheckout(owner, payment))
+        sandbox.stars.paid(owner, payment)
+        profile = customer_reply(self.care, owner, ["/account"], locale="en")
+        self.assertIn(f"Paid: {vnd_total:,} VND · 7 XTR", profile)
+        stars_order = sandbox.stars.history(owner)[0]["order_id"]
+        Refunds(sandbox.stars).request(stars_order, "Customer request", lambda *args, **kwargs: True)
+        profile = customer_reply(self.care, owner, ["/account"], locale="en")
+        self.assertIn(f"Paid: {vnd_total:,} VND · 0 XTR", profile)
 
     def test_warranty_requires_delivered_owned_order(self):
         order, _ = self.shop.checkout(1, 1, 1)
