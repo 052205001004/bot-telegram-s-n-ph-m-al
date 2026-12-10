@@ -1,21 +1,27 @@
-# Trạng thái BWD Auto Shop
+# BWD Auto Shop — bàn giao source
 
-- COMPLETED: Khảo sát ba ảnh, công thức giá, danh mục mẫu, tạo đơn, xác nhận thanh toán và giao mã giả lập, xem đơn theo chủ sở hữu.
-- MOCK_TESTED: Ba bài kiểm thử Python pass, gồm cạnh tranh tồn kho và xác nhận lại cùng đơn.
-- PENDING: Xác minh hợp đồng CanBoSo, đồng bộ nguồn hàng, hỗ trợ và bảo hành, API đại lý, quản trị, worker, PostgreSQL, Redis và triển khai Docker.
-- PENDING: BotFather, owner ID, token, thao tác Telegram trực tiếp và smoke test.
-- BLOCKED: Docker CLI có sẵn nhưng Docker Engine chưa phản hồi qua pipe dockerDesktopLinuxEngine.
+**Trạng thái:** source implementation và acceptance audit khả thi đã hoàn tất; tài liệu cuối được đưa vào cùng đợt shipping này.
 
-## V4
+- Repository: https://github.com/052205001004/bot-telegram-s-n-ph-m-al
+- Branch: `main`
+- Source commit: `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`
+- Regression: 209/209 tests; `py_compile`, `git diff --check`, Docker static checks đạt.
+- Goal Mode: active cho tới khi tài liệu được push và remote SHA đối chiếu.
+- Handoff checklist: GOAL/TASKS/HANDOFF/PROGRESS/START_HERE, reverse-engineering Feature Matrix, evidence/spec/flows, test results và feature completion được đồng bộ với source.
 
-- Đã push baseline lên origin/main.
-- Đã đọc hợp đồng GET products từ Swagger và tích hợp danh mục chỉ xem với tìm kiếm, phân trang.
-- Chưa xác minh GET có xác thực vì không có CANBOSO_API_KEY trong biến môi trường hoặc .env.
-- Phiên hiện tại không cung cấp tool REA hoặc Telegram riêng. Chrome có tab Telegram Web. Chưa tạo bot mới, chưa xác minh owner ID.
-- Docker Desktop Linux Engine chưa phản hồi.
+## Đã có trong source
 
-## V5
-- Đã triển khai tài khoản khách và ticket hỗ trợ/bảo hành, với kiểm tra quyền trên đơn đã giao.
-- Đã thêm CI, Dockerfile, Compose và START_HERE. SQLite vẫn là kho dữ liệu hiện tại.
-- Chưa dùng REA MCP do phiên không có tool. Chưa tương tác trực tiếp với bot tham chiếu.
-- Còn thiếu Stars, worker mua và giao thật, ví, API đại lý, dashboard, Telegram admin, thông báo nhập hàng và migration có phiên bản.
+Customer menu VI/EN, catalog/search/category groups, product detail, cart với checkout từng dòng, mock VND và Stars paths, order history/detail/CSV, wallet transaction history, support/warranty, restock, reseller mock API, Telegram Admin, Dashboard local, SQLite migrations/backup, CI và Docker configuration. Source mock/fixture tests bao phủ các luồng khả thi trong môi trường này.
+
+## Giới hạn đã xác minh
+
+- Chưa tạo bot hoặc dùng Bot Token/API key thật; chưa gọi Telegram/CanBoSo có xác thực, nạp tiền, mua/giao thật, deploy hay chạy container.
+- Tham chiếu Telegram Web được khảo sát theo giao diện người dùng có thể quan sát; trạng thái sau các control chưa bấm còn `UNKNOWN`.
+- Reseller API là mock-only. Slot email change yêu cầu provider API chưa có contract xác minh nên được chuyển manual review.
+- CanBoSo exact-order lookup cần mã supplier đã biết; không replay khi trạng thái mua chưa rõ. Đây là giới hạn an toàn của provider contract, không được che bằng suy đoán.
+- Giỏ cho phép nhiều dòng nhưng checkout từng dòng; chưa có acceptance criterion/bằng chứng tham chiếu yêu cầu hóa đơn gộp SKU.
+- Docker source/config được kiểm tra tĩnh; không sửa Docker Engine và không deploy theo phạm vi.
+
+## Tiếp nhận
+
+Đọc [START_HERE.md](../START_HERE.md), [GOAL.md](../GOAL.md), [TASKS.md](../TASKS.md) và [TEST_RESULTS.md](TEST_RESULTS.md). Không có thao tác live nào cần để chạy kiểm thử offline.

@@ -1,12 +1,17 @@
 # Luồng khách hàng BWD
 
-1. Gửi `/start` trong chat riêng. Bot lưu hồ sơ và hiện bàn phím chính. `/account` hiện ngày đăng ký và số đơn.
-2. Dùng `/catalog <trang>`, `/categories`, `/category <nhóm> <trang>` hoặc `/search <tên>` để duyệt. Dùng `/product <mã>` để xem giá và tồn.
-3. Chọn số lượng bằng `/buy <mã> <số lượng>`, hoặc lưu bằng `/cart_set <mã> <số lượng>` và dùng `/confirm_cart <mã>` cho từng mặt hàng. `/cart` hiện giỏ. Đặt số lượng 0 để xóa mặt hàng.
-4. Trong MOCK, dùng `/pay <mã đơn>` để xác nhận thử. STARS_TEST và LIVE_PURCHASE dùng hóa đơn Stars. LIVE_READ_ONLY khóa mua.
-5. Dùng `/orders <trang>` để xem đơn theo chủ. `/orders_export` gửi CSV trong chế độ có checkout. `/wallet` hoặc `/transactions` xem giao dịch của chủ đơn.
-6. Gửi `/support <mô tả>` để mở yêu cầu hỗ trợ. Gửi `/warranty <mã đơn> <mô tả>` cho đơn đã giao thuộc chính khách. Dùng `/tickets` để xem trạng thái.
-7. Dùng `/subscribe <mã sản phẩm>` để theo dõi nhập hàng, `/notifications` để đọc hộp thư, `/notification_read <mã sự kiện>` để đánh dấu đã đọc và `/unsubscribe <mã sản phẩm>` để hủy. Gửi Telegram chủ động mặc định tắt.
-8. Mở `/api` để đọc đặc tả đại lý BWD và yêu cầu cấp khóa qua hỗ trợ.
+1. Gửi `/start` trong chat riêng. Bot lưu hồ sơ và hiện bàn phím chính. Mặc định ngôn ngữ là tiếng Việt; dùng `/language` rồi chọn `Tiếng Việt` hoặc `English`, hoặc gửi `/language vi` / `/language en`. Lựa chọn được lưu theo Telegram owner và tồn tại sau restart. `/account` hiện ngày đăng ký, số đơn và tổng thanh toán.
+2. Dùng `/catalog <trang>`, `/categories`, `/category <nhóm> <trang>` hoặc `/search <tên>` để duyệt. Nhóm BWD là nhóm do operator tạo và gán cho mock product hoặc CanBoSo SKU; tìm trong nhóm lọc theo tên/SKU và đọc local snapshot. Nút sản phẩm mở chi tiết. Màn sản phẩm có nút tăng/giảm số lượng, thêm giỏ và mua ngay; metadata mô tả, thời hạn, bảo hành chỉ xuất hiện nếu BWD operator đã nhập.
+3. Mua ngay qua `/buy <mã> <số lượng>` hoặc nút. Muốn quản lý nhiều dòng, dùng `/cart_set <mã> <số lượng>` hoặc `Thêm vào giỏ`; `/cart` hiển thị các nút tăng/giảm, xóa và mua riêng từng mặt hàng. `/confirm_cart <mã>` vẫn hỗ trợ xác nhận dòng giỏ bằng lệnh. Đặt số lượng 0 với `/cart_set` để xóa.
+4. Trong `MOCK`, `/buy` hoặc xác nhận giỏ tạo đơn VND giả lập; `/pay <mã đơn>` xác nhận và giao mã thử. Trong `STARS_TEST` và `LIVE_PURCHASE`, `/buy`, nút mua và `/confirm_cart` gửi hóa đơn XTR. `/orders` chọn lịch sử theo chế độ; order và payment update của Stars được kiểm tra qua handler. `LIVE_READ_ONLY` khóa mua.
+5. Dùng `/orders <trang>` xem lịch sử theo chủ và `/order <mã>` xem chi tiết theo chế độ. `/orders_export` gửi CSV UTF-8 BOM gồm mã đơn, mã sản phẩm, số lượng, số tiền, đơn vị và trạng thái; chỉ dùng trong `MOCK`, `STARS_TEST`, `LIVE_PURCHASE`, khi có từ 11 đến 10.000 đơn của chính khách. `/wallet` hoặc `/transactions` xem giao dịch. BWD không giữ số dư nạp; Stars balance do Telegram quản lý.
+6. Dùng `/faq` để xem hướng dẫn. Gửi `/support <mô tả>` để mở ticket. Dùng `/tickets` để tìm ticket; `/ticket <mã>` xem trạng thái và thread; `/ticket_reply <mã> <nội dung>` thêm tin nhắn khi ticket còn mở. Tin nhắn dài 1–500 ký tự. Với bảo hành, gửi `/warranty <mã đơn> <mô tả>` cho đơn đã giao của chính khách; xem bằng `/warranty_history` và `/ticket`. BWD chưa hỗ trợ đổi email slot do chưa có provider contract được xác minh.
+7. Dùng `/subscribe <mã sản phẩm>` theo dõi nhập hàng, `/notifications` đọc hộp thư, `/notification_read <mã sự kiện>` đánh dấu đã đọc và `/unsubscribe <mã sản phẩm>` để hủy. Push chủ động mặc định tắt; khi bật, thông báo có nút mua. Callback bị giới hạn vào private chat, kiểm tra owner và được claim để tap lặp không tạo đơn trùng.
+8. Mở `/api` để đọc hợp đồng reseller BWD và yêu cầu cấp khóa qua hỗ trợ. Đây là API mock-only trên loopback; không dùng để mua hàng thật từ CanBoSo.
+
+## Luồng quản trị BWD
+
+- Telegram Admin cần Telegram ID trong allowlist. Lệnh `/admin` liệt kê chức năng ticket, warranty, orders, customers, reseller keys, subscribers, markup; `/admin_ticket` xem thread, `/admin_reply` trả lời ticket OPEN, `/admin_close` đóng ticket. Ghi reply và audit là một transaction. Stock chỉ chỉnh được trong MOCK. `/refund` được Stars handler xử lý với danh sách admin riêng.
+- Web Admin chạy local trên loopback với overview, operations, categories/pricing, customers/orders/payments, resellers và settings routes. Overview hiển thị chỉ số, biểu đồ VND giả lập / Stars theo 7 ngày UTC, trạng thái đơn, tối đa 8 sản phẩm tồn thấp và thread của 100 ticket gần nhất. Dashboard lấy tối đa hai tin mới nhất cho mỗi ticket và tổng tối đa 200 tin, đồng thời báo số tin cũ đã lược. Admin reply và audit ghi nguyên tử. Operations hiển thị supplier health, khách gần đây, snapshot CanBoSo, tác vụ đang xử lý/cần đối soát, biên gộp ước tính, lịch sử thay đổi và delivery/restock review. Categories quản lý BWD groups, product assignments và markup; settings chỉ đọc runtime snapshot đã lọc. Resellers cấp, xoay hoặc thu hồi khóa; token mới chỉ lộ trong phản hồi cấp/xoay.
 
 Đối chiếu lệnh và bằng chứng kiểm thử theo [ma trận](FEATURE_MATRIX.md). Các màn tham chiếu nằm trong [sơ đồ giao diện](UI_MAP.md).

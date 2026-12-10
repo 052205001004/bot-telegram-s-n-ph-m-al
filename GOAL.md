@@ -42,3 +42,14 @@ SOURCE_CODE_COMPLETE = TRUE khi tất cả điều kiện sau được đáp ứ
 Không thay đổi tiêu chí hoàn thành chỉ để kết thúc sớm.
 
 Các chức năng cần credential hoặc kiểm thử live được phép đánh dấu LIVE_TEST_PENDING, nhưng source code tương ứng vẫn phải được triển khai tối đa.
+
+## Checkpoint — 2026-12-10
+
+- Goal Mode: `active`; đang hoàn tất shipping và kiểm tra cuối của tài liệu.
+- `SOURCE_CODE_COMPLETE = FALSE` cho đến khi tài liệu đồng bộ được push và xác minh đầy đủ.
+- Source đã push trên `main` tại `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`; `origin/main` trùng SHA.
+- Hồi quy source: **209/209 đạt** (`.venv\Scripts\python.exe -m unittest -q`); `git diff --check`, `py_compile` và `docker compose config --quiet` đạt.
+- Commit `820beb0` hoàn thiện nhóm danh mục/giá Dashboard, health snapshot nhà cung cấp, phân trang API/ledger, retry warranty slot có idempotency, dịch lỗi VI/EN, chấp nhận category ID 19 chữ số hợp lệ và nhãn refund chính xác ở chi tiết đơn.
+- Đã review độc lập Feature Matrix, Dashboard, pricing, category mapping, warranty và luồng VI/EN. Hai review cuối đã phát hiện và các sửa lỗi liên quan nằm trong commit này.
+- Không thay đổi acceptance criteria. Chưa thực hiện live bot, giao dịch, API nhà cung cấp có xác thực, Docker Engine hoặc deploy theo phạm vi hiện hành.
+- Còn lại trong checkpoint này: kiểm tra liên kết/diff và nội dung docs, commit/push tài liệu, đối chiếu remote SHA, rồi ghi nhận exit predicate.

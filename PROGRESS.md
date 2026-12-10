@@ -1,10 +1,25 @@
-# Trạng thái BWD Auto Shop
+# Tiến độ hiện tại — BWD Auto Shop
 
-- COMPLETED: Khảo sát ba ảnh, công thức giá, danh mục mẫu, tạo đơn, xác nhận thanh toán và giao mã giả lập, xem đơn theo chủ sở hữu.
-- MOCK_TESTED: Ba bài kiểm thử Python pass, gồm cạnh tranh tồn kho và xác nhận lại cùng đơn.
-- PENDING: Xác minh hợp đồng CanBoSo, đồng bộ nguồn hàng, hỗ trợ và bảo hành, API đại lý, quản trị, worker, PostgreSQL, Redis và triển khai Docker.
-- PENDING: BotFather, owner ID, token, thao tác Telegram trực tiếp và smoke test.
-- BLOCKED: Docker CLI có sẵn nhưng Docker Engine chưa phản hồi qua pipe dockerDesktopLinuxEngine.
+**Mốc:** 2026-12-10, source `820beb0ba8e767c45f87f8d94b24f68e0ec4498d` trên `main`; remote SHA đối chiếu đạt.
+
+- **Goal Mode:** `active`.
+- **Kiểm thử:** `.venv\Scripts\python.exe -m unittest -q` — 209 tests, `OK`; `py_compile`, `git diff --check`, Docker static module closure và `docker compose config --quiet` đạt.
+- **Mới nhất:** `820beb0` hoàn thiện phân trang/health/danh mục/giá Dashboard, thêm khóa pricing theo category, hỗ trợ ID danh mục 19 chữ số trong các handler, sửa nhãn refund chi tiết đơn và vá hai lỗi VI/EN từ review.
+- **Ngôn ngữ:** chọn VI/EN qua `/language`, lưu theo khách; các luồng customer phổ biến được dịch và test.
+- **CSV:** `/orders_export`, chỉ lấy lịch sử của chủ tài khoản, ngưỡng 11 đơn, tối đa 10.000; mock được test.
+- **UI:** catalog/chi tiết, bàn phím số lượng, giỏ per-item, ticket/history, Stars invoice/history, wallet và restock đã có đường mock/test.
+- **Admin:** Telegram allowlist và Dashboard local có giá theo shop/loại hàng/SKU/danh mục, sản phẩm/metadata, nhóm và gán sản phẩm, ticket/warranty, reseller keys, delivery/restock review, supplier health, audit, báo cáo thanh toán, biểu đồ và tồn kho.
+- **Migrations:** SQLite migration theo component/version, backup/restore helper; không yêu cầu PostgreSQL/Redis trong GOAL hiện hành.
+- **Mới hoàn thành:** ticket hỗ trợ nhiều lượt, review thông báo nhập kho và kiểm tra Docker image runtime module closure.
+- **Review:** Dashboard, pricing, customer categories, reseller pagination, warranty dedupe và VI/EN đã được review; lỗi cuối đã sửa. Đổi email slot được xử lý manual review vì chưa có provider API contract đã xác minh.
+
+## Việc tiếp tục
+
+1. Kiểm tra liên kết và diff cho bộ tài liệu đã đồng bộ với source `820beb0`.
+2. Commit/push tài liệu lên `main`, xác minh SHA remote.
+3. Chốt exit predicate và Goal status sau khi xác minh push.
+
+Live Telegram, CanBoSo xác thực, giao dịch thật, Docker Engine và deploy vẫn là giới hạn theo chỉ dẫn người dùng; source/fixtures được kiểm tra offline. Các ghi chú V4–V6 bên dưới là lịch sử.
 
 ## V4
 

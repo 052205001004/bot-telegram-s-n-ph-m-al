@@ -1,10 +1,18 @@
-# Trạng thái BWD Auto Shop
+# Bàn giao phiên BWD Auto Shop
 
-- COMPLETED: Khảo sát ba ảnh, công thức giá, danh mục mẫu, tạo đơn, xác nhận thanh toán và giao mã giả lập, xem đơn theo chủ sở hữu.
-- MOCK_TESTED: Ba bài kiểm thử Python pass, gồm cạnh tranh tồn kho và xác nhận lại cùng đơn.
-- PENDING: Xác minh hợp đồng CanBoSo, đồng bộ nguồn hàng, hỗ trợ và bảo hành, API đại lý, quản trị, worker, PostgreSQL, Redis và triển khai Docker.
-- PENDING: BotFather, owner ID, token, thao tác Telegram trực tiếp và smoke test.
-- BLOCKED: Docker CLI có sẵn nhưng Docker Engine chưa phản hồi qua pipe dockerDesktopLinuxEngine.
+**Trạng thái:** Goal Mode `active` trong lúc shipping tài liệu cuối; source acceptance audit đã hoàn tất, `SOURCE_CODE_COMPLETE` sẽ được chốt sau khi docs được push và remote SHA xác minh.
+
+**Source đã push:** branch `main`, commit `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`; `git ls-remote origin refs/heads/main` khớp với HEAD.
+
+**Kiểm thử:** 209/209 đạt tại source commit trên bằng `.venv\Scripts\python.exe -m unittest -q`; `py_compile`, `git diff --check` và `docker compose config --quiet` đạt. Test dùng SQLite tạm, fixture và transport mock; không có giao dịch hoặc lời gọi API có xác thực.
+
+**Đã hoàn tất gần đây:** nhóm Dashboard/category/pricing/supplier health; API reseller và lịch sử được phân trang; warranty slot email request dedupe; bản dịch lỗi và inline callback nhất quán VI/EN; đã xử lý hai lỗi P2 cuối từ Interrogate. CSV, wallet history, order history, payment, delivery, restock, migrations, Telegram Admin và Dashboard đều có mock tests.
+
+**Còn lại:** kiểm tra link/diff, commit/push tài liệu đã đồng bộ và đối chiếu `origin/main`; sau đó xác nhận exit predicate theo GOAL.md.
+
+**Giới hạn:** chưa tạo bot/nhập credential/kiểm thử mua thật; Telegram/CanBoSo live chưa xác minh. Không khởi động/sửa Docker Engine, deploy hay đổi credential. Reseller API chỉ hỗ trợ mock, không có hợp đồng thanh toán đại lý thật đã xác minh. Đổi email slot được chuyển manual review vì chưa có contract API nhà cung cấp. Checkout cart hiện mua từng dòng.
+
+Các ghi chú V4–V6 dưới đây là lịch sử và không còn mô tả trạng thái hiện hành.
 
 ## V4
 

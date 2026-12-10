@@ -1,10 +1,21 @@
-# Trạng thái BWD Auto Shop
+# BWD Auto Shop — trạng thái nhiệm vụ hiện tại
 
-- COMPLETED: Khảo sát ba ảnh, công thức giá, danh mục mẫu, tạo đơn, xác nhận thanh toán và giao mã giả lập, xem đơn theo chủ sở hữu.
-- MOCK_TESTED: Ba bài kiểm thử Python pass, gồm cạnh tranh tồn kho và xác nhận lại cùng đơn.
-- PENDING: Xác minh hợp đồng CanBoSo, đồng bộ nguồn hàng, hỗ trợ và bảo hành, API đại lý, quản trị, worker, PostgreSQL, Redis và triển khai Docker.
-- PENDING: BotFather, owner ID, token, thao tác Telegram trực tiếp và smoke test.
-- BLOCKED: Docker CLI có sẵn nhưng Docker Engine chưa phản hồi qua pipe dockerDesktopLinuxEngine.
+**Cập nhật:** 2026-12-10, Asia/Bangkok. Goal Mode vẫn `active`; tiêu chí đầy đủ tại [GOAL.md](GOAL.md), không thay đổi.
+
+- Source commit `820beb0ba8e767c45f87f8d94b24f68e0ec4498d` đã push lên `main`; SHA `origin/main` đã đối chiếu khớp.
+- Hồi quy source: **209/209 đạt**; `py_compile`, `git diff --check` và `docker compose config --quiet` đạt. Không khởi động Docker Engine/container.
+- Các nhánh khảo sát, billing/fulfillment, reseller API, Telegram Admin, Dashboard, warranty, restock, migrations, VI/EN, CSV và Feature Matrix đã được rà theo V5/V6. Hai lỗi từ review cuối đã sửa và test.
+- **Giới hạn đã ghi rõ:** chưa gọi Telegram/CanBoSo có credential; chưa giao dịch, nạp ví, deploy hay chạy container. Đổi email slot được ghi nhận để admin xử lý thủ công do chưa có provider contract. Giỏ hỗ trợ checkout từng dòng; chưa có bằng chứng tham chiếu yêu cầu gộp SKU vào một hóa đơn.
+
+## Việc còn lại của checkpoint
+
+1. Kiểm tra liên kết và diff cho tài liệu đã đồng bộ với source `820beb0`/209 test.
+2. Stage tài liệu được chủ đích, kiểm tra diff để tránh credential và bỏ qua scratch `work/`.
+3. Commit/push docs lên `main`, đối chiếu remote SHA; sau đó chốt Goal theo exit predicate, không hạ acceptance criteria.
+
+## Các phase đã hoàn thành
+
+Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; chúng được giữ để truy dấu và **đã bị trạng thái hiện tại ở đầu file thay thế**.
 
 ## V4
 
