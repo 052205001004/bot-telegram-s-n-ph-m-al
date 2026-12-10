@@ -113,6 +113,9 @@ class SupabaseMigrationContractTests(unittest.TestCase):
         self.assertIn("'v10-mock-159k','v10 test product (mock only)'", SQL)
         self.assertIn("180000,159000,1,0,true,'mock'", SQL)
         self.assertIn("'mock:v10-test-only',159000,'available'", SQL)
+        inventory_table = SQL.split("create table public.web_store_mock_inventory", 1)[1].split(");", 1)[0]
+        self.assertIn("created_at timestamptz not null default now()", inventory_table)
+        self.assertIn("order by created_at for update skip locked limit 1", SQL)
 
     def test_rls_no_public_table_or_rpc_access(self):
         rls_tables = re.findall(r"alter table public\.(web_store_[a-z_]+) enable row level security", SQL)

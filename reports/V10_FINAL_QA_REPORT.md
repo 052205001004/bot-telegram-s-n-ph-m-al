@@ -1,11 +1,10 @@
 # Current continuation amendment — 2026-12-11
 
-Current source base: `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` (`main` matched `origin/main`). This amendment supersedes stale cloud-status statements below: Supabase project `dncznikfkuqdbtgmdmer` exists and is Healthy in Mumbai, but has no migration/backups. Cloudflare has no deployed Worker or storefront URL.
+Baseline source checkpoint: `d0b8ab6fc4a206bb037e73b287177b6f21dbe95f` (`main` matched `origin/main` at follow-up start). This follow-up executes the mock migration on isolated PostgreSQL 16; it does not apply it to the Supabase cloud project. The Cloudflare Worker remains undeployed and checkout remains disabled.
 
-The current source adds pinned MIT `vietqr@1.2.0` for local dynamic PNG generation; mock OCB QR/Worker tests pass 17/17. SQL contract and storefront tests pass 13/13; dependency audit reports 0 vulnerabilities. SQL-only fixes close a public RPC permission gap, compare replayed Terms versions, lock products in canonical UUID order and route bank timestamps before intent creation to review. These are still source/mock results.
+A fresh local PostgreSQL database applied the migration successfully with only fake roles/data. Runtime checks passed for RLS and RPC grants, default checkout lock, order creation and Terms/idempotency, transaction rollback, OCB mock payment, exact duplicate replay, changed-payload conflict review, one-time mock fulfillment, 180,000 VND payment plus 159,000 VND cost ledger, no redelivery on retry, and append-only ledger rejection. The first attempt found the inventory `created_at` column missing; the migration and source assertion were fixed, and all checks passed on a clean database afterward. The disposable container and image were removed.
 
-Full Python regression for this continuation is pending. No PostgreSQL migration, Worker deployment, public webhook, SePay sandbox event, Telegram bot, supplier API call, or live payment was performed. Checkout remains closed. See [cloud staging](V10_CLOUD_STAGING_STATUS.md), [owner actions](OWNER_ACTION_REQUIRED.md), and [overnight report](V10_FINAL_OVERNIGHT_REPORT.md).
-
+Focused migration source tests pass **8/8**. Full Python regression after this fix passes **432/432 in 151.727 s**; Worker tests remain **18/18**, storefront/SQL source contracts **13/13**, and npm production audit **0 vulnerabilities**. No Supabase cloud application, Worker deployment, public webhook, SePay sandbox event, Telegram bot, supplier API call or live payment occurred. See [cloud staging](V10_CLOUD_STAGING_STATUS.md), [owner actions](OWNER_ACTION_REQUIRED.md), and [overnight report](V10_FINAL_OVERNIGHT_REPORT.md).
 ---
 
 # V10 Final QA Report

@@ -4,9 +4,9 @@ Date: 2026-12-11 (Asia/Bangkok)
 
 ## Current outcome
 
-Source checkpoint: `eec623cb378a17668a2163515e591d431b27897f` (`main`, pushed and fetch-verified against `origin/main`). The follow-up report commit will also be pushed and verified.
+Baseline source checkpoint: `d0b8ab6fc4a206bb037e73b287177b6f21dbe95f` (pushed and fetch-verified). This follow-up adds local PostgreSQL runtime coverage and fixes a migration defect; final checkpoint SHA will be recorded after commit.
 
-Source work is complete for this checkpoint, but cloud staging acceptance is blocked. Current branch started at `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` with `main` equal to `origin/main`. Changes are ready for a source checkpoint after current regression; cloud staging acceptance remains blocked. Existing `work/` remains untouched.
+The mock migration now passes on an isolated PostgreSQL 16 instance. The first end-to-end attempt exposed a missing `created_at` column in mock inventory; the migration and source assertion were fixed, then the clean database was rebuilt and the complete order/payment/replay/rollback/fulfillment/ledger path passed. Cloud staging acceptance remains blocked. The temporary container and downloaded image were removed; `work/` remains untouched.
 
 ## Delivered source changes
 
@@ -21,11 +21,12 @@ Source work is complete for this checkpoint, but cloud staging acceptance is blo
 - Storefront + Supabase SQL source contracts: **13/13 passed**. These inspect source only.
 - npm production dependency audit: **0 vulnerabilities**.
 - Node syntax and `git diff --check`: passed at focused checkpoint.
-- Full Python regression after this continuation: **432/432 passed in 96.838 seconds** using the project virtual environment.
+- Full Python regression after this migration fix: **432/432 passed in 151.727 seconds** using the project virtual environment.
+- Focused Supabase migration source tests: **8/8 passed**. The Worker suite remains **18/18** from the unchanged Worker source checkpoint.
 
 ## Cloud state and actual-runtime evidence
 
-- Supabase project `dncznikfkuqdbtgmdmer`: dashboard Healthy, Mumbai (`ap-south-1`), no migrations and no backups. It is not a separate staging branch. The SQL Editor is open. The agent could not transfer the migration text through the browser UI; migration was not executed. No PostgreSQL runtime assertion is claimed.
+- Supabase project `dncznikfkuqdbtgmdmer`: dashboard Healthy, Mumbai (`ap-south-1`), no cloud migrations/backups; not a separate staging branch. The migration executed successfully against a disposable local PostgreSQL 16 database with Supabase role stubs and the `extensions` schema. The SQL Editor migration was not applied to the cloud project, so cloud runtime remains unverified.
 - Cloudflare: authenticated dashboard showed no Worker/Pages project or URL. Wrangler dry-run was attempted via npm but package resolution/install stalled and was stopped; no deployment was invoked.
 - SePay: no Test Mode webhook, sandbox OCB receiver, sandbox secrets, reference prefix, or inbound sandbox event confirmed. No real payment occurred.
 - VietQR: local generated PNG and payload path are mock-tested only, not bank-scanned or live verified.
@@ -37,12 +38,13 @@ Source work is complete for this checkpoint, but cloud staging acceptance is blo
 | Gate | State | Evidence
 |---|---|---|
 | `DYNAMIC_VIETQR_VERIFIED` | PARTIAL (mock) | Offline PNG generated with fixture; no provider scan.
-| `SUPABASE_DATABASE_VERIFIED` | BLOCKED | Project healthy, migration not applied.
+| `LOCAL_POSTGRES_MIGRATION_PASS` | PASS (isolated local PostgreSQL 16) | Migration applied to a disposable DB; mock order, payment, exact replay, changed-payload review, transaction rollback, fulfillment, ledger cost, append-only rejection, RLS and RPC grants passed. Not Supabase cloud.
+| `SUPABASE_DATABASE_VERIFIED` | BLOCKED | Cloud project is healthy, but migration remains unapplied there.
 | `CLOUDFLARE_WORKER_DEPLOYED` | BLOCKED | No Worker URL; Wrangler dry-run did not start.
 | `SEPAY_SANDBOX_END_TO_END_PASS` | NOT RUN | No sandbox webhook/event.
-| `HITMEOW_MOCK_FULFILLMENT_PASS` | PARTIAL (source) | SQL/Worker source only; DB runtime not exercised.
+| `HITMEOW_MOCK_FULFILLMENT_PASS` | PARTIAL (local mock DB) | Database-level MOCK inventory delivery is exercised; no HitMeow adapter/API or Cloudflare Worker was involved.
 | `SECURITY_REVIEW_PASS` | PARTIAL | Two independent source reviews found and guided fixes; full release review pending.
-| `FINAL_REGRESSION_PASS` | PASS (source) | Current full Python regression 432/432; Worker 18/18; source contract suites 13/13. No PostgreSQL/deployed Worker exercised.
+| `FINAL_REGRESSION_PASS` | PASS (source/local) | Python 432/432 in 151.727 s; Worker 18/18; focused migration tests 8/8; PostgreSQL 16 isolated migration and E2E mock path pass. No deployed Worker was exercised.
 | `PRODUCTION_READY` | NO | No live or staging runtime acceptance.
 
 No parity denominator was changed. No 95%, 99%, or 100% parity claim is made. The V9.1 denominator remains as-is.

@@ -3,9 +3,10 @@
 - [x] Add offline VietQR PNG renderer with OCB BIN 970448 check and webhook-account consistency guard; use mock receiver only in tests.
 - [x] Pin `vietqr@1.2.0` (MIT), lock dependencies, audit production dependency tree.
 - [x] Hardening: private replay helper, version-matched Terms on idempotent conflict, deterministic UUID stock locks, reject transaction timestamps before intent creation.
-- [x] Focused tests: Worker 17/17; Storefront + SQL source contracts 13/13; npm audit 0 vulnerabilities.
-- [ ] Run full Python regression and final checks before shipping.
-- [ ] Apply SQL to isolated Supabase and execute DB runtime E2E; no SQL migration run yet.
+- [x] Focused tests: Worker 18/18; Storefront + SQL source contracts 13/13; migration source contracts 8/8; npm audit 0 vulnerabilities.
+- [x] Full Python regression after migration fix: 432/432 in 151.727 s; focused migration tests 8/8; isolated PostgreSQL 16 integration pass.
+- [x] Apply migration and run order/payment/replay/rollback/ledger/mock fulfillment tests on disposable local PostgreSQL 16.
+- [ ] Apply the migration to Supabase cloud and verify that runtime separately; cloud remains untouched.
 - [ ] Deploy Cloudflare Worker; no Worker URL exists, Wrangler installation stalled.
 - [ ] Configure owner-controlled SePay OCB Test Mode credentials/receiver and run end-to-end webhook.
 - [ ] Finish owner-authored terms/privacy, private admin reconciliation, backup/restore, and final report.
@@ -14,7 +15,7 @@
 
 - Current cloud evidence and acceptance gates: [V10 Cloud Staging Status](reports/V10_CLOUD_STAGING_STATUS.md). Supabase project `dncznikfkuqdbtgmdmer` is Healthy with zero migrations/backups; Cloudflare still has no Worker and no storefront URL. The migration has not been applied, and no SePay Test Mode event has passed through a public endpoint.
 - This slice adds a VI/EN storefront and supplied logo, a disabled-by-default Cloudflare Worker, a Supabase mock-only schema, idempotent order/payment/fulfillment RPC source, and tests. Checkout requires a current terms version and explicit customer acceptance; its version and timestamp are stored on the order. Supplier mode is MOCK only. Telegram digital goods remain on Stars.
-- Final checks: full Python regression **432/432 in 248.816 s**; Worker tests **15/15**; Storefront + SQL source contract **13/13**; Node syntax checks and staged `git diff --check` pass. These do not execute PostgreSQL or a live Cloudflare Worker. QR rendering, SePay Test Mode and live acceptance remain unverified.
+- Latest prior source checkpoint: Python **432/432**, Worker **18/18**, source tests **13/13**, npm audit 0 vulnerabilities. This follow-up also passes focused migration contracts **8/8**, an isolated PostgreSQL 16 runtime acceptance path, and full Python regression **432/432 in 151.727 s**. No Supabase cloud migration, deployed Worker or SePay sandbox event was executed.
 - The supplier API credential disclosed in chat remains exposed and must be rotated. It was not used. Preserve all prior implementation and the existing untracked `work/` directory.
 
 # LHBAppPremiumAI Shop — trạng thái nhiệm vụ hiện tại (source BWD Auto Shop)
