@@ -2,10 +2,10 @@
 
 ## V9.4 — active priority continuation
 
-- Base: local `main` and fetched `origin/main` matched at `f71bbb51327d4d76089a21a84f9c02944e90a30e`; earlier V9.4 source and documents remain intact.
+- Base: local `main` and fetched `origin/main` matched at `f71bbb51327d4d76089a21a84f9c02944e90a30e`; earlier V9.4 source and documents remain intact. Continuation commit `bca6b44a6c13dce817dfd3ac23bd9969fcd11c55` is pushed and also matches fetched `origin/main`.
 - Priority: P0 HitMeow contract/catalog/stock/pricing/payment/purchase/delivery/balance/profit and owner support/refunds; P1 Telegram/Admin/warranty/order history/restock/XLSX/VI-EN; P2 multi-supplier, PostgreSQL/Redis, internal inventory and downstream reseller API. The V9.1 denominator is unchanged.
 - Current P0 source slice retains bounded supplier promotions and purchase requirements, rejects missing required fields, blocks unsupported quote/replay/pre-checkout, and revalidates the paid order against current catalog before supplier purchase. If changed, it enters owner review without calling the supplier.
-- Primary focused suites passed **38/38**; reviewer-expanded supplier/catalog/checkout/fulfillment tests passed **47/47**; P1 catalog UI focused suites passed **63/63**. Final full regression passed **365/365 in 67.788 s**; final independent review passed **79/79**; `py_compile`, `git diff --check`, and `docker compose config --quiet` passed. The Architect review also passed for mock/source scope. Docs checkpoint, push and remote comparison remain.
+- Primary focused suites passed **38/38**; reviewer-expanded supplier/catalog/checkout/fulfillment tests passed **47/47**; P1 catalog UI focused suites passed **63/63**. Final full regression passed **365/365 in 67.788 s**; final independent review passed **79/79**; `py_compile`, `git diff --check`, and `docker compose config --quiet` passed. The Architect review also passed for mock/source scope. Final source/docs checkpoint is pushed and remote comparison passed.
 - Public Buyer API 2.3.0 evidence and live blockers remain in `reports/v9/CORE_RESELLER_WORKFLOW_READY.md`. Wallet/key linkage, authenticated supplier behavior, unsupported product variants, gateway fees and warranty costs remain unverified/unavailable. The worker checks the latest local snapshot just before the supplier call, but local BWD cannot lock the supplier's remote catalog; an immediate remote change is not atomically preventable. Preserve `work/`, config and credentials; no live transaction or deployment.
 
 ## V9.2 — complete

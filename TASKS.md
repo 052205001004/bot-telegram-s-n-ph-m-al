@@ -6,7 +6,7 @@
 - Contract công khai CanBoSo Buyer API 2.3.0 đã xác minh; liên kết credential/số dư với ví HitMeow chưa xác minh. Không gọi API có xác thực hoặc giao dịch thật.
 - Đã triển khai source/mock cho balance owner/API observation, ngưỡng và cảnh báo owner, quote/pre-checkout balance gate, hold/resume có audit, purchase charge/reconciliation, pricing đúng 13% và dashboard lợi nhuận theo dữ liệu cùng tiền tệ.
 - Tự động checkout hiện chỉ bao phủ sản phẩm account VND; promotion/purchaseRequirements, USD, slot/upgrade, payment fees, chi phí bảo hành và net profit còn giới hạn. Không xóa các mục khỏi backlog hoặc mẫu số.
-- Current P0/P1 slice retains supplier promotions and purchase requirements in the catalog snapshot and blocks automated quote, pre-checkout, invoice replay, and worker purchase for products with unsupported metadata. Customer catalog shows VI/EN checkout-unavailable labels. Full regression: **365/365**; independent review passed, shipping remains pending.
+- Current P0/P1 slice retains supplier promotions and purchase requirements in the catalog snapshot and blocks automated quote, pre-checkout, invoice replay, and worker purchase for products with unsupported metadata. Customer catalog shows VI/EN checkout-unavailable labels. Full regression: **365/365**; independent review passed. Commit `bca6b44a6c13dce817dfd3ac23bd9969fcd11c55` is pushed and matches fetched `origin/main`.
 - Không thay credential/config hiện tại, không tạo bot, không mua/nạp tiền thật, không gửi Telegram thật, không sửa Docker Engine hoặc deploy. Giữ nguyên untracked `work/`.
 
 ## V9.2 — complete
