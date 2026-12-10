@@ -23,4 +23,4 @@ Nguồn IMG: ảnh chụp Telegram Web do người dùng gửi.
 | IMG-02 | Thẻ nhập hàng | Có lượng thêm, tồn hiện tại, giá, giờ và nút mua. |
 | IMG-03 | Màn liên kết API | Dẫn tới Swagger CanBoSo, mô tả endpoint danh mục và endpoint mua từ ví. |
 
-Phiên quan sát không thực hiện giao dịch. Telegram Explorer trả `NotLoggedInError`; REA MCP không tạo bằng chứng cho các hàng trên.
+Phiên quan sát không thực hiện giao dịch. Telegram Explorer CLI trả `NotLoggedInError` vì máy thiếu Telegram API ID/hash; skill cấm agent tự chạy `login`. Danh sách công cụ phiên không có REA MCP nên không gọi REA. Các mục TG trên dựa vào cây trợ năng của tab Telegram Web, còn IMG dựa vào ảnh người dùng cung cấp.
