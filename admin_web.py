@@ -4,6 +4,7 @@ import hmac
 import os
 import secrets
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from time import time
@@ -96,6 +97,118 @@ def payment_section(db, tables):
             rows.append(f"<tr><th>Telegram Stars</th><td>{label}</td><td>{count:,}</td><td>{amount:,} XTR</td></tr>")
     return ("<h2>Thanh toán từ khi mở sổ</h2><table><thead><tr><th>Kênh</th><th>Trạng thái</th>"
             "<th>Số đơn</th><th>Số tiền</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
+
+
+def bar_chart(title, rows, unit, *, empty):
+    rows = [(label, value) for label, value in rows if value is not None]
+    if not rows or not any(value for _, value in rows):
+        return f'<figure class="chart-panel"><figcaption>{escape(title)}</figcaption><p>{escape(empty)}</p></figure>'
+    maximum = max(value for _, value in rows)
+    items = []
+    for label, value in rows:
+        width = max(0, min(100, value * 100 // maximum)) if maximum else 0
+        items.append(
+            f'<li><span>{escape(str(label))}</span>'
+            f'<span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:{width}%"></span></span>'
+            f'<strong>{value:,} {escape(unit)}</strong></li>'
+        )
+    return (f'<figure class="chart-panel"><figcaption>{escape(title)}</figcaption>'
+            f'<ol class="bar-chart">{"".join(items)}</ol></figure>')
+
+
+def daily_payment_values(db, tables, table, timestamp, today):
+    if table not in tables:
+        return []
+    columns = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+    if timestamp not in columns:
+        return []
+    start = today - timedelta(days=6)
+    daily = {start + timedelta(days=offset): 0 for offset in range(7)}
+    rows = db.execute(
+        f"SELECT substr({timestamp},1,10) AS day, SUM(amount) AS total FROM {table} "
+        f"WHERE {timestamp} IS NOT NULL AND substr({timestamp},1,10) BETWEEN ? AND ? GROUP BY day",
+        (start.isoformat(), today.isoformat()),
+    )
+    for row in rows:
+        try:
+            day = datetime.strptime(row["day"], "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            continue
+        if day in daily:
+            daily[day] = row["total"] or 0
+    return [(day.strftime("%m-%d"), amount) for day, amount in daily.items()]
+
+
+def order_status_values(db, tables):
+    stars_paid = "0"
+    stars_state = "NULL"
+    refund_state = "NULL"
+    supplier_state = "NULL"
+    joins = []
+    if "stars_invoices" in tables:
+        joins.append("LEFT JOIN stars_invoices i ON i.order_id=o.id")
+        stars_paid = "COALESCE(i.charge_id IS NOT NULL,0)"
+    if "stars_jobs" in tables:
+        joins.append("LEFT JOIN stars_jobs sj ON sj.order_id=o.id")
+        stars_state = "sj.state"
+    if "stars_refunds" in tables:
+        joins.append("LEFT JOIN stars_refunds sr ON sr.order_id=o.id")
+        refund_state = "sr.state"
+    if "supplier_jobs" in tables:
+        joins.append("LEFT JOIN supplier_jobs sp ON sp.order_id=o.id")
+        supplier_state = "sp.state"
+    sql = ("SELECT o.delivery, EXISTS(SELECT 1 FROM mock_payments mp WHERE mp.order_id=o.id) AS mock_paid, "
+           f"{stars_paid} AS stars_paid, {stars_state} AS stars_state, {refund_state} AS refund_state, "
+           f"{supplier_state} AS supplier_state FROM orders o {' '.join(joins)}")
+    counts = {"Chờ thanh toán": 0, "Đang xử lý": 0, "Đã giao": 0,
+              "Cần đối soát": 0, "Đã hoàn": 0}
+    for row in db.execute(sql):
+        if row["refund_state"] == "REFUNDED":
+            label = "Đã hoàn"
+        elif row["stars_state"] == "NEEDS_REVIEW" or row["supplier_state"] == "NEEDS_REVIEW":
+            label = "Cần đối soát"
+        elif row["delivery"] or row["stars_state"] == "SENT":
+            label = "Đã giao"
+        elif row["mock_paid"] or row["stars_paid"]:
+            label = "Đang xử lý"
+        else:
+            label = "Chờ thanh toán"
+        counts[label] += 1
+    return [(label, value) for label, value in counts.items() if value]
+
+
+def stock_values(db, tables, mode):
+    live_mode = mode in ("LIVE_READ_ONLY", "LIVE_PURCHASE")
+    if live_mode and "canboso_products" in tables:
+        rows = db.execute(
+            "SELECT name,stock FROM canboso_products WHERE active=1 AND stock IS NOT NULL "
+            "ORDER BY stock,name LIMIT 8"
+        ).fetchall()
+        return [(f"{row['name'][:36]} · CanBoSo", row["stock"]) for row in rows]
+    if "products" not in tables:
+        return []
+    rows = db.execute("SELECT name,stock FROM products ORDER BY stock,name LIMIT 8").fetchall()
+    return [(f"{row['name'][:36]} · mẫu", row["stock"]) for row in rows]
+
+
+def dashboard_charts(db, tables, mode):
+    today = datetime.now(timezone.utc).date()
+    mock_payments = daily_payment_values(db, tables, "mock_payments", "confirmed_at", today)
+    stars_payments = daily_payment_values(db, tables, "stars_invoices", "paid_at", today)
+    charts = [
+        bar_chart("VND giả lập đã xác nhận · 7 ngày UTC gần nhất", mock_payments, "đ",
+                  empty="Chưa có thanh toán VND giả lập trong 7 ngày gần nhất."),
+    ]
+    if "stars_invoices" in tables:
+        charts.append(bar_chart("Telegram Stars đã thu · 7 ngày UTC gần nhất", stars_payments, "XTR",
+                                empty="Chưa có thanh toán Stars trong 7 ngày gần nhất."))
+    charts.extend((
+        bar_chart("Đơn hàng theo trạng thái", order_status_values(db, tables), "đơn",
+                  empty="Chưa có đơn hàng."),
+        bar_chart("Tồn kho thấp nhất · tối đa 8 sản phẩm", stock_values(db, tables, mode), "sản phẩm",
+                  empty="Chưa có số liệu tồn kho."),
+    ))
+    return '<div class="chart-grid">' + "".join(charts) + "</div>"
 
 
 def notification_section(db, tables):
@@ -437,7 +550,15 @@ b{{font-size:1.5rem}} table{{width:100%;border-collapse:collapse}}
 td,th{{text-align:left;padding:10px;border-bottom:1px solid #44516b;overflow-wrap:anywhere}}
 nav{{align-self:start;position:sticky;top:24px;display:grid;gap:4px}}
 nav a{{color:#a9cdff;padding:8px}} nav [aria-current]{{background:#1d2941;color:#fff;border-radius:6px}}
+.chart-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px;margin:20px 0}}
+.chart-panel{{margin:0;padding:16px;background:#171f31;border:1px solid #34415a;border-radius:12px;min-width:0}}
+.chart-panel figcaption{{font-weight:700;margin-bottom:12px}}
+.bar-chart{{list-style:none;margin:0;padding:0;display:grid;gap:10px}}
+.bar-chart li{{display:grid;grid-template-columns:minmax(90px,1fr) minmax(50px,1.6fr) auto;gap:8px;align-items:center}}
+.bar-track{{height:10px;background:#2a354a;border-radius:8px;overflow:hidden}}
+.bar-fill{{display:block;height:100%;background:#78a9ff;border-radius:8px}}
 @media(max-width:700px){{.layout{{display:block}}nav{{position:static;display:flex}}body{{padding:12px}}}}
+@media(max-width:480px){{.bar-chart li{{grid-template-columns:minmax(70px,1fr) minmax(40px,1fr)}}.bar-chart li strong{{grid-column:1/-1}}}}
 button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}}
 </style><div class="layout"><nav aria-label="Quản trị">{navigation}</nav>
 <main><h1>BWD Auto Shop · {title}</h1>{contents}</main></div></html>"""
@@ -454,6 +575,7 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK"):
         if mock_products:
             stats.append(("Tồn kho giả lập", db.execute("SELECT COALESCE(SUM(stock),0) FROM products").fetchone()[0]))
         order_rows = order_overview(db, tables)
+        charts = dashboard_charts(db, tables, mode)
         payments = payment_section(db, tables)
         notifications = notification_section(db, tables)
         rules = db.execute(
@@ -480,6 +602,7 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK"):
             f"<td>{row['status']}</td><td>{action}</td></tr>"
         )
     return admin_page("Quản trị", f"""<section>{cards}</section>
+{charts}
 {payments}
 {notifications}
 {reseller_section(shop, csrf)}

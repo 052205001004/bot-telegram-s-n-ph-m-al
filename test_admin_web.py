@@ -196,6 +196,58 @@ class AdminTests(unittest.TestCase):
             self.assertNotIn("test-charge-", html)
             self.assertNotIn(invoice["payload"], html)
 
+    def test_dashboard_charts_keep_currency_and_order_states_separate(self):
+        from admin_web import dashboard
+        from stars_sandbox import StarsSandbox
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "charts.sqlite")
+            shop.seed()
+            CustomerCare(shop)
+            mock_order, mock_total = shop.checkout(3, 1, 2)
+            shop.pay_mock(3, mock_order)
+
+            stars = StarsSandbox(shop, bytes(32), 7)
+            invoice = stars.create_invoice(4, 1, 1)
+            payment = dict(id="chart-query", currency="XTR", total_amount=7,
+                           invoice_payload=invoice["payload"],
+                           telegram_payment_charge_id="chart-charge")
+            self.assertTrue(stars.stars.precheckout(4, payment))
+            stars.stars.paid(4, payment)
+
+            html = dashboard(shop, "csrf", mode="STARS_TEST")
+            self.assertIn("VND giả lập đã xác nhận · 7 ngày UTC gần nhất", html)
+            self.assertIn("Telegram Stars đã thu · 7 ngày UTC gần nhất", html)
+            self.assertIn(f"{mock_total:,} đ", html)
+            self.assertIn("7 XTR", html)
+            self.assertIn("Đơn hàng theo trạng thái", html)
+            self.assertIn("Đang xử lý", html)
+            self.assertIn("Đã giao", html)
+            self.assertIn("1 đơn", html)
+            self.assertIn("Tồn kho thấp nhất", html)
+            self.assertNotIn("7 đ", html)
+            self.assertNotIn("chart-charge", html)
+            self.assertNotIn(invoice["payload"], html)
+
+    def test_dashboard_stock_chart_uses_active_supplier_snapshot_in_live_mode(self):
+        from admin_web import dashboard
+        from catalog_snapshot import CatalogSnapshot
+        from supplier import SupplierProduct
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "live-charts.sqlite")
+            shop.seed()
+            CustomerCare(shop)
+            catalog = CatalogSnapshot(shop)
+            catalog.store([
+                SupplierProduct("live-one", "CanBoSo <One>", 1000, 2, "account"),
+                SupplierProduct("live-two", "Unknown stock", 2000, None, "account"),
+            ], 100)
+
+            html = dashboard(shop, "csrf", mode="LIVE_READ_ONLY")
+            self.assertIn("CanBoSo &lt;One&gt; · CanBoSo", html)
+            self.assertNotIn("Unknown stock · CanBoSo", html)
+
     def test_notification_counts_respect_delivery_state_and_source(self):
         from admin_web import dashboard
         from catalog_snapshot import CatalogSnapshot
