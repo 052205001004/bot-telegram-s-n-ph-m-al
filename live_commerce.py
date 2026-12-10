@@ -3,6 +3,7 @@ from time import time
 
 from bot_locale import tr
 from fulfillment import Fulfillment
+from purchase import PurchaseNeedsReview
 from refunds import Refunds
 from stars import Stars
 from stars_sandbox import StarsSandbox
@@ -12,7 +13,8 @@ from supplier_checkout import SupplierCheckout
 class LiveCommerce(StarsSandbox):
     supports_purchase_inputs = True
 
-    def __init__(self, shop, catalog, fetch, buy, key, vnd_per_star, clock=time, admin_ids=(), terms=None):
+    def __init__(self, shop, catalog, fetch, buy, key, vnd_per_star, clock=time, admin_ids=(), terms=None,
+                 lookup=None):
         self.shop = shop
         self.stars = Stars(shop, key)
         self.fulfillment = Fulfillment(self.stars)
@@ -23,6 +25,8 @@ class LiveCommerce(StarsSandbox):
         self.buy = buy
         self.clock = clock
         self.terms = terms
+        self.lookup = lookup
+        self._last_slot_reconcile_order = None
         self.checkout = SupplierCheckout(
             shop, catalog, self.stars, self.fulfillment, vnd_per_star, clock, terms=terms,
         )
@@ -78,4 +82,21 @@ class LiveCommerce(StarsSandbox):
             self.buy, balance_book=self.checkout.balance,
             purchase_guard=self.checkout.purchase_guard,
         )
+        now = self.clock()
+        candidates = self.fulfillment.pending_slot_reconciliation_orders() if self.lookup else []
+        if candidates and self.fulfillment.claim_slot_reconciliation(now):
+            if self._last_slot_reconcile_order in candidates:
+                index = (candidates.index(self._last_slot_reconcile_order) + 1) % len(candidates)
+                order = candidates[index]
+            else:
+                order = candidates[0]
+            # The published orders endpoint recommends a 12 second quiet period
+            # after rate limiting; this cadence also stays below its 30/min quota.
+            self._last_slot_reconcile_order = order
+            try:
+                self.fulfillment.reconcile(order, self.lookup)
+            except PurchaseNeedsReview as error:
+                self.fulfillment.defer_slot_reconciliation(now, error.retry_after)
+            except ValueError:
+                pass
         return self.stars.deliver_one(call)

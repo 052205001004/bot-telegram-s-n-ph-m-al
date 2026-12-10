@@ -2,6 +2,7 @@
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
@@ -11,6 +12,10 @@ from supplier import NoRedirect
 
 class PurchaseNeedsReview(Exception):
     """The request has no safely actionable result."""
+
+    def __init__(self, message, *, retry_after=None):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True)
@@ -175,6 +180,7 @@ class OrderObservation:
     code: str
     status: str
     quantity: int
+    delivered_at: str | None = None
 
 
 def lookup_order(key, code, *, opener=None):
@@ -196,12 +202,29 @@ def lookup_order(key, code, *, opener=None):
             raise ValueError
         item = items[0]
         status, quantity, found = item["status"], item["quantity"], item["orderCode"]
+        delivered_at = item["deliveredAt"]
         if (not isinstance(found, str) or found.casefold() != code.casefold()
                 or not isinstance(status, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", status)
-                or type(quantity) is not int or quantity < 1):
+                or type(quantity) is not int or quantity < 1
+                or (delivered_at is not None and not isinstance(delivered_at, str))):
             raise ValueError
-        return OrderObservation(found, status, quantity)
+        if delivered_at is not None:
+            parsed_delivery_time = datetime.fromisoformat(delivered_at.replace("Z", "+00:00"))
+            if parsed_delivery_time.utcoffset() is None:
+                raise ValueError
+        return OrderObservation(found, status, quantity, delivered_at)
     except HTTPError as error:
-        raise PurchaseNeedsReview(f"Không xác minh được đơn CanBoSo (HTTP {error.code}).") from None
+        retry_after = None
+        if error.code == 429:
+            try:
+                raw_retry_after = error.headers.get("Retry-After")
+                parsed_retry_after = int(raw_retry_after)
+                if parsed_retry_after > 0:
+                    retry_after = parsed_retry_after
+            except (AttributeError, TypeError, ValueError):
+                retry_after = 12
+        raise PurchaseNeedsReview(
+            f"Không xác minh được đơn CanBoSo (HTTP {error.code}).", retry_after=retry_after,
+        ) from None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         raise PurchaseNeedsReview("Không xác minh được đơn CanBoSo.") from None

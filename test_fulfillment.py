@@ -117,6 +117,7 @@ class FulfillmentTests(unittest.TestCase):
             db.execute("DROP TABLE supplier_purchase_charges")
             db.execute("DROP TABLE supplier_pending_charges")
             db.execute("DROP TABLE supplier_balance_resume_audit")
+            db.execute("DROP TABLE supplier_order_poll_control")
             db.execute("DROP TABLE supplier_jobs")
             db.execute("DELETE FROM schema_versions WHERE component='fulfillment'")
             db.execute("""
@@ -239,3 +240,49 @@ class FulfillmentTests(unittest.TestCase):
                                (self.order,)).fetchone()[0]
         self.assertEqual(tuple(charge), ("159000", "VND"))
         self.assertEqual(state, "CONFIRMED")
+
+    def test_completed_slot_order_lookup_queues_invitation_notice_once(self):
+        from contextlib import closing
+        from purchase import OrderObservation
+
+        self.flow.bind(12, self.order, "slot-sku", {"customer_email": "buyer@example.com"})
+        self.stars.precheckout(12, self.event)
+        self.stars.paid(12, self.event)
+        buy = Mock(return_value=PurchaseResult(
+            "SLOT42", "PENDING", (), Decimal("159000"), "VND", Decimal("4841000"), "waiting_seller"
+        ))
+        self.assertEqual(self.flow.process_one(buy), "NEEDS_REVIEW")
+        observation = OrderObservation("SLOT42", "completed", 1, "2026-12-11T10:00:00.000Z")
+
+        result = self.flow.reconcile(self.order, Mock(return_value=observation))
+        self.assertEqual(result, observation)
+        send = Mock()
+        self.assertTrue(self.stars.deliver_one(send))
+        self.assertEqual(send.call_args.kwargs["chat_id"], 12)
+        self.assertIn("buyer@example.com", send.call_args.kwargs["text"])
+        self.assertEqual(self.flow.process_one(lambda *args, **kwargs: self.fail("must not repurchase")), None)
+        with closing(self.shop.connect()) as db:
+            states = db.execute("SELECT s.state AS supplier,j.state AS delivery FROM supplier_jobs s "
+                                "JOIN stars_jobs j ON j.order_id=s.order_id WHERE s.order_id=?",
+                                (self.order,)).fetchone()
+        self.assertEqual((states["supplier"], states["delivery"]), ("READY", "SENT"))
+
+    def test_completed_slot_without_supplier_delivery_timestamp_stays_review(self):
+        from contextlib import closing
+        from purchase import OrderObservation
+
+        self.flow.bind(12, self.order, "slot-sku", {"customer_email": "buyer@example.com"})
+        self.stars.precheckout(12, self.event)
+        self.stars.paid(12, self.event)
+        buy = Mock(return_value=PurchaseResult(
+            "SLOT43", "PENDING", (), Decimal("159000"), "VND", Decimal("4841000"), "waiting_seller"
+        ))
+        self.assertEqual(self.flow.process_one(buy), "NEEDS_REVIEW")
+
+        self.flow.reconcile(self.order, Mock(return_value=OrderObservation("SLOT43", "completed", 1)))
+        self.assertFalse(self.stars.deliver_one(Mock()))
+        with closing(self.shop.connect()) as db:
+            states = db.execute("SELECT s.state AS supplier,j.state AS delivery FROM supplier_jobs s "
+                                "JOIN stars_jobs j ON j.order_id=s.order_id WHERE s.order_id=?",
+                                (self.order,)).fetchone()
+        self.assertEqual((states["supplier"], states["delivery"]), ("NEEDS_REVIEW", "QUEUED"))

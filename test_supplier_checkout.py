@@ -100,6 +100,89 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.assertEqual(delivered.call_args.kwargs["chat_id"], 12)
         self.assertIn(email, delivered.call_args.kwargs["text"])
 
+    def test_live_worker_reconciles_and_delivers_completed_slot_without_repurchase(self):
+        from live_commerce import LiveCommerce
+        from purchase import OrderObservation
+
+        email = "buyer@example.com"
+        requirements = '{"allowedMonths":[1,3,6],"customerEmail":true,"slotMonths":true}'
+        self.catalog.store([SupplierProduct(
+            "slot_chatgpt_business", "Business Slot", 159000, 4, "slot", "[]", requirements,
+        )], 100)
+        buy = Mock(return_value=PurchaseResult(
+            "SLOT-LIVE-MOCK", "PENDING", (), Decimal("159000"), "VND", Decimal("4841000"),
+            "waiting_seller",
+        ))
+        lookup = Mock(return_value=OrderObservation(
+            "SLOT-LIVE-MOCK", "completed", 1, "2026-12-11T10:00:00.000Z",
+        ))
+        commerce = LiveCommerce(
+            self.stars.shop, self.catalog, Mock(), buy, bytes(32), 1000,
+            clock=lambda: 101, lookup=lookup,
+        )
+        commerce.checkout.balance.record_manual(1_000_000, "VND", 99, "mock supplier balance")
+        product_id = self.catalog.read()[1][0]["id"]
+        invoice = commerce.create_invoice(12, product_id, 1,
+                                          purchase_inputs={"customer_email": email, "slot_months": 3})
+        event = {"currency": "XTR", "total_amount": invoice["prices"][0]["amount"],
+                 "invoice_payload": invoice["payload"], "id": "slot-live-mock-query",
+                 "telegram_payment_charge_id": "slot-live-mock-charge"}
+        self.assertTrue(commerce.checkout.precheckout(12, event))
+        commerce.stars.paid(12, event)
+
+        send = Mock()
+        self.assertTrue(commerce.work(send))
+        self.assertEqual(buy.call_count, 1)
+        lookup.assert_called_once_with("SLOT-LIVE-MOCK")
+        self.assertEqual(send.call_args.kwargs["chat_id"], 12)
+        self.assertIn(email, send.call_args.kwargs["text"])
+        self.assertFalse(commerce.work(send))
+        self.assertEqual(buy.call_count, 1)
+        lookup.assert_called_once()
+
+    def test_live_worker_honors_supplier_retry_after_before_next_slot_lookup(self):
+        from live_commerce import LiveCommerce
+        from purchase import PurchaseNeedsReview, PurchaseResult
+
+        self.catalog.store([SupplierProduct(
+            "slot_chatgpt_business", "Business Slot", 159000, 4, "slot", "[]",
+            '{"allowedMonths":[1,3,6],"customerEmail":true,"slotMonths":true}',
+        )], 100)
+        now = [101]
+        buy = Mock(return_value=PurchaseResult(
+            "SLOT-RATE-LIMIT", "PENDING", (), Decimal("159000"), "VND", Decimal("4841000"),
+            "waiting_seller",
+        ))
+        lookup = Mock(side_effect=PurchaseNeedsReview("429", retry_after=300))
+        commerce = LiveCommerce(
+            self.stars.shop, self.catalog, Mock(), buy, bytes(32), 1000,
+            clock=lambda: now[0], lookup=lookup,
+        )
+        commerce.checkout.balance.record_manual(1_000_000, "VND", 99, "mock supplier balance")
+        product_id = self.catalog.read()[1][0]["id"]
+        invoice = commerce.create_invoice(12, product_id, 1,
+                                          purchase_inputs={"customer_email": "buyer@example.com",
+                                                           "slot_months": 3})
+        event = {"currency": "XTR", "total_amount": invoice["prices"][0]["amount"],
+                 "invoice_payload": invoice["payload"], "id": "slot-rate-limit-query",
+                 "telegram_payment_charge_id": "slot-rate-limit-charge"}
+        self.assertTrue(commerce.checkout.precheckout(12, event))
+        commerce.stars.paid(12, event)
+
+        self.assertFalse(commerce.work(Mock()))
+        self.assertEqual(lookup.call_count, 1)
+        now[0] = 400
+        restarted = LiveCommerce(
+            self.stars.shop, self.catalog, Mock(), buy, bytes(32), 1000,
+            clock=lambda: now[0], lookup=lookup,
+        )
+        self.assertFalse(restarted.work(Mock()))
+        self.assertEqual(lookup.call_count, 1)
+        now[0] = 401
+        self.assertFalse(restarted.work(Mock()))
+        self.assertEqual(lookup.call_count, 2)
+        self.assertEqual(buy.call_count, 1)
+
     def test_slot_checkout_rejects_bad_email_duration_and_quantity(self):
         self.catalog.store([SupplierProduct(
             "slot_chatgpt_business", "Business Slot", 159000, 4, "slot", "[]",

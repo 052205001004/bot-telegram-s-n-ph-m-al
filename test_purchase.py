@@ -192,7 +192,8 @@ class PurchaseTests(unittest.TestCase):
         from purchase import lookup_order
 
         self.opener.open.return_value = io.BytesIO(json.dumps({
-            "success": True, "orders": [{"orderCode": "ORDER42", "status": "paid", "quantity": 1}]
+            "success": True, "orders": [{"orderCode": "ORDER42", "status": "paid", "quantity": 1,
+                                            "deliveredAt": None}]
         }).encode())
         result = lookup_order("fixture", "ORDER42", opener=self.opener)
         request = self.opener.open.call_args.args[0]
@@ -200,3 +201,26 @@ class PurchaseTests(unittest.TestCase):
         self.assertTrue(request.full_url.endswith("?orderCode=ORDER42"))
         self.assertEqual(request.get_header("X-buyer-key"), "fixture")
         self.assertEqual(result.status, "paid")
+        self.assertIsNone(result.delivered_at)
+
+    def test_exact_lookup_retains_supplier_delivery_timestamp(self):
+        from purchase import lookup_order
+
+        self.opener.open.return_value = io.BytesIO(json.dumps({
+            "success": True, "orders": [{"orderCode": "ORDER42", "status": "completed", "quantity": 1,
+                                            "deliveredAt": "2026-12-11T10:00:00.000Z"}]
+        }).encode())
+        result = lookup_order("fixture", "ORDER42", opener=self.opener)
+        self.assertEqual(result.delivered_at, "2026-12-11T10:00:00.000Z")
+
+    def test_order_lookup_exposes_supplier_retry_after_on_rate_limit(self):
+        from urllib.error import HTTPError
+        from purchase import lookup_order
+
+        self.opener.open.side_effect = HTTPError(
+            "https://canboso.com/api/v2/telegram-buyer/orders", 429, "Too Many Requests",
+            {"Retry-After": "300"}, None,
+        )
+        with self.assertRaises(PurchaseNeedsReview) as raised:
+            lookup_order("fixture", "ORDER42", opener=self.opener)
+        self.assertEqual(raised.exception.retry_after, 300)

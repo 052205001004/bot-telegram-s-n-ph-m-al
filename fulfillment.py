@@ -63,6 +63,9 @@ class Fulfillment:
             "CREATE INDEX supplier_balance_resume_order_idx ON supplier_balance_resume_audit(order_id,id)",
         ), (
             "ALTER TABLE supplier_jobs ADD COLUMN purchase_inputs BLOB",
+        ), (
+            "CREATE TABLE supplier_order_poll_control (singleton INTEGER PRIMARY KEY CHECK(singleton=1), next_at REAL NOT NULL)",
+            "INSERT OR IGNORE INTO supplier_order_poll_control(singleton,next_at) VALUES (1,0)",
         )))
 
     def bind(self, owner, order, sku, purchase_inputs=None):
@@ -257,7 +260,7 @@ class Fulfillment:
     def reconcile(self, order, lookup):
         with closing(self.shop.connect()) as db:
             job = db.execute(
-                "SELECT s.supplier_order, o.qty FROM supplier_jobs s "
+                "SELECT s.supplier_order,s.purchase_inputs,o.qty FROM supplier_jobs s "
                 "JOIN orders o ON o.id=s.order_id WHERE s.order_id=? AND s.state='NEEDS_REVIEW'",
                 (order,),
             ).fetchone()
@@ -267,7 +270,17 @@ class Fulfillment:
         if (observation.code.casefold() != job["supplier_order"].casefold()
                 or observation.quantity != job["qty"]):
             raise ValueError("Thông tin đối soát không khớp đơn.")
+        slot_inputs = None
+        if job["purchase_inputs"] is not None:
+            try:
+                slot_inputs = json.loads(self.stars.open(order, job["purchase_inputs"]))
+            except (TypeError, ValueError, KeyError):
+                raise ValueError("Không giải mã được dữ liệu slot đã lưu.") from None
+            email = slot_inputs.get("customer_email") if isinstance(slot_inputs, dict) else None
+            if not isinstance(email, str) or not email.strip():
+                raise ValueError("Đơn slot thiếu email đã xác minh.")
         with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute(
                 "INSERT INTO supplier_observations(order_id, supplier_order, status) VALUES (?,?,?)",
                 (order, observation.code, observation.status),
@@ -283,4 +296,45 @@ class Fulfillment:
                                 pending["balance_after"]))
                     db.execute("UPDATE supplier_pending_charges SET state='CONFIRMED' WHERE order_id=?",
                                (order,))
+                if slot_inputs is not None and observation.delivered_at is not None:
+                    email = slot_inputs["customer_email"]
+                    body = (f"Đơn BWD {order}\nNhà cung cấp xác nhận đã hoàn tất và gửi lời mời đến "
+                            f"{email}. Kiểm tra hộp thư và thư rác.")
+                    queued = db.execute(
+                        "UPDATE stars_jobs SET state='READY',body=?,encrypted=1 "
+                        "WHERE order_id=? AND state IN ('QUEUED','NEEDS_REVIEW') AND body IS NULL "
+                        "AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=stars_jobs.order_id)",
+                        (self.stars.seal(order, body), order),
+                    )
+                    if queued.rowcount == 1:
+                        db.execute("UPDATE supplier_jobs SET state='READY',review_reason=NULL "
+                                   "WHERE order_id=? AND state='NEEDS_REVIEW'", (order,))
         return observation
+
+    def pending_slot_reconciliation_orders(self):
+        with closing(self.shop.connect()) as db:
+            return [row["order_id"] for row in db.execute("""
+                SELECT s.order_id FROM supplier_jobs s
+                JOIN supplier_pending_charges p ON p.order_id=s.order_id AND p.state='PENDING'
+                JOIN stars_jobs j ON j.order_id=s.order_id
+                WHERE s.state='NEEDS_REVIEW' AND s.supplier_order IS NOT NULL
+                  AND s.purchase_inputs IS NOT NULL AND j.state IN ('QUEUED','NEEDS_REVIEW')
+                  AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=s.order_id)
+                ORDER BY s.rowid
+            """).fetchall()]
+
+    def claim_slot_reconciliation(self, now, interval=12):
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT next_at FROM supplier_order_poll_control WHERE singleton=1").fetchone()
+            if row is None or row["next_at"] > now:
+                return False
+            db.execute("UPDATE supplier_order_poll_control SET next_at=? WHERE singleton=1",
+                       (now + interval,))
+            return True
+
+    def defer_slot_reconciliation(self, now, retry_after):
+        delay = max(12, retry_after if type(retry_after) is int and retry_after > 0 else 12)
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE supplier_order_poll_control SET next_at=MAX(next_at,?) WHERE singleton=1",
+                       (now + delay,))

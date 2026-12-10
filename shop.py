@@ -675,7 +675,7 @@ def main():
 
     if live_sales:
         from live_commerce import LiveCommerce
-        from purchase import CanBoSoPurchase
+        from purchase import CanBoSoPurchase, lookup_order
 
         try:
             key = bytes.fromhex(os.environ.get("LIVE_DELIVERY_KEY", ""))
@@ -687,6 +687,7 @@ def main():
                 key, int(os.environ.get("LIVE_VND_PER_STAR", "")),
                 admin_ids=admin_ids,
                 terms=terms,
+                lookup=lambda code: lookup_order(supplier_key, code),
             )
         except ValueError:
             raise SystemExit("Cấu hình khóa giao hàng hoặc tỷ lệ Stars live không hợp lệ.") from None
