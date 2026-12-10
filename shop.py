@@ -152,6 +152,7 @@ def main():
     from background import background
     from telegram_admin import TelegramAdmin
     from cart import Cart, ProductView
+    from product_details import ProductDetails
     from wallet import wallet_reply
     from order_export import export_orders, telegram_csv
     from catalog_ui import catalog_request, category_help
@@ -187,6 +188,7 @@ def main():
         raise SystemExit("ADMIN_IDS cần chứa các ID số phân cách bằng dấu phẩy.") from None
     admin = TelegramAdmin(shop, admin_ids, mock=mode == "MOCK")
     live_catalog = CatalogSnapshot(shop) if mode == "LIVE_READ_ONLY" or live_sales else None
+    product_details = ProductDetails(shop)
     restock = Restock(shop) if mode == "MOCK" else None
     if live_catalog is not None:
         from supplier_restock import SupplierRestock
@@ -253,14 +255,19 @@ def main():
             _, rows = live_catalog.read()
             for row in rows:
                 if row["id"] == product_id:
+                    metadata = product_details.get("CANBOSO", row["sku"]) or {}
                     return ProductView(
                         row["name"], shop.pricing.resolve(row["cost"], row["sku"], row["kind"]),
-                        row["stock"], row["kind"] == "account",
+                        row["stock"], row["kind"] == "account", metadata.get("description", ""),
+                        metadata.get("duration", ""), metadata.get("warranty_policy", ""),
                     )
         else:
             for row in shop.catalog():
                 if row["id"] == product_id:
-                    return ProductView(row["name"], shop.mock_price(row), row["stock"])
+                    metadata = product_details.get("MOCK", row["id"]) or {}
+                    return ProductView(row["name"], shop.mock_price(row), row["stock"], True,
+                                       metadata.get("description", ""), metadata.get("duration", ""),
+                                       metadata.get("warranty_policy", ""))
         return None
 
     cart = Cart(shop, "canboso" if live_catalog else mode, product_view)

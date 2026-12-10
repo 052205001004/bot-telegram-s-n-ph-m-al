@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 from admin_web import handler_for
 from care import CustomerCare
+from product_details import ProductDetails
 from shop import Shop
 
 
@@ -300,11 +301,212 @@ class AdminTests(unittest.TestCase):
                             response = conn.getresponse()
                             self.assertEqual(response.status, status)
                             response.read()
+                        for token, status in (("wrong", 403), (csrf, 303)):
+                            conn.request("POST", "/product-details", urlencode({
+                                "catalog": "MOCK", "product_key": "1",
+                                "description": "Email đăng nhập", "duration": "30 ngày",
+                                "warranty_policy": "7 ngày theo chính sách BWD", "csrf": token,
+                            }), headers=auth)
+                            response = conn.getresponse()
+                            self.assertEqual(response.status, status)
+                            response.read()
+                        details = ProductDetails(shop)
+                        self.assertEqual(details.get("MOCK", 1)["duration"], "30 ngày")
+                        conn.request("POST", "/product-details", urlencode({
+                            "catalog": "MOCK", "product_key": "1", "description": "",
+                            "duration": "", "warranty_policy": "", "csrf": csrf,
+                        }), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 303)
+                        response.read()
+                        self.assertEqual(details.get("MOCK", 1)["description"], "")
+                        conn.request("GET", "/operations", headers=auth)
+                        response = conn.getresponse()
+                        self.assertIn("Thay đổi thông tin sản phẩm", response.read().decode())
+                        conn.request("POST", "/product-details", urlencode({
+                            "catalog": "MOCK", "product_key": "999",
+                            "description": "Không tồn tại", "duration": "",
+                            "warranty_policy": "", "csrf": csrf,
+                        }), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 404)
+                        response.read()
                         self.assertEqual(len(shop.catalog()), 2)
                         self.assertEqual(shop.catalog()[1]["stock"], 5)
                         _, updated = shop.checkout(9, 1, 1)
                         self.assertEqual(updated, 199000)
                         self.assertEqual(shop.orders(9)[1]["total"], 180000)
+                    finally:
+                        conn.close()
+                finally:
+                    server.shutdown()
+                    worker.join()
+
+    def test_reseller_key_management_shows_secrets_once_and_audits_lifecycle(self):
+        from reseller import digest
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "reseller-admin.sqlite")
+            shop.seed()
+            with ThreadingHTTPServer(("127.0.0.1", 0), handler_for(shop, "test-password")) as server:
+                worker = Thread(target=server.serve_forever)
+                worker.start()
+                try:
+                    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    auth = {"Authorization": "Basic " + base64.b64encode(
+                        b"admin:test-password").decode()}
+                    try:
+                        conn.request("GET", "/resellers", headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 200)
+                        html = response.read().decode()
+                        csrf = re.search(r'name="csrf" value="([^"]+)"', html)[1]
+
+                        conn.request("POST", "/resellers/issue",
+                                     urlencode({"label": "Test Agency", "csrf": csrf}), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 200)
+                        issued = response.read().decode()
+                        token = re.search(r"<code>([^<]+)</code>", issued)[1]
+                        with closing(shop.connect()) as db:
+                            key_id, stored_hash = db.execute(
+                                "SELECT id,hash FROM reseller_keys WHERE label='Test Agency'"
+                            ).fetchone()
+                            actions = db.execute(
+                                "SELECT action,target FROM admin_actions ORDER BY id"
+                            ).fetchall()
+                        self.assertEqual(stored_hash, digest(token))
+                        self.assertNotIn(token, issued.split("<code>", 1)[0])
+                        self.assertEqual(tuple(actions[0]), ("issue_reseller_key", key_id))
+
+                        conn.request("GET", "/resellers", headers=auth)
+                        response = conn.getresponse()
+                        listing = response.read().decode()
+                        self.assertNotIn(token, listing)
+                        self.assertIn("Test Agency", listing)
+                        conn.request("POST", "/resellers/rotate",
+                                     urlencode({"id": key_id, "csrf": csrf}), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 200)
+                        rotated_html = response.read().decode()
+                        rotated = re.search(r"<code>([^<]+)</code>", rotated_html)[1]
+                        self.assertNotEqual(rotated, token)
+                        with closing(shop.connect()) as db:
+                            self.assertEqual(db.execute(
+                                "SELECT hash FROM reseller_keys WHERE id=?", (key_id,)
+                            ).fetchone()[0], digest(rotated))
+
+                        conn.request("POST", "/resellers/revoke",
+                                     urlencode({"id": key_id, "csrf": csrf}), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 200)
+                        revoked = response.read().decode()
+                        self.assertIn("Đã thu hồi", revoked)
+                        self.assertNotIn(rotated, revoked)
+                        with closing(shop.connect()) as db:
+                            state, count = db.execute(
+                                "SELECT revoked,(SELECT COUNT(*) FROM admin_actions) "
+                                "FROM reseller_keys WHERE id=?", (key_id,)
+                            ).fetchone()
+                        self.assertEqual((state, count), (1, 3))
+                    finally:
+                        conn.close()
+                finally:
+                    server.shutdown()
+                    worker.join()
+
+    def test_delivery_review_requires_mode_key_and_needs_review_state(self):
+        from stars import Stars
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "delivery-review.sqlite")
+            shop.seed()
+            key = bytes(range(32))
+            stars = Stars(shop, key)
+            order, _ = shop.checkout(7, 1, 1)
+            invoice = stars.invoice(7, order, 10)
+            payment = {"currency": "XTR", "total_amount": 10, "invoice_payload": invoice["payload"],
+                       "id": "review-query", "telegram_payment_charge_id": "review-charge"}
+            self.assertTrue(stars.precheckout(7, payment))
+            stars.paid(7, payment)
+            stars.prepare_delivery(order, "delivery-body-not-shown")
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE stars_jobs SET state='NEEDS_REVIEW' WHERE order_id=?", (order,))
+
+            with patch.dict("os.environ", {"STARS_TEST_DELIVERY_KEY": key.hex()}, clear=True):
+                with ThreadingHTTPServer(("127.0.0.1", 0),
+                                         handler_for(shop, "test-password", mode="STARS_TEST")) as server:
+                    worker = Thread(target=server.serve_forever)
+                    worker.start()
+                    try:
+                        conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                        auth = {"Authorization": "Basic " + base64.b64encode(
+                            b"admin:test-password").decode()}
+                        try:
+                            conn.request("GET", "/operations", headers=auth)
+                            response = conn.getresponse()
+                            html = response.read().decode()
+                            self.assertEqual(response.status, 200)
+                            self.assertIn("/delivery-review", html)
+                            self.assertNotIn("delivery-body-not-shown", html)
+                            csrf = re.search(r'name="csrf" value="([^"]+)"', html)[1]
+                            for token, status in (("wrong", 403), (csrf, 200)):
+                                conn.request("POST", "/delivery-review", urlencode({
+                                    "order": order, "action": "retry", "evidence": "Chat đã kiểm tra",
+                                    "csrf": token,
+                                }), headers=auth)
+                                response = conn.getresponse()
+                                self.assertEqual(response.status, status)
+                                body = response.read().decode()
+                                if status == 200:
+                                    self.assertNotIn("delivery-body-not-shown", body)
+                            with closing(shop.connect()) as db:
+                                state = db.execute(
+                                    "SELECT state FROM stars_jobs WHERE order_id=?", (order,)
+                                ).fetchone()[0]
+                                review = db.execute(
+                                    "SELECT decision,evidence FROM delivery_review_log WHERE order_id=?", (order,)
+                                ).fetchone()
+                            self.assertEqual(state, "READY")
+                            self.assertEqual(tuple(review), ("retry", "Chat đã kiểm tra"))
+
+                            conn.request("POST", "/delivery-review", urlencode({
+                                "order": order, "action": "retry", "evidence": "Chat đã kiểm tra",
+                                "csrf": csrf,
+                            }), headers=auth)
+                            response = conn.getresponse()
+                            self.assertEqual(response.status, 409)
+                            response.read()
+                        finally:
+                            conn.close()
+                    finally:
+                        server.shutdown()
+                        worker.join()
+
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE stars_jobs SET state='NEEDS_REVIEW' WHERE order_id=?", (order,))
+            with ThreadingHTTPServer(("127.0.0.1", 0), handler_for(shop, "test-password")) as server:
+                worker = Thread(target=server.serve_forever)
+                worker.start()
+                try:
+                    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    auth = {"Authorization": "Basic " + base64.b64encode(
+                        b"admin:test-password").decode()}
+                    try:
+                        conn.request("GET", "/operations", headers=auth)
+                        response = conn.getresponse()
+                        html = response.read().decode()
+                        self.assertIn("Cần cấu hình khóa giao hàng phù hợp", html)
+                        conn.request("GET", "/", headers=auth)
+                        response = conn.getresponse()
+                        root = response.read().decode()
+                        csrf = re.search(r'name="csrf" value="([^"]+)"', root)[1]
+                        conn.request("POST", "/delivery-review", urlencode({
+                            "order": order, "action": "confirm-sent", "evidence": "manual check", "csrf": csrf,
+                        }), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 403)
+                        response.read()
                     finally:
                         conn.close()
                 finally:

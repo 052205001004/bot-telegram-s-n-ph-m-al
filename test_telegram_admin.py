@@ -9,6 +9,114 @@ from telegram_admin import TelegramAdmin
 
 
 class AdminTelegramTests(unittest.TestCase):
+    def test_admin_customer_reports_are_allowlisted_paged_and_scoped(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "customers.sqlite")
+            shop.seed()
+            care = CustomerCare(shop)
+            for owner in range(1, 13):
+                care.register(owner)
+            order, _ = shop.checkout(12, 1, 1)
+            care.create(12, "support request")
+            admin = TelegramAdmin(shop, [99])
+
+            self.assertIn("không có quyền", admin.reply(12, ["/admin_customers"]))
+            page = admin.reply(99, ["/admin_customers"])
+            self.assertIn("/admin_customers 2", page)
+            self.assertIn("#12 · 1 đơn · 1 yêu cầu mở", page)
+            second = admin.reply(99, ["/admin_customers", "2"])
+            self.assertIn("#2 · 0 đơn · 0 yêu cầu mở", second)
+            detail = admin.reply(99, ["/admin_customer", "12"])
+            self.assertIn("Khách 12", detail)
+            self.assertIn(order, admin.reply(99, ["/admin_order", order]))
+            self.assertEqual(admin.reply(99, ["/admin_customers", "0"]),
+                             "Dùng /admin_customers <trang>.")
+            self.assertEqual(admin.reply(99, ["/admin_customer", "12x"]),
+                             "Dùng /admin_customer <Telegram ID>.")
+
+    def test_admin_reseller_report_shows_metadata_without_key_material(self):
+        from reseller import Resellers
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "resellers.sqlite")
+            shop.seed()
+            resellers = Resellers(shop)
+            ident, token = resellers.issue("Agency One")
+            with closing(shop.connect()) as db:
+                key_hash = db.execute("SELECT hash FROM reseller_keys WHERE id=?", (ident,)).fetchone()[0]
+            admin = TelegramAdmin(shop, [99])
+
+            self.assertIn("không có quyền", admin.reply(5, ["/admin_resellers"]))
+            output = admin.reply(99, ["/admin_resellers"])
+            self.assertIn(f"Khóa #{ident} · Agency One · đang hoạt động", output)
+            self.assertNotIn(token, output)
+            self.assertNotIn(key_hash, output)
+            self.assertEqual(admin.reply(99, ["/admin_resellers", "x"]),
+                             "Dùng /admin_resellers <trang>.")
+
+    def test_admin_restock_subscribers_report_separate_sources_without_secrets(self):
+        from catalog_snapshot import CatalogSnapshot
+        from restock import Restock
+        from supplier import SupplierProduct
+        from supplier_restock import SupplierRestock
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "subscribers.sqlite")
+            shop.seed()
+            Restock(shop).subscribe(10, 1)
+            snapshot = CatalogSnapshot(shop)
+            snapshot.store([SupplierProduct("sku-private", "Supplier product", 1234, 5, "account")], 1)
+            SupplierRestock(shop).subscribe(11, 1)
+            admin = TelegramAdmin(shop, [99])
+
+            self.assertIn("không có quyền", admin.reply(10, ["/admin_subscribers"]))
+            report = admin.reply(99, ["/admin_subscribers"])
+            self.assertIn("Khách 10 · mock · #1", report)
+            self.assertIn("Khách 11 · CanBoSo · #1 · Supplier product", report)
+            self.assertNotIn("sku-private", report)
+
+    def test_admin_operational_lists_paginate_and_handle_missing_optional_tables(self):
+        from reseller import Resellers
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "pagination.sqlite")
+            shop.seed()
+            resellers = Resellers(shop)
+            for index in range(11):
+                resellers.issue(f"Agency {index}")
+            admin = TelegramAdmin(shop, [99])
+            first = admin.reply(99, ["/admin_resellers"])
+            self.assertIn("/admin_resellers 2", first)
+            self.assertEqual(len([line for line in first.splitlines() if line.startswith("Khóa #")]), 10)
+            self.assertIn("Khóa #1", admin.reply(99, ["/admin_resellers", "2"]))
+            self.assertEqual(admin.reply(99, ["/admin_subscribers"]),
+                             "Chưa có đăng ký thông báo nhập kho.")
+
+    def test_admin_can_unsubscribe_customer_and_cancel_pending_restock_notices(self):
+        from restock import Restock
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "unsubscribe.sqlite")
+            shop.seed()
+            feed = Restock(shop)
+            feed.subscribe(10, 1)
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE products SET stock=21 WHERE id=1")
+            admin = TelegramAdmin(shop, [99], mock=True)
+
+            self.assertIn("không có quyền", admin.reply(10, ["/admin_unsubscribe", "10", "mock", "1"]))
+            result = admin.reply(99, ["/admin_unsubscribe", "10", "mock", "1"])
+            self.assertEqual(result, "Đã hủy đăng ký thông báo nhập kho.")
+            self.assertEqual(admin.reply(99, ["/admin_unsubscribe", "10", "mock", "1"]),
+                             "Không tìm thấy đăng ký thông báo.")
+            with closing(shop.connect()) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM restock_subscriptions").fetchone()[0], 0)
+                self.assertEqual(db.execute("SELECT send_state FROM restock_inbox").fetchone()[0], "CANCELED")
+                action = db.execute(
+                    "SELECT actor,action,target,value FROM admin_actions"
+                ).fetchone()
+            self.assertEqual(tuple(action), (99, "unsubscribe_mock", 10, 1))
+
     def test_admin_order_report_is_allowlisted_and_handles_mock_only_schema(self):
         with tempfile.TemporaryDirectory() as folder:
             shop = Shop(Path(folder) / "orders.sqlite")

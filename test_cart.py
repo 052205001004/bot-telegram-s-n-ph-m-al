@@ -7,6 +7,21 @@ from shop import Shop
 
 
 class CartTests(unittest.TestCase):
+    def test_optional_product_information_is_shown_without_guessing(self):
+        item = ProductView("Curated", 180000, 3, True, "Email đăng nhập", "30 ngày", "7 ngày")
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "details.sqlite")
+            cart = Cart(shop, "MOCK", lambda ident: item if ident == 1 else None)
+
+            vietnamese = cart.reply(7, ["/product", "1"])
+            self.assertIn("Mô tả: Email đăng nhập", vietnamese)
+            self.assertIn("Thời hạn: 30 ngày", vietnamese)
+            self.assertIn("Bảo hành: 7 ngày", vietnamese)
+            english = cart.reply(7, ["/product", "1"], locale="en")
+            self.assertIn("Description: Email đăng nhập", english)
+            self.assertIn("Duration: 30 ngày", english)
+            self.assertIn("Warranty: 7 ngày", english)
+
     def test_cart_persists_and_does_not_leak_across_users_or_catalogs(self):
         with tempfile.TemporaryDirectory() as folder:
             shop = Shop(Path(folder) / "cart.sqlite")

@@ -40,6 +40,21 @@ class TelegramInlineUITests(unittest.TestCase):
         self.assertLessEqual(len(second["inline_keyboard"][0][0]["callback_data"].encode()), 64)
         self.assertIsNone(catalog_keyboard(products, 3, "Fixture"))
 
+    def test_product_screen_shows_only_curated_optional_information(self):
+        self.cart.product = lambda product: ProductView(
+            "Fixture", 180000, 2, True, "Tài khoản", "1 tháng", "Theo chính sách BWD"
+        ) if product == 1 else None
+        text, _ = product_screen(self.cart, 7, 1, checkout=True, mode="MOCK", locale="en")
+        self.assertIn("Description: Tài khoản", text)
+        self.assertIn("Duration: 1 tháng", text)
+        self.assertIn("Warranty: Theo chính sách BWD", text)
+
+        self.cart.product = lambda product: ProductView("Bare", 100, 1) if product == 1 else None
+        text, _ = product_screen(self.cart, 7, 1, checkout=True, mode="MOCK", locale="en")
+        self.assertNotIn("Description:", text)
+        self.assertNotIn("Duration:", text)
+        self.assertNotIn("Warranty:", text)
+
     def test_mock_product_quantity_and_checkout_replay_create_one_order(self):
         self.shop.languages.set(7, "en")
         call = Mock()

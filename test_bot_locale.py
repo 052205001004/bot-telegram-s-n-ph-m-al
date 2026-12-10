@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from catalog_snapshot import CatalogSnapshot
+from product_details import ProductDetails
 from restock import Restock
 from shop import Shop, main
 from stars_sandbox import StarsSandbox
@@ -59,6 +60,20 @@ def labels(reply):
 
 
 class CustomerLanguageTests(unittest.TestCase):
+    def test_mock_shop_wires_curated_product_details_into_customer_message(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "shop.sqlite"
+            shop = Shop(db)
+            shop.seed()
+            ProductDetails(shop).set("MOCK", 1, "Email đăng nhập", "30 ngày", "Bảo hành 7 ngày")
+
+            replies = poll(db, [message(1, 12, "/product 1")])
+
+            self.assertEqual(len(replies), 1)
+            self.assertIn("Mô tả: Email đăng nhập", replies[0][1]["text"])
+            self.assertIn("Thời hạn: 30 ngày", replies[0][1]["text"])
+            self.assertIn("Bảo hành: Bảo hành 7 ngày", replies[0][1]["text"])
+
     def test_default_selection_and_language_buttons_after_restart(self):
         with tempfile.TemporaryDirectory() as folder:
             db = Path(folder) / "shop.sqlite"

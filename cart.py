@@ -12,6 +12,9 @@ class ProductView:
     price: int
     stock: int | None
     checkout: bool = True
+    description: str = ""
+    duration: str = ""
+    warranty_policy: str = ""
 
 
 class Cart:
@@ -76,6 +79,14 @@ class Cart:
                 stock = item.stock if item.stock is not None else tr(locale, "chưa rõ", "unknown")
                 details = tr(locale, f"Giá tham khảo {item.price:,} đ · Tồn {stock}",
                              f"Estimated price {item.price:,} VND · Stock {stock}")
+                lines = [f"#{ident} · {item.name[:160]}", details]
+                if item.description:
+                    lines.append(tr(locale, f"Mô tả: {item.description}", f"Description: {item.description}"))
+                if item.duration:
+                    lines.append(tr(locale, f"Thời hạn: {item.duration}", f"Duration: {item.duration}"))
+                if item.warranty_policy:
+                    lines.append(tr(locale, f"Bảo hành: {item.warranty_policy}",
+                                    f"Warranty: {item.warranty_policy}"))
                 if not checkout:
                     action = tr(locale, "Danh mục chỉ xem.", "This catalog is read-only.")
                 elif not item.checkout:
@@ -86,7 +97,7 @@ class Cart:
                 else:
                     add = tr(locale, "Thêm vào giỏ", "Add to cart")
                     action = f"{add}: /cart_set {ident} 1"
-                return f"#{ident} · {item.name[:160]}\n{details}\n{action}"
+                return "\n".join([*lines, action])
             case ["/cart_set", product, quantity]:
                 self.set(owner, int(product), int(quantity))
                 return tr(locale, "Đã cập nhật giỏ hàng. Xem bằng /cart.", "Cart updated. View it with /cart.")

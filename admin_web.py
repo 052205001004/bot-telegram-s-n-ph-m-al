@@ -12,7 +12,10 @@ from urllib.parse import parse_qs
 from care import CustomerCare
 from shop import Shop
 from product_admin import ProductAdmin
+from product_details import ProductDetails
 from restock import Restock
+from reseller import Resellers
+from telegram_admin import TelegramAdmin
 
 
 def ticket_rows(shop):
@@ -136,6 +139,81 @@ def inventory_section(shop, csrf):
 <button>Lưu sản phẩm</button></form>"""
 
 
+def product_details_section(shop, csrf, mode):
+    catalog = "CANBOSO" if mode in ("LIVE_READ_ONLY", "LIVE_PURCHASE") else "MOCK"
+    details = ProductDetails(shop)
+    if catalog == "MOCK":
+        items = [(str(p["id"]), p["name"]) for p in shop.catalog()[:50]]
+    else:
+        with closing(shop.connect()) as db:
+            tables = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            if "canboso_products" not in tables:
+                items = []
+            else:
+                items = [(row["sku"], row["name"]) for row in db.execute(
+                    "SELECT sku,name FROM canboso_products WHERE active=1 ORDER BY id LIMIT 50")]
+    forms = []
+    for key, name in items:
+        metadata = details.get(catalog, key) or {}
+        forms.append(f"""<li><strong>{escape(key)} · {escape(name[:120])}</strong>
+<form method="post" action="/product-details">
+<input type="hidden" name="csrf" value="{csrf}">
+<input type="hidden" name="catalog" value="{catalog}">
+<input type="hidden" name="product_key" value="{escape(key)}">
+<label>Mô tả <textarea name="description" maxlength="500">{escape(metadata.get('description',''))}</textarea></label>
+<label>Thời hạn <input name="duration" maxlength="120" value="{escape(metadata.get('duration',''))}"></label>
+<label>Chính sách bảo hành <textarea name="warranty_policy" maxlength="500">{escape(metadata.get('warranty_policy',''))}</textarea></label>
+<button>Lưu thông tin</button></form></li>""")
+    title = "thông tin CanBoSo" if catalog == "CANBOSO" else "thông tin sản phẩm mẫu"
+    note = ("Các trường này do BWD quản lý và không được suy ra từ hợp đồng CanBoSo."
+            if catalog == "CANBOSO" else "Thông tin do BWD quản lý cho từng sản phẩm mẫu.")
+    return (f"<h2>Chi tiết sản phẩm · {title}</h2><p>{note}</p>"
+            + ("<ul>" + "".join(forms) + "</ul>" if forms else "<p>Chưa có sản phẩm để chỉnh sửa.</p>"))
+
+
+def reseller_section(shop, csrf, *, revealed=None):
+    with closing(shop.connect()) as db:
+        tables = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        rows = db.execute(
+            "SELECT id,label,revoked,uses FROM reseller_keys ORDER BY id DESC LIMIT 50"
+        ).fetchall() if "reseller_keys" in tables else []
+    items = []
+    for row in rows:
+        status = "Đã thu hồi" if row["revoked"] else "Đang hoạt động"
+        actions = ""
+        if not row["revoked"]:
+            actions = f"""<form method="post" action="/resellers/rotate">
+<input type="hidden" name="csrf" value="{csrf}"><button name="id" value="{row['id']}">Xoay khóa</button></form>
+<form method="post" action="/resellers/revoke">
+<input type="hidden" name="csrf" value="{csrf}"><button name="id" value="{row['id']}">Thu hồi</button></form>"""
+        items.append(
+            f"<tr><td>{row['id']}</td><td>{escape(row['label'][:120])}</td>"
+            f"<td>{status}</td><td>{row['uses']}</td><td>{actions}</td></tr>"
+        )
+    key_notice = (
+        '<p role="status">Khóa mới chỉ hiển thị trong lần này. Hãy lưu ở nơi an toàn: '
+        f"<code>{escape(revealed)}</code></p>" if revealed else ""
+    )
+    return f"""<h2>Quản lý khóa API đại lý</h2>
+{key_notice}
+<p>Khóa chỉ hiện một lần khi tạo hoặc xoay. Bảng không hiển thị token hay hash.</p>
+<form method="post" action="/resellers/issue">
+<input type="hidden" name="csrf" value="{csrf}">
+<label>Tên đại lý <input name="label" maxlength="120" required></label>
+<button>Cấp khóa</button></form>
+<table><thead><tr><th>ID</th><th>Đại lý</th><th>Trạng thái</th><th>Lượt trong phút hiện tại</th>
+<th>Thao tác</th></tr></thead><tbody>{''.join(items)}</tbody></table>"""
+
+
+def record_reseller_action(shop, action, key_id):
+    with closing(shop.connect()) as db, db:
+        db.execute("""
+            INSERT INTO admin_actions(actor,action,target,value) VALUES (0,?,?,NULL)
+        """, (action, key_id))
+
+
 def report_table(title, columns, rows, empty):
     headers = "".join(f'<th scope="col">{escape(column)}</th>' for column in columns)
     body = "".join(
@@ -175,6 +253,17 @@ def audit_sections(db, tables):
         sections.append(report_table(
             "Thay đổi danh mục giả lập", ("Sản phẩm", "Thao tác", "Giá vốn", "Tồn kho", "Thời điểm UTC"),
             rows, "Chưa có thay đổi danh mục.",
+        ))
+    if "product_details_audit" in tables:
+        rows = db.execute("""
+            SELECT catalog,product_key,description_length,duration_length,
+                   warranty_policy_length,changed_at
+            FROM product_details_audit ORDER BY id DESC LIMIT 25
+        """)
+        sections.append(report_table(
+            "Thay đổi thông tin sản phẩm", ("Danh mục", "Mã sản phẩm", "Mô tả (ký tự)",
+                                            "Thời hạn (ký tự)", "Bảo hành (ký tự)", "Thời điểm UTC"),
+            rows, "Chưa có thay đổi thông tin sản phẩm.",
         ))
     if "delivery_review_log" in tables:
         rows = db.execute("""
@@ -231,7 +320,45 @@ def gross_contribution_section(db, tables):
     )
 
 
-def operations(shop, mode):
+def delivery_review_section(shop, csrf, *, enabled):
+    with closing(shop.connect()) as db:
+        tables = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        if "stars_jobs" not in tables:
+            return ""
+        rows = db.execute("""
+            SELECT j.order_id,o.owner,j.state FROM stars_jobs j
+            JOIN orders o ON o.id=j.order_id
+            WHERE j.state IN ('NEEDS_REVIEW','SENDING') ORDER BY o.rowid LIMIT 25
+        """).fetchall()
+    if not rows:
+        return "<h2>Đối soát gửi Telegram</h2><p>Không có lượt gửi cần đối soát.</p>"
+    items = []
+    for row in rows:
+        order, owner, state = row
+        if state == "SENDING":
+            action = "Đang gửi hoặc tiến trình dừng giữa chừng. Dừng worker; xử lý bằng review_delivery.py sau khi đối chiếu."
+        elif enabled:
+            action = f"""<form method="post" action="/delivery-review">
+<input type="hidden" name="csrf" value="{csrf}">
+<input type="hidden" name="order" value="{escape(order)}">
+<label>Kết quả <select name="action"><option value="confirm-sent">Đã giao</option>
+<option value="retry">Đã xác minh chưa giao, thử lại</option></select></label>
+<label>Ghi chú đối soát <input name="evidence" maxlength="200" required></label>
+<button>Lưu kết quả</button></form>"""
+        else:
+            action = "Cần cấu hình khóa giao hàng phù hợp để cập nhật."
+        items.append(
+            f"<tr><td>{escape(order)}</td><td>{owner}</td><td>{state}</td><td>{action}</td></tr>"
+        )
+    warning = ("Dừng worker trước khi đối soát. Chỉ chọn thử lại sau khi xác nhận khách chưa nhận tin; "
+               "chọn Đã giao nếu tin đã tới. Ghi mã đối chiếu ngắn, không ghi nội dung giao hàng.")
+    return (f"<h2>Đối soát gửi Telegram</h2><p>{warning}</p>"
+            "<table><thead><tr><th>Đơn</th><th>Khách</th><th>Trạng thái</th><th>Kết quả</th></tr></thead>"
+            f"<tbody>{''.join(items)}</tbody></table>")
+
+
+def operations(shop, mode, *, csrf="", delivery_review_enabled=False):
     with closing(shop.connect()) as db:
         db.execute("BEGIN")
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -285,13 +412,18 @@ def operations(shop, mode):
                                          "Không có tác vụ cần đối soát hoặc đang xử lý."))
         sections.append(gross_contribution_section(db, tables))
         sections.append(audit_sections(db, tables))
+    sections.append(delivery_review_section(shop, csrf, enabled=delivery_review_enabled))
+    if "supplier_jobs" in tables:
+        sections.append("<p>Đơn nhà cung cấp cần đối soát chỉ được tra cứu theo mã đã biết; "
+                        "endpoint hiện có không trả dữ liệu giao nên dashboard không tự hoàn tất đơn.</p>")
     return admin_page("Vận hành", f'<p>Chế độ {escape(mode)}</p>' + "".join(sections))
 
 
 def admin_page(title, contents):
     navigation = "".join(
         f'<a href="{url}"' + (' aria-current="page"' if title == heading else '') + f'>{label}</a>'
-        for url, heading, label in (("/", "Quản trị", "Tổng quan"), ("/operations", "Vận hành", "Vận hành"))
+        for url, heading, label in (("/", "Quản trị", "Tổng quan"), ("/operations", "Vận hành", "Vận hành"),
+                                   ("/resellers", "Đại lý", "API đại lý"))
     )
     return f"""<!doctype html><html lang="vi"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -311,7 +443,7 @@ button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}
 <main><h1>BWD Auto Shop · {title}</h1>{contents}</main></div></html>"""
 
 
-def dashboard(shop, csrf, *, mock_products=False):
+def dashboard(shop, csrf, *, mock_products=False, mode="MOCK"):
     with closing(shop.connect()) as db:
         db.execute("BEGIN")
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -350,10 +482,12 @@ def dashboard(shop, csrf, *, mock_products=False):
     return admin_page("Quản trị", f"""<section>{cards}</section>
 {payments}
 {notifications}
+{reseller_section(shop, csrf)}
 <h2>Đơn hàng gần đây</h2>
 <table><thead><tr><th>Mã đơn</th><th>Sản phẩm</th><th>Số lượng</th><th>Giá trị</th>
 <th>Trạng thái</th></tr></thead><tbody>{order_rows}</tbody></table>
 {inventory_section(shop, csrf) if mock_products else ""}
+{product_details_section(shop, csrf, mode)}
 <h2>Quy tắc giá</h2>
 <form method="post" action="/pricing">
 <input type="hidden" name="csrf" value="{csrf}">
@@ -371,7 +505,18 @@ def handler_for(shop, password, *, mode="MOCK"):
     if not password:
         raise ValueError("Cần cấu hình ADMIN_PASSWORD.")
     CustomerCare(shop)
+    TelegramAdmin(shop, (), mock=mode == "MOCK")  # Creates the shared admin action log.
     products = ProductAdmin(shop) if mode == "MOCK" else None
+    product_details = ProductDetails(shop)
+    resellers = Resellers(shop)
+    key_name = {"STARS_TEST": "STARS_TEST_DELIVERY_KEY",
+                "LIVE_PURCHASE": "LIVE_DELIVERY_KEY"}.get(mode)
+    try:
+        delivery_key = bytes.fromhex(os.getenv(key_name, "")) if key_name else None
+    except ValueError:
+        delivery_key = None
+    if delivery_key is not None and len(delivery_key) != 32:
+        delivery_key = None
     if products is not None:
         Restock(shop)
     expected = b"Basic " + base64.b64encode(("admin:" + password).encode())
@@ -402,23 +547,29 @@ def handler_for(shop, password, *, mode="MOCK"):
         def do_GET(self):
             if self.authorized():
                 if self.path == "/":
-                    self.respond(200, dashboard(shop, csrf, mock_products=products is not None))
+                    self.respond(200, dashboard(shop, csrf, mock_products=products is not None, mode=mode))
                 elif self.path == "/operations":
-                    self.respond(200, operations(shop, mode))
+                    self.respond(200, operations(shop, mode, csrf=csrf,
+                                                 delivery_review_enabled=delivery_key is not None))
+                elif self.path == "/resellers":
+                    self.respond(200, admin_page("Đại lý", reseller_section(shop, csrf)))
                 else:
                     self.respond(404)
 
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in ("/tickets/close", "/pricing", "/products"):
+            reseller_paths = ("/resellers/issue", "/resellers/revoke", "/resellers/rotate")
+            action_paths = ("/delivery-review",)
+            if self.path not in ("/tickets/close", "/pricing", "/products", "/product-details",
+                                 *reseller_paths, *action_paths):
                 self.respond(404)
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 1024:
+                if not 0 < size <= 8192:
                     raise ValueError
-                form = parse_qs(self.rfile.read(size).decode(), max_num_fields=5)
+                form = parse_qs(self.rfile.read(size).decode(), keep_blank_values=True, max_num_fields=6)
                 token, = form["csrf"]
             except (KeyError, ValueError):
                 self.respond(400)
@@ -427,7 +578,89 @@ def handler_for(shop, password, *, mode="MOCK"):
                 self.respond(403)
                 return
             try:
-                if self.path == "/products":
+                if self.path == "/resellers/issue":
+                    label, = form["label"]
+                    label = label.strip()
+                    if not 1 <= len(label) <= 120 or any(ord(character) < 32 for character in label):
+                        raise ValueError
+                    key_id, token = resellers.issue(label)
+                    record_reseller_action(shop, "issue_reseller_key", key_id)
+                    self.respond(200, admin_page("Đại lý", reseller_section(shop, csrf, revealed=token)))
+                    return
+                elif self.path in ("/resellers/revoke", "/resellers/rotate"):
+                    raw_id, = form["id"]
+                    if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 18:
+                        raise ValueError
+                    key_id = int(raw_id)
+                    if not 0 < key_id < 2**63:
+                        raise ValueError
+                    if self.path == "/resellers/revoke":
+                        changed = resellers.revoke(key_id)
+                        action = "revoke_reseller_key"
+                        token = None
+                    else:
+                        token = resellers.rotate(key_id)
+                        changed = token is not None
+                        action = "rotate_reseller_key"
+                    if not changed:
+                        self.respond(404)
+                        return
+                    record_reseller_action(shop, action, key_id)
+                    self.respond(200, admin_page("Đại lý", reseller_section(shop, csrf, revealed=token)))
+                    return
+                elif self.path == "/delivery-review":
+                    if delivery_key is None or mode not in ("STARS_TEST", "LIVE_PURCHASE"):
+                        self.respond(403)
+                        return
+                    order, = form["order"]
+                    action, = form["action"]
+                    evidence, = form["evidence"]
+                    if (not order or len(order) > 128 or action not in ("confirm-sent", "retry")
+                            or not evidence.strip() or len(evidence) > 200):
+                        raise ValueError
+                    with closing(shop.connect()) as db:
+                        current = db.execute(
+                            "SELECT state FROM stars_jobs WHERE order_id=?", (order,)
+                        ).fetchone()
+                    if current is None or current[0] != "NEEDS_REVIEW":
+                        self.respond(409)
+                        return
+                    from stars import Stars
+
+                    result = Stars(shop, delivery_key).review_delivery(order, action, evidence)
+                    self.respond(200, admin_page(
+                        "Vận hành", f"<p>Đối soát đã lưu: {escape(order)} · {escape(result)}.</p>"
+                        + delivery_review_section(shop, csrf, enabled=True)
+                    ))
+                    return
+                elif self.path == "/product-details":
+                    catalog, = form["catalog"]
+                    expected_catalog = ("CANBOSO" if mode in ("LIVE_READ_ONLY", "LIVE_PURCHASE")
+                                        else "MOCK")
+                    if catalog != expected_catalog:
+                        self.respond(403)
+                        return
+                    product_key, = form["product_key"]
+                    if catalog == "MOCK":
+                        if not product_key.isascii() or not product_key.isdigit():
+                            raise ValueError
+                        exists = any(str(item["id"]) == product_key for item in shop.catalog())
+                    else:
+                        with closing(shop.connect()) as db:
+                            tables = {row[0] for row in db.execute(
+                                "SELECT name FROM sqlite_master WHERE type='table'")}
+                            exists = ("canboso_products" in tables and db.execute(
+                                "SELECT 1 FROM canboso_products WHERE sku=? AND active=1",
+                                (product_key,),
+                            ).fetchone() is not None)
+                    if not exists:
+                        self.respond(404)
+                        return
+                    description, = form["description"]
+                    duration, = form["duration"]
+                    warranty_policy, = form["warranty_policy"]
+                    product_details.set(catalog, product_key, description, duration, warranty_policy)
+                elif self.path == "/products":
                     if products is None:
                         self.respond(403)
                         return

@@ -8,7 +8,9 @@ from pricing import Pricing
 
 class TelegramAdmin:
     commands = {"/admin", "/admin_tickets", "/admin_ticket", "/admin_warranties", "/admin_close",
-                "/admin_products", "/admin_stock", "/admin_markup", "/admin_orders", "/admin_order"}
+                "/admin_products", "/admin_stock", "/admin_markup", "/admin_orders", "/admin_order",
+                "/admin_customers", "/admin_customer", "/admin_resellers", "/admin_subscribers",
+                "/admin_unsubscribe"}
 
     def __init__(self, shop, ids, *, mock=False):
         self.shop = shop
@@ -33,8 +35,53 @@ class TelegramAdmin:
                 stock_menu = "\n/admin_stock <mã> <tồn kho>" if self.mock else ""
                 return ("Quản trị BWD\n/admin_tickets\n/admin_warranties\n/admin_ticket <mã>\n"
                         "/admin_close <mã> [phản hồi cho khách]\n/admin_orders [trang]\n"
-                        "/admin_order <mã đơn>\n/admin_products\n"
+                        "/admin_order <mã đơn>\n/admin_products\n/admin_customers [trang]\n"
+                        "/admin_customer <Telegram ID>\n/admin_resellers [trang]\n"
+                        "/admin_subscribers [trang]\n/admin_unsubscribe <Telegram ID> <mock|canboso> <mã>\n"
                         "/admin_markup <shop|kind|sku> <mục> <điểm cơ bản>" + stock_menu)
+            case ["/admin_customers", *params]:
+                page = self.parse_page(params)
+                if page is None:
+                    return "Dùng /admin_customers <trang>."
+                rows = self.customer_rows(limit=11, offset=(page - 1) * 10)
+                lines = [self.customer_line(row) for row in rows[:10]]
+                if not lines:
+                    return "Chưa có khách hàng trên trang này."
+                if len(rows) > 10:
+                    lines.append(f"/admin_customers {page + 1}")
+                return "\n".join(lines)
+            case ["/admin_customer", customer]:
+                if not self.valid_identifier(customer):
+                    return "Dùng /admin_customer <Telegram ID>."
+                rows = self.customer_rows(owner=int(customer))
+                return self.customer_line(rows[0], detail=True) if rows else "Không tìm thấy khách hàng."
+            case ["/admin_resellers", *params]:
+                page = self.parse_page(params)
+                if page is None:
+                    return "Dùng /admin_resellers <trang>."
+                rows = self.reseller_rows(limit=11, offset=(page - 1) * 10)
+                lines = [self.reseller_line(row) for row in rows[:10]]
+                if not lines:
+                    return "Chưa có khóa đại lý trên trang này."
+                if len(rows) > 10:
+                    lines.append(f"/admin_resellers {page + 1}")
+                return "\n".join(lines)
+            case ["/admin_subscribers", *params]:
+                page = self.parse_page(params)
+                if page is None:
+                    return "Dùng /admin_subscribers <trang>."
+                rows = self.subscriber_rows(limit=11, offset=(page - 1) * 10)
+                lines = [self.subscriber_line(row) for row in rows[:10]]
+                if not lines:
+                    return "Chưa có đăng ký thông báo nhập kho."
+                if len(rows) > 10:
+                    lines.append(f"/admin_subscribers {page + 1}")
+                return "\n".join(lines)
+            case ["/admin_unsubscribe", owner_id, source, product_id]:
+                if (not self.valid_identifier(owner_id) or not self.valid_identifier(product_id)
+                        or source not in ("mock", "canboso")):
+                    return "Dùng /admin_unsubscribe <Telegram ID> <mock|canboso> <mã>."
+                return self.unsubscribe(owner, int(owner_id), source, int(product_id))
             case ["/admin_orders", *params]:
                 if params and (len(params) != 1 or not params[0].isascii() or not params[0].isdigit()
                                or len(params[0]) > 8 or int(params[0]) == 0):
@@ -97,6 +144,111 @@ class TelegramAdmin:
                 return self.change(owner, "set_stock", int(product), quantity)
             case _:
                 return "Dùng /admin để xem các lệnh khả dụng."
+
+    @staticmethod
+    def valid_identifier(value):
+        return (isinstance(value, str) and value.isascii() and value.isdigit()
+                and 0 < len(value) <= 19 and 0 < int(value) < 2**63)
+
+    @classmethod
+    def parse_page(cls, params):
+        if not params:
+            return 1
+        if len(params) != 1 or not cls.valid_identifier(params[0]) or len(params[0]) > 8:
+            return None
+        return int(params[0])
+
+    def customer_rows(self, *, owner=None, limit=1, offset=0):
+        with closing(self.shop.connect()) as db:
+            where = " WHERE c.id=?" if owner is not None else ""
+            parameters = (owner,) if owner is not None else (limit, offset)
+            sql = ("SELECT c.id,c.joined_at,COUNT(DISTINCT o.id) AS orders,"
+                   "(SELECT COUNT(*) FROM tickets t WHERE t.owner=c.id AND t.status='OPEN') AS open_tickets "
+                   "FROM customers c LEFT JOIN orders o ON o.owner=c.id" + where +
+                   " GROUP BY c.id,c.joined_at ORDER BY c.joined_at DESC,c.id DESC")
+            if owner is not None:
+                sql += " LIMIT 1"
+            else:
+                sql += " LIMIT ? OFFSET ?"
+            return db.execute(sql, parameters).fetchall()
+
+    @staticmethod
+    def customer_line(row, detail=False):
+        line = (f"Khách {row['id']} · tham gia {row['joined_at']} · "
+                f"{row['orders']} đơn · {row['open_tickets']} yêu cầu đang mở")
+        return line if detail else f"#{row['id']} · {row['orders']} đơn · {row['open_tickets']} yêu cầu mở"
+
+    def reseller_rows(self, *, limit=1, offset=0):
+        with closing(self.shop.connect()) as db:
+            exists = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reseller_keys'"
+            ).fetchone()
+            if not exists:
+                return []
+            return db.execute(
+                "SELECT id,label,revoked,uses FROM reseller_keys ORDER BY id DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+
+    @staticmethod
+    def reseller_line(row):
+        state = "đã thu hồi" if row["revoked"] else "đang hoạt động"
+        label = row["label"].replace("\n", " ").replace("\r", " ")[:80]
+        return f"Khóa #{row['id']} · {label} · {state} · {row['uses']} lượt trong phút hiện tại"
+
+    def subscriber_rows(self, *, limit=1, offset=0):
+        with closing(self.shop.connect()) as db:
+            tables = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            queries = []
+            if {"restock_subscriptions", "products"} <= tables:
+                queries.append(
+                    "SELECT s.owner AS owner,'mock' AS source,s.product AS product,p.name AS name "
+                    "FROM restock_subscriptions s JOIN products p ON p.id=s.product"
+                )
+            if {"supplier_restock_subscriptions", "canboso_products"} <= tables:
+                queries.append(
+                    "SELECT s.owner AS owner,'CanBoSo' AS source,s.product AS product,p.name AS name "
+                    "FROM supplier_restock_subscriptions s JOIN canboso_products p ON p.id=s.product"
+                )
+            if not queries:
+                return []
+            return db.execute(
+                "SELECT owner,source,product,name FROM (" + " UNION ALL ".join(queries) +
+                ") ORDER BY owner,source,product LIMIT ? OFFSET ?", (limit, offset),
+            ).fetchall()
+
+    def unsubscribe(self, actor, owner, source, product):
+        names = {
+            "mock": ("restock_subscriptions", "restock_inbox", "restock_events"),
+            "canboso": ("supplier_restock_subscriptions", "supplier_restock_inbox",
+                        "supplier_restock_events"),
+        }
+        subscriptions, inbox, events = names[source]
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            tables = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {subscriptions, inbox, events} <= tables:
+                return "Không tìm thấy đăng ký thông báo."
+            result = db.execute(
+                f"DELETE FROM {subscriptions} WHERE owner=? AND product=?", (owner, product)
+            )
+            if result.rowcount != 1:
+                return "Không tìm thấy đăng ký thông báo."
+            db.execute(
+                f"UPDATE {inbox} SET send_state='CANCELED' WHERE owner=? AND send_state='PENDING' "
+                f"AND event IN (SELECT id FROM {events} WHERE product=?)", (owner, product)
+            )
+            db.execute(
+                "INSERT INTO admin_actions(actor,action,target,value) VALUES (?,?,?,?)",
+                (actor, "unsubscribe_" + source, owner, product),
+            )
+            return "Đã hủy đăng ký thông báo nhập kho."
+
+    @staticmethod
+    def subscriber_line(row):
+        return f"Khách {row['owner']} · {row['source']} · #{row['product']} · {row['name'][:80]}"
 
     def order_rows(self, *, order=None, limit=1, offset=0):
         with closing(self.shop.connect()) as db:

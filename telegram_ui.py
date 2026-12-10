@@ -48,6 +48,13 @@ def product_screen(cart, owner, product, *, checkout, mode, locale="vi"):
         + tr(locale, f"Số lượng: {quantity} · Tạm tính: {item.price * quantity:,} {currency}",
              f"Quantity: {quantity} · Estimated total: {item.price * quantity:,} {currency}")
     )
+    if item.description:
+        text += "\n" + tr(locale, f"Mô tả: {item.description}", f"Description: {item.description}")
+    if item.duration:
+        text += "\n" + tr(locale, f"Thời hạn: {item.duration}", f"Duration: {item.duration}")
+    if item.warranty_policy:
+        text += "\n" + tr(locale, f"Bảo hành: {item.warranty_policy}",
+                         f"Warranty: {item.warranty_policy}")
     if not checkout:
         return text + "\n" + tr(locale, "Danh mục chỉ xem.", "This catalog is read-only."), None
     if not item.checkout:
