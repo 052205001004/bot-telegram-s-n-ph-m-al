@@ -143,7 +143,7 @@ def main():
     import json
     from urllib.request import Request, urlopen
 
-    from restock import Restock, restock_reply
+    from restock import Restock, handle_restock_callback, restock_reply
     from care import CustomerCare, customer_reply
     from supplier import CatalogError, fetch_products
     from catalog_snapshot import CatalogSnapshot
@@ -266,6 +266,8 @@ def main():
         ),))
     offset = 0
     allowed = ["message", "pre_checkout_query"] if sandbox else ["message"]
+    if restock is not None:
+        allowed.append("callback_query")
     push_setting = "LIVE_RESTOCK_PUSH" if live_catalog is not None else "MOCK_RESTOCK_PUSH"
     notify = restock.deliver_one if restock and os.getenv(push_setting) == "1" else None
     def refresh_catalog():
@@ -279,6 +281,10 @@ def main():
             for update in call("getUpdates", offset=offset, timeout=2 if sandbox else 25,
                                allowed_updates=allowed):
                 offset = update["update_id"] + 1
+                callback = update.get("callback_query")
+                if callback is not None:
+                    handle_restock_callback(callback, restock, shop, sandbox, mode, call)
+                    continue
                 if sandbox:
                     try:
                         if sandbox.handle(update, call):

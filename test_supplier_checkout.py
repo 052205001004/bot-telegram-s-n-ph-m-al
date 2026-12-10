@@ -104,6 +104,33 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.assertEqual(refunds[0].kwargs["user_id"], 12)
         self.assertEqual(commerce.stars.history(12)[0]["state"], "REFUND_REFUNDED")
 
+    def test_supplier_restock_button_creates_live_invoice_only_in_checkout_mode(self):
+        from unittest.mock import Mock
+        from live_commerce import LiveCommerce
+        from restock import handle_restock_callback
+        from supplier_restock import SupplierRestock
+
+        feed = SupplierRestock(self.stars.shop, checkout=True)
+        feed.subscribe(12, 1)
+        self.catalog.store([SupplierProduct("fixture-sku", "Fixture", 159000, 5, "account")], 100)
+        notification = Mock()
+        self.assertTrue(feed.deliver_one(notification))
+        button = notification.call_args.kwargs["reply_markup"]["inline_keyboard"][0][0]
+
+        buy = Mock(return_value=PurchaseResult("fixture-1", "COMPLETED", (("one", "fixture"),)))
+        commerce = LiveCommerce(self.stars.shop, self.catalog, Mock(), buy, bytes(32), 1000,
+                                clock=lambda: 100)
+        telegram = Mock()
+        query = {
+            "id": "supplier-callback", "from": {"id": 12},
+            "message": {"message_id": 13, "chat": {"type": "private", "id": 12}},
+            "data": button["callback_data"],
+        }
+        handle_restock_callback(query, feed, self.stars.shop, commerce, "LIVE_PURCHASE", telegram)
+        self.assertTrue(any(call.args == ("sendInvoice",) for call in telegram.call_args_list))
+        self.assertFalse(any(call.args == ("refundStarPayment",) for call in telegram.call_args_list))
+        buy.assert_not_called()
+
     def test_price_rules_match_catalog_checkout_and_existing_quote(self):
         event = self.event()
         rules = self.checkout.pricing

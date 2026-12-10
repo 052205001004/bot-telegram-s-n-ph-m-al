@@ -49,6 +49,7 @@ class Restock:
 
     def __init__(self, shop: Shop):
         self.shop = shop
+        self.checkout = getattr(self, "checkout", True)
         migrate(shop.path, self.sql("restock_schema"), (tuple(statements(self.sql(RESTOCK_SCHEMA))),))
         migrate(shop.path, self.sql("restock_delivery"), (tuple(self.sql(stmt) for stmt in (
             """ALTER TABLE restock_inbox ADD COLUMN send_state TEXT NOT NULL DEFAULT 'PENDING'
@@ -89,7 +90,13 @@ class Restock:
                        (job["owner"], job["id"]))
         try:
             locale = self.shop.languages.get(job["owner"])
-            send("sendMessage", chat_id=job["owner"], text=self.format_event(job, locale))
+            message = {"chat_id": job["owner"], "text": self.format_event(job, locale)}
+            if self.checkout:
+                message["reply_markup"] = {"inline_keyboard": [[{
+                    "text": tr(locale, "🛒 Mua ngay", "🛒 Buy now"),
+                    "callback_data": f"restock_buy:{job['product']}",
+                }]]}
+            send("sendMessage", **message)
         except OSError:
             result = "NEEDS_REVIEW"
         else:
@@ -149,3 +156,51 @@ def restock_reply(restock: Restock, owner: int, args: list[str], *, locale="vi")
             return tr(locale, "Không tìm thấy thông báo của bạn.", "Your notification could not be found.")
         case _:
             return None
+
+
+def handle_restock_callback(query, restock, shop, sandbox, mode, call):
+    """Turn a private-chat restock button into one product order or invoice."""
+    from bot_locale import customer_error, customer_invoice
+    from shop import mock_reply
+    from supplier import CatalogError
+
+    query_id = query.get("id")
+    if not isinstance(query_id, str) or not query_id:
+        return True
+    message = query.get("message", {})
+    chat = message.get("chat", {})
+    sender = query.get("from", {})
+    owner = sender.get("id")
+    if (chat.get("type") != "private" or type(owner) is not int or chat.get("id") != owner):
+        call("answerCallbackQuery", callback_query_id=query_id,
+             text="Chỉ khách hàng trong chat riêng có thể dùng nút này.")
+        return True
+
+    locale = shop.languages.get(owner)
+    data = query.get("data", "")
+    prefix = "restock_buy:"
+    product_text = data[len(prefix):] if isinstance(data, str) and data.startswith(prefix) else ""
+    if (not product_text.isascii() or not product_text.isdigit() or len(product_text) > 12
+            or int(product_text or "0") < 1):
+        call("answerCallbackQuery", callback_query_id=query_id,
+             text=tr(locale, "Nút này không hợp lệ hoặc đã hết hạn.", "This button is invalid or expired."))
+        return True
+    if restock is None or not restock.checkout or mode == "LIVE_READ_ONLY":
+        call("answerCallbackQuery", callback_query_id=query_id,
+             text=tr(locale, "Mua hàng đang bị khóa.", "Purchases are disabled."))
+        return True
+
+    product = int(product_text)
+    try:
+        if sandbox:
+            invoice = sandbox.create_invoice(owner, product, 1)
+            call("sendInvoice", **customer_invoice(invoice, locale))
+            status = tr(locale, "Đã mở hóa đơn Stars.", "Stars invoice opened.")
+        else:
+            answer = mock_reply(shop, owner, ["/buy", str(product), "1"], mode, locale)
+            call("sendMessage", chat_id=owner, text=answer)
+            status = tr(locale, "Đã tạo đơn thử.", "Test order created.")
+    except (ValueError, CatalogError) as error:
+        status = customer_error(error, locale)
+    call("answerCallbackQuery", callback_query_id=query_id, text=status[:200])
+    return True

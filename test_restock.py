@@ -67,6 +67,39 @@ class RestockTests(unittest.TestCase):
         self.assertFalse(Restock(Shop(self.shop.path)).deliver_one(send))
         self.assertEqual(send.call_count, 1)
         self.assertEqual(send.call_args.kwargs["chat_id"], 1)
+        self.assertEqual(send.call_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"],
+                         "restock_buy:1")
+
+    def test_private_restock_button_creates_one_mock_order(self):
+        from unittest.mock import Mock
+        from restock import handle_restock_callback
+
+        owner = 17
+        self.shop.languages.set(owner, "en")
+        self.restock.subscribe(owner, 1)
+        self.stock(21)
+        notification = Mock()
+        self.restock.deliver_one(notification)
+        button = notification.call_args.kwargs["reply_markup"]["inline_keyboard"][0][0]
+        self.assertEqual(button["text"], "🛒 Buy now")
+
+        send = Mock()
+        query = {
+            "id": "callback-1", "from": {"id": owner},
+            "message": {"message_id": 12, "chat": {"type": "private", "id": owner}},
+            "data": button["callback_data"],
+        }
+        self.assertTrue(handle_restock_callback(query, self.restock, self.shop, None, "MOCK", send))
+        self.assertIn("Test order", next(call.kwargs["text"] for call in send.call_args_list
+                                          if call.args == ("sendMessage",)))
+        self.assertTrue(any(call.args == ("answerCallbackQuery",) for call in send.call_args_list))
+        self.assertEqual(len(self.shop.orders(owner)), 1)
+
+        forged = dict(query, id="callback-2", message={
+            "chat": {"type": "group", "id": -100},
+        })
+        handle_restock_callback(forged, self.restock, self.shop, None, "MOCK", send)
+        self.assertEqual(len(self.shop.orders(owner)), 1)
 
     def test_push_timeout_requires_review(self):
         from unittest.mock import Mock
