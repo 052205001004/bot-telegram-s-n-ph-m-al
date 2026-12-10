@@ -39,3 +39,9 @@ Dashboard local có biểu mẫu Quy tắc giá dùng cùng dữ liệu với bo
 Thông báo gửi chủ động cho hàng mock mặc định tắt. Khi dùng bot thử nghiệm riêng, `MOCK_RESTOCK_PUSH=1` cho phép worker gửi thông báo đến khách đã đăng ký qua /subscribe. Nếu hủy đăng ký trước khi worker lấy thông báo, lượt gửi bị hủy. Timeout chuyển sang đối soát và không tự gửi lại.
 
 Danh mục CanBoSo có ID sản phẩm để dùng với /subscribe. Inbox nhập hàng dùng được trong chế độ đọc và mua. Đặt `LIVE_RESTOCK_PUSH=1` nếu muốn gửi thông báo tới người đã đăng ký; mặc định chỉ hiện trong inbox.
+
+## Sao lưu và khôi phục SQLite
+- Sao lưu: `./scripts/backup.ps1 -Source shop.sqlite -Destination bwd-backup.sqlite`. Trên Unix dùng `sh scripts/backup.sh shop.sqlite bwd-backup.sqlite`.
+- Khôi phục thử sang tệp mới: `./scripts/backup.ps1 -Source bwd-backup.sqlite -Destination bwd-restored.sqlite`. Xác minh đơn và cấu hình trước khi chuyển SHOP_DB hoặc LIVE_SHOP_DB. Dừng tiến trình trước khi đổi đường dẫn DB.
+- Bản sao được kiểm tra tính toàn vẹn và khóa ngoại. Tệp đã tồn tại không bị ghi đè. Thư mục đích cần hỗ trợ hard link, ví dụ NTFS. Giữ bản sao và khóa mã hóa live ở nơi có quyền truy cập phù hợp.
+- Script khởi động local: `./scripts/start.ps1` hoặc `sh scripts/start.sh`, sau khi đặt các biến môi trường cần dùng.
