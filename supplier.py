@@ -42,6 +42,14 @@ def automatic_purchase_supported(kind, promotions_json, purchase_requirements_js
         return False
     if kind == "account":
         return purchase_requirements_json == "{}"
+    if kind == "upgrade_account":
+        try:
+            requirements = json.loads(purchase_requirements_json)
+        except (TypeError, ValueError):
+            return False
+        # The public Buyer API contract documents customer_email as the
+        # single-account substitute for customer_accounts. Keep this narrow.
+        return isinstance(requirements, dict) and requirements == {"customerAccounts": True}
     if kind != "slot":
         return False
     try:

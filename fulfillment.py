@@ -121,8 +121,10 @@ class Fulfillment:
                                     "AND name='supplier_quotes'").fetchone() is not None
             quote_join = "LEFT JOIN supplier_quotes q ON q.order_id=s.order_id" if has_quotes else ""
             quote_cost = "q.cost" if has_quotes else "NULL"
+            quote_kind = "q.kind" if has_quotes else "NULL"
             job = db.execute(
-                "SELECT s.order_id, s.sku, s.purchase_inputs, o.qty, " + quote_cost + " AS quoted_cost FROM supplier_jobs s "
+                "SELECT s.order_id, s.sku, s.purchase_inputs, o.qty, " + quote_cost + " AS quoted_cost, "
+                + quote_kind + " AS product_type FROM supplier_jobs s "
                 "JOIN stars_jobs j ON j.order_id=s.order_id JOIN orders o ON o.id=s.order_id "
                 + quote_join + " WHERE s.state='WAITING_PAYMENT' AND j.state='QUEUED' "
                 "AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=s.order_id) "
@@ -166,7 +168,10 @@ class Fulfillment:
                     self.stars.open(order, job["purchase_inputs"]),
                 )
                 result = buy(job["sku"], job["qty"], order,
-                             purchase_inputs=purchase_inputs, product_type="slot")
+                             purchase_inputs=purchase_inputs,
+                             product_type=(job["product_type"]
+                                           if job["product_type"] in ("slot", "upgrade_account")
+                                           else "slot"))
             else:
                 result = buy(job["sku"], job["qty"], order)
             code = result.order_code
@@ -182,6 +187,9 @@ class Fulfillment:
                   and purchase_inputs and purchase_inputs.get("customer_email")):
                 body = (f"Đơn BWD {order}\nNhà cung cấp xác nhận đã gửi lời mời đến "
                         f"{purchase_inputs['customer_email']}. Kiểm tra hộp thư và thư rác.")
+            elif (result.state == "COMPLETED"
+                  and getattr(result, "fulfillment_status", None) == "upgraded"):
+                body = f"Đơn BWD {order}\nNhà cung cấp xác nhận đã hoàn tất nâng cấp tài khoản."
         except (PurchaseNeedsReview, ValueError, TypeError, KeyError):
             pass
 
@@ -259,9 +267,14 @@ class Fulfillment:
 
     def reconcile(self, order, lookup):
         with closing(self.shop.connect()) as db:
+            has_quotes = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                    "AND name='supplier_quotes'").fetchone() is not None
+            quote_join = "LEFT JOIN supplier_quotes q ON q.order_id=s.order_id" if has_quotes else ""
+            quote_kind = "q.kind" if has_quotes else "NULL"
             job = db.execute(
-                "SELECT s.supplier_order,s.purchase_inputs,o.qty FROM supplier_jobs s "
-                "JOIN orders o ON o.id=s.order_id WHERE s.order_id=? AND s.state='NEEDS_REVIEW'",
+                "SELECT s.supplier_order,s.purchase_inputs,o.qty," + quote_kind + " AS product_type "
+                "FROM supplier_jobs s JOIN orders o ON o.id=s.order_id " + quote_join +
+                " WHERE s.order_id=? AND s.state='NEEDS_REVIEW'",
                 (order,),
             ).fetchone()
         if job is None or not job["supplier_order"]:
@@ -270,8 +283,9 @@ class Fulfillment:
         if (observation.code.casefold() != job["supplier_order"].casefold()
                 or observation.quantity != job["qty"]):
             raise ValueError("Thông tin đối soát không khớp đơn.")
+        product_type = job["product_type"]
         slot_inputs = None
-        if job["purchase_inputs"] is not None:
+        if job["purchase_inputs"] is not None and product_type != "upgrade_account":
             try:
                 slot_inputs = json.loads(self.stars.open(order, job["purchase_inputs"]))
             except (TypeError, ValueError, KeyError):
@@ -300,6 +314,17 @@ class Fulfillment:
                     email = slot_inputs["customer_email"]
                     body = (f"Đơn BWD {order}\nNhà cung cấp xác nhận đã hoàn tất và gửi lời mời đến "
                             f"{email}. Kiểm tra hộp thư và thư rác.")
+                    queued = db.execute(
+                        "UPDATE stars_jobs SET state='READY',body=?,encrypted=1 "
+                        "WHERE order_id=? AND state IN ('QUEUED','NEEDS_REVIEW') AND body IS NULL "
+                        "AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=stars_jobs.order_id)",
+                        (self.stars.seal(order, body), order),
+                    )
+                    if queued.rowcount == 1:
+                        db.execute("UPDATE supplier_jobs SET state='READY',review_reason=NULL "
+                                   "WHERE order_id=? AND state='NEEDS_REVIEW'", (order,))
+                elif product_type == "upgrade_account" and observation.delivered_at is not None:
+                    body = f"Đơn BWD {order}\nNhà cung cấp xác nhận đã hoàn tất nâng cấp tài khoản."
                     queued = db.execute(
                         "UPDATE stars_jobs SET state='READY',body=?,encrypted=1 "
                         "WHERE order_id=? AND state IN ('QUEUED','NEEDS_REVIEW') AND body IS NULL "

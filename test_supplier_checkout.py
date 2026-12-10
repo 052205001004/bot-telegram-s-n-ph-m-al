@@ -8,7 +8,7 @@ from unittest.mock import Mock
 from catalog_snapshot import CatalogSnapshot
 from fulfillment import Fulfillment
 from purchase import PurchaseResult
-from shop import Shop
+from shop import Shop, parse_live_buy_command
 from stars import Stars
 from supplier import SupplierProduct
 from supplier_checkout import SupplierCheckout
@@ -99,6 +99,93 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.assertTrue(self.stars.deliver_one(delivered))
         self.assertEqual(delivered.call_args.kwargs["chat_id"], 12)
         self.assertIn(email, delivered.call_args.kwargs["text"])
+
+    def test_upgrade_email_only_checkout_is_encrypted_idempotent_and_delivered_generically(self):
+        email = "buyer@example.com"
+        self.catalog.store([SupplierProduct(
+            "upgrade-sku", "Upgrade", 159000, 4, "upgrade_account", "[]",
+            '{"customerAccounts":true}',
+        )], 100)
+        product_id = self.catalog.read()[1][0]["id"]
+        inputs = {"customer_email": email}
+        invoice = self.checkout.quote(12, product_id, 1, idempotency_key="upgrade-order-001",
+                                      purchase_inputs=inputs)
+        with closing(self.checkout.shop.connect()) as db:
+            saved = db.execute("SELECT purchase_inputs FROM supplier_jobs").fetchone()[0]
+        self.assertIsInstance(saved, bytes)
+        self.assertNotIn(email.encode(), saved)
+        resumed = self.checkout.quote(12, product_id, 1, idempotency_key="upgrade-order-001",
+                                      purchase_inputs=inputs)
+        self.assertEqual(invoice["payload"], resumed["payload"])
+        with self.assertRaises(ValueError):
+            self.checkout.quote(12, product_id, 2, purchase_inputs=inputs)
+        with self.assertRaises(ValueError):
+            self.checkout.quote(12, product_id, 1,
+                                purchase_inputs={"customer_email": email, "password": "secret"})
+        self.assertEqual(self.parse_live_command(["/buy", str(product_id), "1", email]),
+                         (product_id, 1, inputs))
+        for command in (["/buy", str(product_id), "2", email],
+                        ["/buy", str(product_id), "1", email, "password"]):
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                parse_live_buy_command(command, self.catalog.read()[1])
+
+        event = dict(currency="XTR", total_amount=invoice["prices"][0]["amount"],
+                     invoice_payload=invoice["payload"], id="upgrade-query",
+                     telegram_payment_charge_id="upgrade-charge")
+        self.assertTrue(self.checkout.precheckout(12, event))
+        order = self.stars.paid(12, event)
+        buy = Mock(return_value=PurchaseResult(
+            "UPGRADE42", "COMPLETED", (), Decimal("159000"), "VND", Decimal("841000"), "upgraded",
+        ))
+        self.assertEqual(self.fulfillment.process_one(
+            buy, balance_book=self.checkout.balance, purchase_guard=self.checkout.purchase_guard,
+        ), "READY")
+        buy.assert_called_once_with("upgrade-sku", 1, order,
+                                    purchase_inputs=inputs, product_type="upgrade_account")
+        delivered = Mock()
+        self.assertTrue(self.stars.deliver_one(delivered))
+        self.assertEqual(delivered.call_args.kwargs["chat_id"], 12)
+        self.assertNotIn(email, delivered.call_args.kwargs["text"])
+        self.assertEqual(self.fulfillment.process_one(Mock(side_effect=AssertionError("duplicate purchase"))), None)
+
+    def parse_live_command(self, args):
+        return parse_live_buy_command(args, self.catalog.read()[1])
+
+    def test_upgrade_paid_reconciliation_requires_delivery_timestamp_and_never_rebuys(self):
+        from purchase import OrderObservation
+
+        email = "private@example.com"
+        self.catalog.store([SupplierProduct(
+            "upgrade-sku", "Upgrade", 159000, 4, "upgrade_account", "[]",
+            '{"customerAccounts":true}',
+        )], 100)
+        product_id = self.catalog.read()[1][0]["id"]
+        invoice = self.checkout.quote(12, product_id, 1, purchase_inputs={"customer_email": email})
+        event = dict(currency="XTR", total_amount=invoice["prices"][0]["amount"],
+                     invoice_payload=invoice["payload"], id="upgrade-pending-query",
+                     telegram_payment_charge_id="upgrade-pending-charge")
+        self.assertTrue(self.checkout.precheckout(12, event))
+        order = self.stars.paid(12, event)
+        buy = Mock(return_value=PurchaseResult(
+            "UPGRADE-PENDING", "PENDING", (), Decimal("159000"), "VND", Decimal("841000"), "processing",
+        ))
+        self.assertEqual(self.fulfillment.process_one(buy), "NEEDS_REVIEW")
+        self.fulfillment.reconcile(order, Mock(return_value=OrderObservation(
+            "UPGRADE-PENDING", "completed", 1,
+        )))
+        self.assertFalse(self.stars.deliver_one(Mock()))
+        with closing(self.checkout.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT state FROM supplier_jobs WHERE order_id=?", (order,)).fetchone()[0],
+                             "NEEDS_REVIEW")
+        self.fulfillment.reconcile(order, Mock(return_value=OrderObservation(
+            "UPGRADE-PENDING", "completed", 1, "2026-12-11T10:00:00Z",
+        )))
+        send = Mock()
+        self.assertTrue(self.stars.deliver_one(send))
+        self.assertEqual(send.call_args.kwargs["chat_id"], 12)
+        self.assertNotIn(email, send.call_args.kwargs["text"])
+        self.assertIsNone(self.fulfillment.process_one(Mock(side_effect=AssertionError("must not repurchase"))))
+        buy.assert_called_once()
 
     def test_live_worker_reconciles_and_delivers_completed_slot_without_repurchase(self):
         from live_commerce import LiveCommerce

@@ -49,15 +49,25 @@ def _payment(data):
 
 
 def _purchase_inputs(product_id, quantity, purchase_inputs, product_type):
-    """Validate slot-only buyer fields without retaining or logging the email."""
-    if product_type not in ("account", "slot"):
+    """Validate buyer identifiers without accepting account credentials or secrets."""
+    if product_type not in ("account", "slot", "upgrade_account"):
         raise ValueError("Loại sản phẩm CanBoSo không được hỗ trợ.")
     if purchase_inputs is None:
         if product_type != "account" or product_id == "slot_chatgpt_business":
             raise ValueError("Sản phẩm slot cần thông tin người mua.")
         return None
+    if product_type == "upgrade_account":
+        if (type(quantity) is not int or quantity != 1
+                or not isinstance(purchase_inputs, dict)
+                or set(purchase_inputs) != {"customer_email"}):
+            raise ValueError("Nâng cấp tài khoản chỉ nhận một email cho số lượng 1.")
+        email = purchase_inputs.get("customer_email")
+        if (not isinstance(email, str) or len(email.strip()) > 254
+                or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email.strip())):
+            raise ValueError("Email nâng cấp không hợp lệ.")
+        return {"customer_email": email.strip()}
     if product_type != "slot":
-        raise ValueError("Chỉ sản phẩm slot được nhận thông tin người mua.")
+        raise ValueError("Chỉ slot hoặc nâng cấp được nhận email người mua.")
     if not isinstance(purchase_inputs, dict) or set(purchase_inputs) - {"customer_email", "slot_months"}:
         raise ValueError("Thông tin mua slot không hợp lệ.")
     email = purchase_inputs.get("customer_email")
@@ -76,11 +86,12 @@ def _purchase_inputs(product_id, quantity, purchase_inputs, product_type):
 def parse_purchase(data, product_id, quantity, purchase_inputs=None, product_type="account"):
     try:
         is_slot = product_type == "slot"
+        is_upgrade = product_type == "upgrade_account"
         order = data["order"]
         code = order["orderCode"]
         if (data["success"] is not True or not isinstance(code, str)
                 or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", code)
-                or order["productType"] != ("slot" if is_slot else "account")
+                or order["productType"] != ("slot" if is_slot else "upgrade_account" if is_upgrade else "account")
                 or order["productId"] != product_id
                 or type(order["quantity"]) is not int or order["quantity"] != quantity):
             raise ValueError
@@ -114,6 +125,20 @@ def parse_purchase(data, product_id, quantity, purchase_inputs=None, product_typ
                 raise ValueError
             return PurchaseResult(code, "COMPLETED", (), charged_amount, charged_currency,
                                   balance_after, "invited")
+        if is_upgrade:
+            if (type(order.get("finalQuantity")) is not int
+                    or order["finalQuantity"] != 1
+                    or data.get("delivery", {}).get("accounts")):
+                raise ValueError
+            if order["status"] == "paid":
+                if charged_amount is None or charged_currency is None:
+                    raise ValueError
+                return PurchaseResult(code, "PENDING", (), charged_amount, charged_currency,
+                                      balance_after, "processing")
+            if order["status"] != "completed" or charged_amount is None or charged_currency is None:
+                raise ValueError
+            return PurchaseResult(code, "COMPLETED", (), charged_amount, charged_currency,
+                                  balance_after, "upgraded")
         accounts = data["delivery"]["accounts"]
         final = order["finalQuantity"]
         if not isinstance(accounts, list) or type(final) is not int or final < quantity:

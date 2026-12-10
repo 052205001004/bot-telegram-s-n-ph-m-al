@@ -15,11 +15,22 @@ _EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s.]{1,190}(?:\.[^@\s.]{1,63})+")
 
 
 def validate_purchase_inputs(sku, kind, requirements_json, quantity, purchase_inputs):
-    """Validate only the email/duration fields documented for Buyer API slots."""
+    """Validate only the documented Buyer API email/duration inputs."""
     if kind == "account":
         if purchase_inputs:
             raise ValueError("Sản phẩm này không nhận thông tin slot.")
         return None
+    if kind == "upgrade_account":
+        if not automatic_purchase_supported(kind, "[]", requirements_json) or quantity != 1:
+            raise ValueError("Nâng cấp tài khoản chỉ hỗ trợ một email mỗi đơn.")
+        if not isinstance(purchase_inputs, dict) or set(purchase_inputs) != {"customer_email"}:
+            raise ValueError("Cần đúng một email cho đơn nâng cấp tài khoản.")
+        email = purchase_inputs.get("customer_email")
+        if (not isinstance(email, str) or len(email) > 254 or not _EMAIL.fullmatch(email)
+                or email.rsplit("@", 1)[-1].startswith("-")
+                or email.rsplit("@", 1)[-1].endswith("-")):
+            raise ValueError("Email nâng cấp không hợp lệ.")
+        return {"customer_email": email}
     if kind != "slot" or not automatic_purchase_supported(kind, "[]", requirements_json):
         raise ValueError("Sản phẩm này chưa hỗ trợ mua tự động.")
     if quantity != 1:

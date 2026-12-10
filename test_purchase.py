@@ -130,6 +130,41 @@ class PurchaseTests(unittest.TestCase):
         self.assertEqual(result.fulfillment_status, "waiting_seller")
         self.assertEqual(result.order_code, "ORDER_SLOT_2")
 
+    def test_upgrade_account_uses_single_email_without_account_credentials(self):
+        upgrade = {
+            "success": True,
+            "order": {
+                "orderCode": "ORDER_UPGRADE_1", "status": "completed", "productId": "upgrade-sku",
+                "productType": "upgrade_account", "quantity": 1, "bonusQuantity": 0, "finalQuantity": 1,
+            },
+            "payment": {"amount": 159000, "currency": "VND", "balance": 841000},
+        }
+        self.opener.open.return_value = io.BytesIO(json.dumps(upgrade).encode())
+        email = "buyer@example.com"
+        result = CanBoSoPurchase("fixture", enabled=True, opener=self.opener).buy(
+            "upgrade-sku", 1, "upgrade-operation-1", purchase_inputs={"customer_email": email},
+            product_type="upgrade_account",
+        )
+        body = json.loads(self.opener.open.call_args.args[0].data)
+        self.assertEqual(body["customer_email"], email)
+        self.assertNotIn("customer_accounts", body)
+        self.assertEqual(result.state, "COMPLETED")
+        self.assertEqual(result.fulfillment_status, "upgraded")
+        self.assertEqual(result.accounts, ())
+        self.assertNotIn(email, repr(result))
+
+    def test_upgrade_account_rejects_multiple_accounts_and_secret_fields_before_network(self):
+        client = CanBoSoPurchase("fixture", enabled=True, opener=self.opener)
+        with self.assertRaises(ValueError):
+            client.buy("upgrade-sku", 2, "upgrade-operation-2",
+                       purchase_inputs={"customer_email": "buyer@example.com"},
+                       product_type="upgrade_account")
+        with self.assertRaises(ValueError):
+            client.buy("upgrade-sku", 1, "upgrade-operation-3",
+                       purchase_inputs={"customer_accounts": ["buyer@example.com"]},
+                       product_type="upgrade_account")
+        self.opener.open.assert_not_called()
+
     def test_slot_inputs_and_response_fail_closed_before_or_after_request(self):
         client = CanBoSoPurchase("fixture", enabled=True, opener=self.opener)
         invalid = (

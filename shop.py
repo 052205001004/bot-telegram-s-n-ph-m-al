@@ -580,13 +580,53 @@ class Shop:
             ).fetchall()
 
 
+def parse_live_buy_command(args, products):
+    """Parse only the documented email/duration supplier purchase command shape."""
+    if not isinstance(args, list) or not args or args[0] != "/buy" or len(args) < 3:
+        raise ValueError("Dùng /buy <mã> <số lượng> [email] [thời hạn].")
+    try:
+        product_id, quantity = int(args[1]), int(args[2])
+    except (TypeError, ValueError):
+        raise ValueError("Mã sản phẩm hoặc số lượng không hợp lệ.") from None
+    if not 1 <= quantity <= 99:
+        raise ValueError("Số lượng phải từ 1 đến 99.")
+    product = next((row for row in products if row["id"] == product_id), None)
+    if product is None:
+        raise ValueError("Không tìm thấy sản phẩm trong danh mục hiện tại.")
+    kind, sku = product["kind"], product["sku"]
+    inputs = None
+    if kind in ("slot", "upgrade_account"):
+        # Command tokens include /buy, product ID, quantity and email. A slot
+        # with a fixed supplier duration takes no fifth token; the special slot
+        # takes the month value as a fifth token.
+        expected_length = 5 if sku == "slot_chatgpt_business" and kind == "slot" else 4
+        if len(args) != expected_length:
+            raise ValueError("Cần đúng email và thời hạn được danh mục cho phép.")
+        inputs = {"customer_email": args[3]}
+        if expected_length == 5:
+            try:
+                inputs["slot_months"] = int(args[4])
+            except (TypeError, ValueError):
+                raise ValueError("Thời hạn slot không hợp lệ.") from None
+    elif kind == "account":
+        if len(args) != 3:
+            raise ValueError("Sản phẩm này không nhận thông tin người mua.")
+    else:
+        raise ValueError("Loại sản phẩm chưa hỗ trợ mua tự động.")
+    from supplier_checkout import validate_purchase_inputs
+    normalized = validate_purchase_inputs(
+        sku, kind, product["purchase_requirements_json"], quantity, inputs,
+    )
+    return product_id, quantity, normalized
+
+
 def main():
     import json
     from urllib.request import Request, urlopen
 
     from restock import Restock, handle_restock_callback, restock_reply
     from care import CustomerCare, customer_reply
-    from supplier import CatalogError, fetch_products
+    from supplier import CatalogError, fetch_products, automatic_purchase_supported
     from catalog_snapshot import CatalogSnapshot
     from background import background
     from telegram_admin import TelegramAdmin
@@ -731,7 +771,8 @@ def main():
                 if row["id"] == product_id:
                     metadata = product_details.get("CANBOSO", row["sku"]) or {}
                     checkout_command = ""
-                    if row["kind"] == "slot":
+                    if row["kind"] in ("slot", "upgrade_account") and automatic_purchase_supported(
+                            row["kind"], row["promotions_json"], row["purchase_requirements_json"]):
                         checkout_command = f"/buy {row['id']} 1 <email>"
                         if row["sku"] == "slot_chatgpt_business":
                             try:
@@ -960,6 +1001,22 @@ def main():
                                              refunds=sandbox.refunds if sandbox else None,
                                              payment_call=call, notify_customer=lambda customer, text:
                                              call("sendMessage", chat_id=customer, text=text))
+                    elif mode == "LIVE_PURCHASE" and args and args[0] == "/buy":
+                        if sandbox is None or not isinstance(message.get("message_id"), int):
+                            answer = tr(locale, "Không thể xác định yêu cầu đặt hàng.",
+                                        "Unable to identify this order request.")
+                        else:
+                            _, current_products = live_catalog.read()
+                            product_id, quantity, purchase_inputs = parse_live_buy_command(
+                                args, current_products or [],
+                            )
+                            invoice = sandbox.create_invoice(
+                                owner, product_id, quantity,
+                                idempotency_key=f"telegram-buy:{owner}:{message['message_id']}",
+                                purchase_inputs=purchase_inputs,
+                            )
+                            call("sendInvoice", **customer_invoice(invoice, locale))
+                            continue
                     elif mode == "LIVE_READ_ONLY" and args and args[0] in ("/buy", "/pay"):
                         answer = tr(locale, "Giao dịch đang khóa. Bạn có thể xem danh mục.",
                                     "Purchases are disabled. You can browse the catalog.")

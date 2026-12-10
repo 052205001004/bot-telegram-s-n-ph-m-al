@@ -49,6 +49,18 @@ class CatalogTests(unittest.TestCase):
         del self.item["promotions"]
         with self.assertRaises(CatalogError):
             parse_products(self.payload)
+
+    def test_upgrade_account_metadata_supports_only_the_documented_email_singleton(self):
+        self.item["productType"] = "upgrade_account"
+        self.item["purchaseRequirements"] = {"customerAccounts": True}
+        product, = parse_products(self.payload)
+        self.assertTrue(product.automatic_purchase_supported)
+        self.item["purchaseRequirements"]["quantityFixed"] = 2
+        product, = parse_products(self.payload)
+        self.assertFalse(product.automatic_purchase_supported)
+        self.item["purchaseRequirements"] = {"customerAccounts": True, "password": True}
+        product, = parse_products(self.payload)
+        self.assertFalse(product.automatic_purchase_supported)
         self.item["promotions"] = []
         del self.item["purchaseRequirements"]
         with self.assertRaises(CatalogError):
