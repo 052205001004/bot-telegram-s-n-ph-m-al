@@ -1354,6 +1354,11 @@ ADMIN_EN = {
     "Biên gộp theo tháng UTC và tiền tệ": "Gross margin by UTC month and currency",
     "Biên gộp theo sản phẩm và tiền tệ": "Gross margin by product and currency",
     "Doanh thu, giá vốn và biên gộp từng đơn": "Revenue, supplier cost and gross margin by order",
+    "Chênh lệch giá niêm yết và giá nhập thực tế · VND": "VND list-price spread vs confirmed supplier cost",
+    "Ngày/tháng/sản phẩm": "Day/month/product", "Giá bán niêm yết": "Quoted retail price",
+    "Giá nhập đã xác nhận": "Confirmed supplier cost", "Chênh lệch gộp": "Gross spread",
+    "Chưa có đơn đã thanh toán với giá nhập VND xác nhận.":
+        "No paid orders with a confirmed VND supplier cost.",
     "Phí ghi nhận": "Recorded fees", "Bảo hành ghi nhận": "Recorded warranty costs",
     "Phí thanh toán đã ghi nhận": "Recorded payment fees",
     "Chi phí bảo hành đã ghi nhận": "Recorded warranty costs",
@@ -1362,8 +1367,8 @@ ADMIN_EN = {
         "Enter a positive amount; the ledger records a negative expense. Use an invoice or reconciliation evidence.",
     "Loại khoản chi ": "Expense type ", "Chi phí nhập nhà cung cấp": "Supplier purchase cost",
     "Phí thanh toán": "Payment fee", "Chi phí bảo hành": "Warranty expense",
-    "Giá vốn ước tính trong danh mục không dùng làm chi phí thực tế. Biên gộp chỉ hiện khi từng đơn có doanh thu và giá vốn API cùng tiền tệ. Doanh thu XTR không được quy đổi sang VND hoặc USD. Lợi nhuận ròng không khả dụng khi phí thanh toán và chi phí bảo hành chưa đầy đủ.":
-        "Catalog estimates are not actual costs. Gross margin appears only when each order has revenue and API cost in the same currency. XTR revenue is not converted to VND or USD. Net profit is unavailable while payment fees and warranty costs are incomplete.",
+    "Giá vốn ước tính trong danh mục không dùng làm chi phí thực tế. Biên gộp chỉ hiện khi từng đơn có doanh thu và giá vốn API cùng tiền tệ. Doanh thu XTR không được quy đổi sang VND hoặc USD. Chênh lệch giá niêm yết VND dùng tổng bán đã chụp trừ giá nhập API VND đã xác nhận; đây là chỉ số giá niêm yết, không quy đổi doanh thu XTR và chưa trừ phí. Lợi nhuận ròng không khả dụng khi phí thanh toán và chi phí bảo hành chưa đầy đủ.":
+        "Catalog estimates are not actual costs. Gross margin appears only when an order's revenue and API cost use the same currency. XTR revenue is not converted to VND or USD. The VND list-price spread uses the saved retail total minus confirmed VND API cost; it is a list-price indicator, does not convert XTR revenue, and excludes fees. Net profit is unavailable while payment fees and warranty costs are incomplete.",
 }
 
 
@@ -1585,15 +1590,60 @@ def gross_contribution_section(db, tables):
                                ("Đơn BWD", "Sản phẩm", "Tiền tệ doanh thu", "Doanh thu", "Giá vốn API", "Biên gộp",
                                 "Phí thanh toán đã ghi nhận", "Chi phí bảo hành đã ghi nhận"),
                                order_rows, "Chưa có doanh thu.")
+    # A Telegram Stars receipt is denominated in XTR, while the customer-facing
+    # catalog quote and CanBoSo supplier charge are denominated in VND. Keep the
+    # strict same-currency realized-revenue report above, and separately expose
+    # the VND list-price spread when the order and supplier charge are known.
+    spread_orders = []
+    if "supplier_purchase_charges" in tables:
+        payment_checks = []
+        if "mock_payments" in tables:
+            payment_checks.append("EXISTS (SELECT 1 FROM mock_payments m WHERE m.order_id=o.id)")
+        if "stars_invoices" in tables:
+            payment_checks.append("EXISTS (SELECT 1 FROM stars_invoices i WHERE i.order_id=o.id AND i.charge_id IS NOT NULL)")
+        if payment_checks:
+            refunded_check = ("NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=o.id AND r.state='REFUNDED')"
+                              if "stars_refunds" in tables else "1")
+            spread_orders = [dict(row) for row in db.execute(
+                "SELECT o.id AS order_id,p.name AS product,s.sku AS sku,substr(o.created_at,1,10) AS day,"
+                "substr(o.created_at,1,7) AS month,o.total AS retail,c.amount AS cost "
+                "FROM orders o JOIN products p ON p.id=o.product "
+                "JOIN supplier_jobs s ON s.order_id=o.id "
+                "JOIN supplier_purchase_charges c ON c.order_id=o.id "
+                "WHERE c.currency='VND' AND (" + " OR ".join(payment_checks) + ") AND " + refunded_check
+            )]
+
+    def spread_rows(group_key):
+        grouped = {}
+        for sale in spread_orders:
+            item = grouped.setdefault(group_key(sale), {"orders": 0, "retail": 0, "cost": Decimal(0), "spread": Decimal(0)})
+            retail_amount, cost_amount = int(sale["retail"]), Decimal(sale["cost"])
+            item["orders"] += 1
+            item["retail"] += retail_amount
+            item["cost"] += cost_amount
+            item["spread"] += Decimal(retail_amount) - cost_amount
+        return [(key, value) for key, value in sorted(grouped.items(), key=lambda item: str(item[0]), reverse=True)]
+
+    spread_daily = spread_rows(lambda sale: sale["day"])
+    spread_monthly = spread_rows(lambda sale: sale["month"])
+    spread_product = spread_rows(lambda sale: f"{sale['sku']} · {sale['product']}")
+    spread_table = report_table(
+        "Chênh lệch giá niêm yết và giá nhập thực tế · VND",
+        ("Ngày/tháng/sản phẩm", "Đơn", "Giá bán niêm yết", "Giá nhập đã xác nhận", "Chênh lệch gộp"),
+        [(key, value["orders"], f"{value['retail']:,}", f"{value['cost']:,}", f"{value['spread']:,}")
+         for key, value in spread_daily[:30] + spread_monthly[:24] + spread_product[:50]],
+        "Chưa có đơn đã thanh toán với giá nhập VND xác nhận.",
+    )
     extras = report_table(
         "Khoản tài chính riêng, chưa quy đổi",
         ("Hoàn Stars", "Chi phí nhà cung cấp nhập thủ công", "Chi phí bảo hành", "Phí thanh toán", "Lợi nhuận ròng"),
         [(refund_text, manual_expenses, warranty_expenses, payment_fees, "Unavailable")],
         "Chưa có khoản tài chính.",
     )
-    return (table + daily_table + monthly_table + product_table + order_table + extras
+    return (table + daily_table + monthly_table + product_table + order_table + spread_table + extras
             + "<p>Giá vốn ước tính trong danh mục không dùng làm chi phí thực tế. Biên gộp chỉ hiện khi từng đơn "
               "có doanh thu và giá vốn API cùng tiền tệ. Doanh thu XTR không được quy đổi sang VND hoặc USD. "
+              "Chênh lệch giá niêm yết VND dùng tổng bán đã chụp trừ giá nhập API VND đã xác nhận; đây là chỉ số giá niêm yết, không quy đổi doanh thu XTR và chưa trừ phí. "
               "Lợi nhuận ròng không khả dụng khi phí thanh toán và chi phí bảo hành chưa đầy đủ.</p>")
 
 

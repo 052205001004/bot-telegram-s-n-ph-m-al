@@ -817,7 +817,7 @@ def main():
                     answer, menu = selection
                     call("sendMessage", chat_id=owner, text=answer, reply_markup=menu)
                     continue
-                if args[0] == "/support" or args == ["/support"]:
+                if args[0] in ("/support", "/paysupport"):
                     panel, markup = support_contact.customer_panel(
                         locale, orders_callback="support:orders",
                         warranty_callback="support:warranty", back_callback="support:back",

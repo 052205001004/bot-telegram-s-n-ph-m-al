@@ -1,5 +1,7 @@
 # CORE_RESELLER_WORKFLOW_READY
 
+> **V9.5 reassessment (2026-12-10):** Do not read the version statement below as proof of the current contract. The current public search index reports Buyer API 2.2.0, while this earlier source/spec snapshot recorded 2.3.0; the interactive Swagger page returned no readable spec text in the V9.5 check. Treat the current version and exact auth/field schemas as unresolved until the embedded spec is readable and compared. HitMeow key/account/wallet linkage remains unverified. See [`reports/CORE_BUSINESS_CODE_AUDIT.md`](../CORE_BUSINESS_CODE_AUDIT.md).
+
 ## Decision
 
 **Not ready for live opening.** The public CanBoSo Buyer API contract is compatible with the endpoints shown in the user's HitMeow Shop screenshot, but this does not establish that a specific API key or balance belongs to the user's HitMeow reseller account. No authenticated request or live transaction was made.

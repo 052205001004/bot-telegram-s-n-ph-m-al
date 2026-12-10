@@ -25,6 +25,8 @@ class CustomerCareTests(unittest.TestCase):
         self.assertIn("Paid: 0 VND · 0 XTR", account)
         self.assertIn("#1", customer_reply(self.care, 1, ["/support", "Cần", "giúp"]))
         self.assertEqual(len(self.care.list(1)), 1)
+        self.assertIn("#2", customer_reply(self.care, 1, ["/paysupport", "Invoice", "question"], locale="en"))
+        self.assertEqual(len(self.care.list(1)), 2)
         self.assertEqual(self.care.list(2), [])
         with self.assertRaises(ValueError):
             self.care.create(1, " ")
@@ -34,6 +36,7 @@ class CustomerCareTests(unittest.TestCase):
         self.assertIn("/catalog", faq)
         self.assertIn("/ticket_reply", faq)
         self.assertIn("MOCK never charges real money", faq)
+        self.assertIn("/paysupport", faq)
         self.assertIn("/faq", customer_reply(self.care, 1, ["/support"], locale="en"))
 
     def test_reseller_self_service_application_and_one_time_key_lifecycle(self):

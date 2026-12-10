@@ -1,0 +1,93 @@
+# CORE_BUSINESS_CODE_AUDIT
+
+Audit scope: BWD Auto Shop V9.5, continuation from the existing main source and V9.1/V9.2/V9.4 records. This is a source and mock audit. No supplier credential was read or sent, no live purchase/payment was made, and no Telegram message was sent to a real customer.
+
+## Result
+
+**Source/mock path: partially ready. Live HitMeow reseller readiness: not verified.** The catalog → quote → verified Telegram Stars payment → durable supplier job → purchase result → encrypted Telegram delivery chain exists and now has a focused end-to-end mock test. Unknown supplier purchase outcomes and Telegram send failures are quarantined for review rather than automatically repeated.
+
+The supplier relationship remains a blocker for live opening. The supplied screenshot shows HitMeow publishing a link to CanBoSo Swagger, while public CanBoSo documentation describes Buyer API endpoints. Neither proves that a particular CanBoSo buyer key reads or spends the user's HitMeow reseller wallet. No authenticated request or direct HitMeow account confirmation was available.
+
+The current web search index reports **Buyer API 2.2.0**; the earlier local report/source audit recorded an embedded **2.3.0** spec. The current Swagger page is dynamic and returned no readable lines when opened in this check. Therefore current version and exact field/auth contract are **unresolved**, not re-certified as 2.3.0. Publicly indexed docs identify base `https://canboso.com` and four Buyer API operations: `GET /api/v2/telegram-buyer/products`, `GET /api/v2/telegram-buyer/balance`, `GET /api/v2/telegram-buyer/orders`, and `POST /api/v2/telegram-buyer/purchase`. See [the public CanBoSo Swagger UI](https://canboso.com/api/swagger/) and the [current indexed operation summary](https://canboso.com/api/swagger/). No Buyer API operation for warranty, replacement, slot provisioning, duration changes, or customer-email changes was visible in that operation list.
+
+## Function-to-source audit
+
+| Requested function | Current source / behavior | Evidence and status |
+|---|---|---|
+| `supplier.fetch_products()` / `supplier.parse_products()` | Fetches and parses the CanBoSo Buyer catalog into bounded product metadata, price, stock, type, promotion and purchase-requirement fields. | `supplier.py`; `test_supplier.py`; mock/parser verified. Exact live auth and current schema version unresolved. |
+| `Pricing.resolve()` | Resolves SKU, category, type, then shop markup; default 1300 bps (13%) with integer rounding. | `pricing.py`; `test_pricing.py`; source/mock verified. 159,000 VND resolves to 179,670 VND. |
+| `SupplierCheckout.quote()` / `.precheckout()` | Requires a fresh catalog snapshot, supported account product with no unsupported promotion/requirements, adequate stock, fresh sufficient VND supplier-balance observation, and a matching invoice before accepting payment. | `supplier_checkout.py`; `test_supplier_checkout.py`; source/mock verified. |
+| `Stars.invoice()` / `.paid()` | Creates XTR invoice payload and records only a matching, pre-checkout-approved successful payment; charge id and sale ledger entry are idempotent. | `stars.py`; `test_stars.py`, `test_supplier_checkout.py`; mock transport verified. |
+| `CanBoSoPurchase.buy()` | Purchase adapter is opt-in and default-locked; validates account response and retains supplier reference/charge/balance facts. Timeout, malformed or ambiguous outcomes require review. | `purchase.py`; `test_purchase.py`; mock HTTP only. Not contract-tested against HitMeow credentials or live CanBoSo. |
+| `Fulfillment.bind()` / `.process_one()` / `.reconcile()` | Pins the paid order to one supplier SKU; claims before purchase; stores confirmed supplier charge separately from catalog estimate; unknown/interrupted outcomes move to review and are not automatically bought again; pending response can be reconciled by supplier order lookup. | `fulfillment.py`; `test_fulfillment.py`, `test_supplier_checkout.py`, new `test_v95_core_business.py`; mock verified. |
+| `Stars.deliver_one()` | Decrypts the stored delivery for that order owner, sends to that owner's Telegram ID, and marks sent; failures/stale sends require operator evidence before a retry. | `stars.py`; `test_stars.py`, new `test_v95_core_business.py`; mock sender verified. No real Telegram send. |
+| `LiveCommerce.work()` | Runs supplier fulfillment with balance/catalog guards, then processes one Telegram delivery. | `live_commerce.py`; `test_supplier_checkout.py` mock Telegram route covers the surrounding flow. No live work loop was enabled. |
+| `Refunds.request()` / `.reconcile_event()` | Automatic Stars refund adapter is for eligible paid-but-not-started orders; confirmed/refunded events are reconciled idempotently. Ordinary after-delivery requests go through owner/admin approval and are not auto-refunded. | `refunds.py`, `refund_approval.py`; `test_refunds.py`, `test_refund_approval.py`, `test_v92_admin_workflows.py`; mock/event tests. |
+| `wallet_reply()` | Customer wallet/history reply is backed by internal, typed customer-credit ledger; owner balance adjustments and compensation use audited/admin workflows. It does not query or change the supplier wallet. | `wallet.py`, `customer_credit.py`, `telegram_admin.py`; `test_wallet.py`, `test_customer_credit.py`, `test_telegram_admin.py`; local/mock verified. |
+| `SupplierHealth.snapshot()` | Reports unknown/fresh/stale/failed refresh status and persists only bounded exception class names. | `supplier_health.py`; `test_supplier_health.py`; offline verified. |
+| `OrderCostSnapshots` | Captures immutable catalog quote cost at order insertion. It is an estimate, not a supplier charge. Confirmed API cost is separately stored in `supplier_purchase_charges`. | `order_costs.py`, `fulfillment.py`; `test_order_costs.py`, `test_fulfillment.py`; offline/mock verified. |
+
+## Supplier contract boundary
+
+| Question | Evidence / conclusion |
+|---|---|
+| Does HitMeow use CanBoSo? | HitMeow screenshot supplied by the user links to CanBoSo Swagger and names buyer products/purchase routes. This is evidence of an advertised integration path, not proof of the account/key relationship or the current runtime contract. **Not independently confirmed.** |
+| Does the supplied HitMeow key spend the owner's HitMeow reseller balance? | **Unverified.** No key was available for an authorized balance read; do not infer shared account identity from the API name. |
+| Base URL and public routes | Public index identifies `https://canboso.com` and the four routes listed above. Exact current authentication placement, headers and per-field schemas are **unresolved** because the current interactive Swagger spec was not readable in this audit. Existing BWD request construction is implementation under test, not proof of supplier contract. |
+| Product price and stock | Buyer `Product` schema and products operation are listed publicly; current index did not expose field details. BWD parser/quote use a VND `price.amount` and `availability.available` shape based on the previously captured spec and local fixtures. Live field contract is not re-certified. |
+| Purchase/order history/balance | Public operation names exist for purchase, order history and current buyer wallet balance. No authenticated call was made. BWD stores supplier references and, when returned in a valid purchase fixture, actual charge/currency/balance-after facts. |
+| Delivery and product variants | The local adapter supports only standard account credential delivery. Product promotions and nonempty purchase requirements are retained and fail closed. Slot, duration, customer email, warranty and replacement automation remain unsupported pending current official schemas and product-specific workflow evidence. |
+| Balance and warning | Owner/manual observation and buyer-key balance observation, freshness, threshold, low-balance warning, checkout gate and post-payment balance update exist. The display is explicitly the configured CanBoSo buyer-key balance until HitMeow linkage is verified. No auto top-up exists. |
+
+## V9.5 core mock acceptance
+
+`test_v95_core_business.py` uses only fixtures and mock adapters. With mock supplier balance 5,000,000 VND, cost 159,000 VND, 13% default markup, successful Stars pre-checkout/payment, and supplier purchase result 159,000 VND / 4,841,000 VND after purchase, it verifies:
+
+- customer invoice and verified payment precede the supplier call;
+- one supplier purchase for the expected SKU/order, actual supplier cost and balance-after persisted;
+- encrypted fulfillment reaches the correct Telegram user and order history becomes `SENT`;
+- repeat worker/delivery calls do not buy or send again;
+- VND quote-spread report is 20,670 VND under the current 13% price (179,670 retail less 159,000 actual cost);
+- an owner-approved post-delivery compensation request is written to the customer credit ledger;
+- insufficient balance, supplier timeout, supplier-success/database-write failure, and Telegram delivery timeout leave the order blocked or needing review instead of issuing an automatic repeat purchase/send.
+
+The prompt's 180,000 VND retail is explicitly a reference value. The current exact 13% rule computes 179,670 VND, so the current source does **not** produce the prompt's 21,000 VND price spread. Stars receipts remain XTR and are not converted into VND by this report. It is a list-price spread estimate only; payment fees, refunds, conversion, operating costs and complete warranty costs are not included. **Net profit remains unavailable.**
+
+## Telegram digital-goods payment requirements
+
+Telegram's current [Bot Payments API guidance](https://core.telegram.org/bots/payments-stars) says digital goods sold inside Telegram apps must use Telegram Stars (`XTR`), supports Stars refunds through `refundStarPayment`, calls for a `/paysupport` route (or equally clear support route), and asks the bot owner to provide clear Terms and Conditions accessible through `/terms` or an equivalent path, accepted before purchase. BWD checkout uses XTR and its existing ordinary refund path calls `refundStarPayment`; V9.5 maps `/paysupport` to the existing owner/support-ticket flow and lists it in the VI/EN FAQ. `COMPENSATION_CREDIT` remains an internal ledger balance, not a checkout payment tender. **A `/terms` surface and recorded pre-purchase acceptance are not present in current source**; the owner must provide the actual terms before live sales, so no terms text was invented in this change.
+
+## Reference source and reuse
+
+The five previously cloned comparison repositories were rechecked by local HEAD and matched the existing audit snapshots; no full re-review was needed and no code was copied:
+
+| Repository | License record | Decision |
+|---|---|---|
+| [odhasu/tgbot](https://github.com/odhasu/tgbot) | No repository license in the existing audit | Do not copy. Its CanBoSo request shapes are not official contract evidence. |
+| [TonThong/BotTelegram](https://github.com/TonThong/BotTelegram) | No repository license in the existing audit | Do not copy. Its payment/provider flow differs. |
+| [paliparsa/nexora-telegram-commerce-bot](https://github.com/paliparsa/nexora-telegram-commerce-bot) | MIT | No portable behavior selected over BWD's current provider/ledger source. |
+| [interlumpen/Telegram-shop](https://github.com/interlumpen/Telegram-shop) | MIT | Comparison only; PostgreSQL/Redis architecture is not needed for this P0 gap. |
+| [ilyarolf/AiogramShopBot](https://github.com/ilyarolf/AiogramShopBot) | MIT | Comparison only; no missing implementation justified a port. |
+
+See [`reports/v9/REFERENCE_COMMERCE.md`](v9/REFERENCE_COMMERCE.md) and [`reports/v9/LICENSE_AUDIT.md`](v9/LICENSE_AUDIT.md) for pinned revisions and prior source observations. No third-party source, assets or dependencies were added.
+
+## Verification and shipping record
+
+| Item | Status |
+|---|---|
+| Focused V9.5 acceptance/payment/support/refund | `.venv\Scripts\python.exe -m unittest test_care test_v95_core_business test_stars test_refunds test_refund_approval`: **44/44 passed** in 4.659 s. Earlier supplier/admin focus: **72/72 passed**. |
+| Full source regression | `.venv\Scripts\python.exe -m unittest discover`: **373/373 passed** in 78.436 s on the final source version. |
+| Static checks | `compileall`, `git diff --check`, and `docker compose config --quiet` passed. Docker Engine was not started or modified. |
+| Independent accounting review | No blocker. Product aggregation uses stable supplier SKU plus product name; report separates quoted VND spread from XTR proceeds. |
+| Commit / fetched remote SHA | Pending final source checkpoint and docs push. |
+| Public API contract test | Not performed; interactive Swagger version/fields could not be read and no authenticated key was available. |
+| Live HitMeow/CanBoSo verification | Not performed. |
+| Commit / fetched remote SHA | Pending final verification and push. |
+
+## Remaining P0/P1 work
+
+- Obtain supplier-side confirmation from HitMeow owner/support that the provided buyer key maps to the intended reseller wallet; confirm current Swagger version/auth and exact product/purchase/order/balance schemas before live enablement.
+- Obtain official schemas and behavior for slot, duration, email, warranty and replacement before implementing those supplier operations. Existing source correctly blocks unsupported metadata.
+- Net profit cannot be computed until Stars-to-VND cash realization, payment fees, refunds and complete warranty/operating cost evidence are defined and recorded.
+- Telegram's Terms and Conditions copy and buyer acceptance flow are still required before live digital-goods sales; see the official [payment guidance](https://core.telegram.org/bots/payments-stars).
+- P1/P2 backlog and the V9.1 fixed denominator are preserved; this audit does not mark proprietary functional parity or live readiness complete.

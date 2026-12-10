@@ -716,7 +716,7 @@ def customer_reply(care, owner, args, *, locale="vi"):
                 f"BWD account #{owner}\nJoined (UTC): {joined}\nOrders placed: {count}\n"
                 f"Paid: {paid_vnd:,} VND · {paid_xtr:,} XTR\nSee /orders or /wallet.",
             )
-        case ["Hỗ", "trợ"] | ["/support"]:
+        case ["Hỗ", "trợ"] | ["/support"] | ["/paysupport"]:
             return tr(locale, "Xem hướng dẫn bằng /faq. Gửi yêu cầu bằng /support <mô tả>; "
                       "xem trạng thái bằng /tickets.",
                       "See /faq for help. Open a ticket with /support <description>; "
@@ -728,6 +728,7 @@ def customer_reply(care, owner, args, *, locale="vi"):
                 "• Mua hàng: /catalog, chọn sản phẩm rồi dùng nút mua hoặc /cart.\n"
                 "• Xem đơn: /orders; xem chi tiết: /order <mã>.\n"
                 "• MOCK không thu tiền thật. Hóa đơn Stars chỉ hoạt động trong chế độ Stars được cấu hình.\n"
+                "• Hỗ trợ thanh toán: /paysupport <mô tả>; cần trợ giúp chung: /support <mô tả>.\n"
                 "• Báo lỗi đơn đã giao của bạn: /warranty <mã đơn> <mô tả>.\n"
                 "• Hỗ trợ: /support <mô tả>; xem ticket: /ticket <mã>; phản hồi: /ticket_reply <mã> <nội dung>.\n"
                 "• Xuất CSV/XLSX có từ 11 đơn: /orders_export [csv|xlsx].",
@@ -735,11 +736,12 @@ def customer_reply(care, owner, args, *, locale="vi"):
                 "• Shop: open /catalog, choose a product, then use its buy button or /cart.\n"
                 "• Orders: /orders; view one order: /order <ID>.\n"
                 "• MOCK never charges real money. Stars invoices run only in a configured Stars mode.\n"
+                "• Payment help: /paysupport <description>; general support: /support <description>.\n"
                 "• Report an issue with your delivered order: /warranty <order ID> <description>.\n"
                 "• Support: /support <description>; view a ticket: /ticket <ID>; reply: /ticket_reply <ID> <message>.\n"
                 "• Export CSV/XLSX after 11 orders: /orders_export [csv|xlsx].",
             )
-        case ["/support", *words]:
+        case ["/support", *words] | ["/paysupport", *words]:
             ticket = care.create(owner, " ".join(words))
             return tr(locale, f"Yêu cầu hỗ trợ #{ticket} đang mở.", f"Support ticket #{ticket} is open.")
         case ["Bảo", "hành"] | ["/warranty"]:
