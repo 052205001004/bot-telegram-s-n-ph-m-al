@@ -6,6 +6,7 @@ import secrets
 from contextlib import closing
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from time import time
 from urllib.parse import parse_qs
 
 from care import CustomerCare
@@ -135,6 +136,95 @@ def inventory_section(shop, csrf):
 <button>Lưu sản phẩm</button></form>"""
 
 
+def report_table(title, columns, rows, empty):
+    headers = "".join(f'<th scope="col">{escape(column)}</th>' for column in columns)
+    body = "".join(
+        "<tr>" + "".join(f"<td>{escape(str(value))}</td>" for value in row) + "</tr>"
+        for row in rows
+    )
+    if not body:
+        return f"<h2>{escape(title)}</h2><p>{escape(empty)}</p>"
+    return f"<h2>{escape(title)}</h2><table><thead><tr>{headers}</tr></thead><tbody>{body}</tbody></table>"
+
+
+def operations(shop, mode):
+    with closing(shop.connect()) as db:
+        db.execute("BEGIN")
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        customers = db.execute("""
+            WITH recent AS (
+                SELECT id,joined_at FROM customers ORDER BY joined_at DESC,id DESC LIMIT 50
+            )
+            SELECT c.id,c.joined_at,COUNT(o.id),
+                   (SELECT COUNT(*) FROM tickets t WHERE t.owner=c.id AND t.status='OPEN')
+            FROM recent c LEFT JOIN orders o ON o.owner=c.id
+            GROUP BY c.id,c.joined_at ORDER BY c.joined_at DESC,c.id DESC
+        """)
+        sections = [report_table("50 khách đăng ký gần nhất", ("Mã khách", "Ngày đăng ký (UTC)",
+                                 "Đơn đã tạo", "Yêu cầu đang mở"), customers, "Chưa có khách đăng ký.")]
+        if "reseller_keys" in tables:
+            keys = db.execute("""
+                SELECT id,substr(label,1,120),CASE revoked WHEN 0 THEN 'Đang hoạt động' ELSE 'Đã thu hồi' END
+                FROM reseller_keys ORDER BY id DESC LIMIT 50
+            """)
+            sections.append(report_table("50 khóa đại lý cấp gần nhất", ("ID khóa", "Đại lý", "Trạng thái"),
+                                         keys, "Chưa cấp khóa đại lý."))
+        if {"canboso_products", "canboso_snapshot"} <= tables:
+            snapshot = db.execute("""
+                SELECT datetime(fetched_at,'unixepoch'),fetched_at,
+                       (SELECT COUNT(*) FROM canboso_products WHERE active=1)
+                FROM canboso_snapshot WHERE singleton=1
+            """).fetchone()
+            rows = []
+            if snapshot:
+                age = time() - snapshot[1]
+                rows.append((snapshot[0], f"{int(age):,}" if age >= 0 else "Thời điểm ở tương lai", snapshot[2]))
+            sections.append(report_table("Lần đồng bộ danh mục CanBoSo", ("Mốc dữ liệu (UTC)",
+                                         "Tuổi dữ liệu (giây)", "Sản phẩm đang hiện"), rows,
+                                         "Chưa đồng bộ danh mục."))
+        stages = (
+            ("supplier_jobs", "Mua từ nhà cung cấp", "PURCHASING"),
+            ("stars_jobs", "Giao qua Telegram", "SENDING"),
+            ("stars_refunds", "Hoàn Stars", "REQUESTING"),
+        )
+        queries, parameters = [], []
+        for table, label, pending in stages:
+            if table in tables:
+                queries.append(f"SELECT o.rowid AS placed, j.order_id AS code, ? AS stage, j.state AS state "
+                               f"FROM {table} j JOIN orders o ON o.id=j.order_id WHERE j.state IN ('NEEDS_REVIEW',?)")
+                parameters.extend((label, pending))
+        if queries:
+            jobs = db.execute("SELECT code,stage,state FROM (" + " UNION ALL ".join(queries) +
+                              ") ORDER BY (state='NEEDS_REVIEW') DESC, placed, stage LIMIT 50", parameters)
+            sections.append(report_table("Tác vụ cần đối soát hoặc đang xử lý (tối đa 50)",
+                                         ("Mã đơn BWD", "Công đoạn", "Trạng thái"), jobs,
+                                         "Không có tác vụ cần đối soát hoặc đang xử lý."))
+    return admin_page("Vận hành", f'<p>Chế độ {escape(mode)}</p>' + "".join(sections))
+
+
+def admin_page(title, contents):
+    navigation = "".join(
+        f'<a href="{url}"' + (' aria-current="page"' if title == heading else '') + f'>{label}</a>'
+        for url, heading, label in (("/", "Quản trị", "Tổng quan"), ("/operations", "Vận hành", "Vận hành"))
+    )
+    return f"""<!doctype html><html lang="vi"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BWD · {title}</title>
+<style>
+body{{background:#101522;color:#edf0f7;font:16px system-ui;margin:0;padding:24px}}
+.layout{{max-width:1300px;margin:auto;display:grid;grid-template-columns:10rem minmax(0,1fr);gap:24px}}
+main{{min-width:0}} section{{display:flex;gap:12px;flex-wrap:wrap}}
+section div{{background:#1d2941;border-radius:12px;padding:18px;flex:1;min-width:150px}}
+b{{font-size:1.5rem}} table{{width:100%;border-collapse:collapse}}
+td,th{{text-align:left;padding:10px;border-bottom:1px solid #44516b;overflow-wrap:anywhere}}
+nav{{align-self:start;position:sticky;top:24px;display:grid;gap:4px}}
+nav a{{color:#a9cdff;padding:8px}} nav [aria-current]{{background:#1d2941;color:#fff;border-radius:6px}}
+@media(max-width:700px){{.layout{{display:block}}nav{{position:static;display:flex}}body{{padding:12px}}}}
+button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}}
+</style><div class="layout"><nav aria-label="Quản trị">{navigation}</nav>
+<main><h1>BWD Auto Shop · {title}</h1>{contents}</main></div></html>"""
+
+
 def dashboard(shop, csrf, *, mock_products=False):
     with closing(shop.connect()) as db:
         db.execute("BEGIN")
@@ -171,17 +261,7 @@ def dashboard(shop, csrf, *, mock_products=False):
             f"<tr><td>{ident}</td><td>{kind}</td><td>{escape(row['body'])}</td>"
             f"<td>{row['status']}</td><td>{action}</td></tr>"
         )
-    return f"""<!doctype html><html lang="vi"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BWD · Quản trị</title>
-<style>
-body{{background:#101522;color:#edf0f7;font:16px system-ui;margin:0;padding:24px}}
-main{{max-width:1100px;margin:auto}} section{{display:flex;gap:12px;flex-wrap:wrap}}
-section div{{background:#1d2941;border-radius:12px;padding:18px;flex:1;min-width:150px}}
-b{{font-size:1.5rem}} table{{width:100%;border-collapse:collapse}}
-td,th{{text-align:left;padding:10px;border-bottom:1px solid #44516b;overflow-wrap:anywhere}}
-button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}}
-</style><main><h1>BWD Auto Shop · Quản trị</h1><section>{cards}</section>
+    return admin_page("Quản trị", f"""<section>{cards}</section>
 {payments}
 {notifications}
 <h2>Đơn hàng gần đây</h2>
@@ -198,7 +278,7 @@ button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}
 <button>Lưu quy tắc</button></form><ul>{prices}</ul>
 <h2>Yêu cầu mới nhất</h2><table><thead><tr><th>Mã</th><th>Loại</th><th>Nội dung</th>
 <th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
-</main></html>"""
+""")
 
 
 def handler_for(shop, password, *, mode="MOCK"):
@@ -237,6 +317,8 @@ def handler_for(shop, password, *, mode="MOCK"):
             if self.authorized():
                 if self.path == "/":
                     self.respond(200, dashboard(shop, csrf, mock_products=products is not None))
+                elif self.path == "/operations":
+                    self.respond(200, operations(shop, mode))
                 else:
                     self.respond(404)
 

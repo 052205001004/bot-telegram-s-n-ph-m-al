@@ -16,6 +16,84 @@ from shop import Shop
 
 
 class AdminTests(unittest.TestCase):
+    def test_operations_lists_customers_and_reseller_metadata(self):
+        from admin_web import operations
+        from reseller import Resellers, digest
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "ops.sqlite")
+            shop.seed()
+            care = CustomerCare(shop)
+            for owner in range(1, 52):
+                care.register(owner)
+            joined = care.register(51)
+            shop.checkout(51, 1, 2)
+            shop.checkout(51, 1, 1)
+            care.create(51, "private-ticket-fixture")
+            api = Resellers(shop)
+            _, token = api.issue("Retail <A>")
+            old, old_token = api.issue("Former partner")
+            api.revoke(old)
+
+            html = operations(shop, "MOCK")
+            self.assertIn(f"<td>51</td><td>{joined}</td><td>2</td><td>1</td>", html)
+            self.assertNotIn("<td>1</td><td>" + joined, html)
+            self.assertIn("<td>Retail &lt;A&gt;</td><td>Đang hoạt động</td>", html)
+            self.assertIn("<td>Former partner</td><td>Đã thu hồi</td>", html)
+            for value in (token, old_token, digest(token), digest(old_token), "private-ticket-fixture"):
+                self.assertNotIn(value, html)
+
+    def test_operations_reports_snapshot_timestamp_and_active_product_count(self):
+        from admin_web import operations
+        from catalog_snapshot import CatalogSnapshot
+        from supplier import SupplierProduct
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "ops.sqlite")
+            CustomerCare(shop)
+            catalog = CatalogSnapshot(shop)
+            self.assertIn("Chưa đồng bộ danh mục.", operations(shop, "LIVE_READ_ONLY"))
+            item = SupplierProduct("item", "Demo", 10000, 2, "account")
+            catalog.store([item, SupplierProduct("old", "Old", 1000, 0, "account")], 100)
+            catalog.store([item], 120)
+            with patch("admin_web.time", return_value=150):
+                html = operations(shop, "LIVE_READ_ONLY")
+            self.assertIn("<td>1970-01-01 00:02:00</td><td>30</td><td>1</td>", html)
+            self.assertIn("LIVE_READ_ONLY", html)
+            self.assertNotIn("50 khóa đại lý", html)
+
+    def test_operations_shows_review_queue_beyond_recent_orders_without_payloads(self):
+        from admin_web import operations
+        from stars_sandbox import StarsSandbox
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "ops.sqlite")
+            shop.seed()
+            CustomerCare(shop)
+            sandbox = StarsSandbox(shop, bytes(32), 5)
+            orders = []
+            for i in range(3):
+                invoice = sandbox.create_invoice(7, 1, 1)
+                event = dict(currency="XTR", total_amount=5, invoice_payload=invoice["payload"],
+                             id=f"query-{i}", telegram_payment_charge_id=f"charge-fixture-{i}")
+                self.assertTrue(sandbox.stars.precheckout(7, event))
+                orders.append(sandbox.stars.paid(7, event))
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE supplier_jobs SET state='NEEDS_REVIEW',supplier_order='private-reference' "
+                           "WHERE order_id=?", (orders[0],))
+                db.execute("UPDATE stars_jobs SET state='SENDING',body='private-delivery' "
+                           "WHERE order_id=?", (orders[1],))
+            sandbox.refunds.request(orders[2], "private-reason", Mock(side_effect=TimeoutError))
+            for _ in range(51):
+                shop.checkout(8, 1, 1)
+            html = operations(shop, "STARS_TEST")
+            self.assertIn(f"<td>{orders[0]}</td><td>Mua từ nhà cung cấp</td><td>NEEDS_REVIEW</td>", html)
+            self.assertIn(f"<td>{orders[1]}</td><td>Giao qua Telegram</td><td>SENDING</td>", html)
+            self.assertIn(f"<td>{orders[2]}</td><td>Hoàn Stars</td><td>NEEDS_REVIEW</td>", html)
+            for value in ("charge-fixture", "private-reference", "private-delivery", "private-reason",
+                          invoice["payload"]):
+                self.assertNotIn(value, html)
+
     def test_all_time_ledger_separates_mock_and_stars_and_pending_refunds(self):
         from admin_web import dashboard
         from stars_sandbox import StarsSandbox
@@ -114,12 +192,21 @@ class AdminTests(unittest.TestCase):
                         response = conn.getresponse()
                         self.assertEqual(response.status, 401)
                         self.assertNotIn("Thanh toán", response.read().decode())
+                        conn.request("GET", "/operations")
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 401)
+                        self.assertNotIn("50 khách", response.read().decode())
                         auth = {"Authorization": "Basic " + base64.b64encode(
                             b"admin:test-password").decode()}
+                        conn.request("GET", "/operations", headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 200)
+                        self.assertIn("50 khách", response.read().decode())
                         conn.request("GET", "/", headers=auth)
                         response = conn.getresponse()
                         self.assertEqual(response.status, 200)
                         html = response.read().decode()
+                        self.assertIn('href="/operations"', html)
                         self.assertIn("<th>VND giả lập</th><td>Đã xác nhận</td><td>1</td><td>180,000 đ</td>", html)
                         self.assertIn("Hàng đợi thông báo nhập kho", html)
                         self.assertNotIn("Telegram Stars", html)
