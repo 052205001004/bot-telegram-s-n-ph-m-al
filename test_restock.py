@@ -94,6 +94,8 @@ class RestockTests(unittest.TestCase):
                                           if call.args == ("sendMessage",)))
         self.assertTrue(any(call.args == ("answerCallbackQuery",) for call in send.call_args_list))
         self.assertEqual(len(self.shop.orders(owner)), 1)
+        handle_restock_callback(query, self.restock, self.shop, None, "MOCK", send)
+        self.assertEqual(len(self.shop.orders(owner)), 1)
 
         forged = dict(query, id="callback-2", message={
             "chat": {"type": "group", "id": -100},

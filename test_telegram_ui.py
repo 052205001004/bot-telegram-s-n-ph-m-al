@@ -55,12 +55,16 @@ class TelegramInlineUITests(unittest.TestCase):
         self.assertIn("Quantity: 2", edit.kwargs["text"])
 
         self.ui.handle_callback(self.query(7, "shop:buy:1", 11), None, "MOCK", call)
+        first_order_message = next(value.kwargs["text"] for value in call.call_args_list
+                                   if value.args == ("sendMessage",) and value.kwargs["text"].startswith("Test order"))
         self.ui.handle_callback(self.query(7, "shop:buy:1", 11), None, "MOCK", call)
         self.assertEqual(call.call_args_list[0].args, ("answerCallbackQuery",))
+        repeated_order_message = [value.kwargs["text"] for value in call.call_args_list
+                                  if value.args == ("sendMessage",) and value.kwargs["text"].startswith("Test order")][-1]
+        self.assertEqual(repeated_order_message, first_order_message)
         with closing(self.shop.connect()) as db:
             rows = db.execute("SELECT owner,qty FROM orders").fetchall()
         self.assertEqual([(row["owner"], row["qty"]) for row in rows], [(7, 2)])
-        self.assertTrue(any("already used" in value.kwargs.get("text", "") for value in call.call_args_list))
 
     def test_stars_test_product_button_creates_invoice_and_dedupes_screen(self):
         from stars_sandbox import StarsSandbox
@@ -75,9 +79,32 @@ class TelegramInlineUITests(unittest.TestCase):
         self.assertEqual(invoices[0].kwargs["currency"], "XTR")
         self.ui.handle_callback(self.query(9, "shop:buy:1", 21), sandbox, "STARS_TEST", call)
         invoices = [value for value in call.call_args_list if value.args == ("sendInvoice",)]
-        self.assertEqual(len(invoices), 1)
+        self.assertEqual(len(invoices), 2)
+        self.assertEqual(invoices[0].kwargs["payload"], invoices[1].kwargs["payload"])
         with closing(self.shop.connect()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM orders WHERE owner=9").fetchone()[0], 1)
+
+    def test_invoice_send_timeout_can_retry_same_intent_without_another_order(self):
+        from stars_sandbox import StarsSandbox
+
+        sandbox = StarsSandbox(self.shop, bytes(32), 10)
+        query = self.query(21, "shop:buy:1", 71)
+        sent = []
+
+        def first_send(method, **payload):
+            if method == "sendInvoice":
+                sent.append(payload)
+                raise OSError("transport timeout")
+
+        with self.assertRaises(OSError):
+            self.ui.handle_callback(query, sandbox, "STARS_TEST", first_send)
+
+        retry = Mock()
+        self.ui.handle_callback(query, sandbox, "STARS_TEST", retry)
+        invoice = next(value for value in retry.call_args_list if value.args == ("sendInvoice",))
+        self.assertEqual(invoice.kwargs["payload"], sent[0]["payload"])
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders WHERE owner=21").fetchone()[0], 1)
 
     def test_live_purchase_uses_existing_supplier_quote_and_never_calls_supplier_inline(self):
         from catalog_snapshot import CatalogSnapshot
@@ -167,6 +194,13 @@ class TelegramInlineUITests(unittest.TestCase):
         self.assertIsNone(markup)
         self.ui.handle_callback(self.query(17, "shop:buy:1", 62), None, "MOCK", call)
         self.assertEqual(self.shop.orders(17), [])
+
+    def test_stars_test_screen_clamps_saved_quantity_to_checkout_limit(self):
+        self.cart.set(18, 1, 12)
+        text, markup = product_screen(self.cart, 18, 1, checkout=True, mode="STARS_TEST", locale="en")
+        self.assertIn("Quantity: 10", text)
+        self.assertEqual(self.cart.quantity(18, 1), 10)
+        self.assertIsNotNone(markup)
 
 
 if __name__ == "__main__":

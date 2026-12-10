@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -135,6 +136,14 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.assertLess(answered[0], sent[0])
         self.assertFalse(any(call.args == ("refundStarPayment",) for call in telegram.call_args_list))
         buy.assert_not_called()
+        invoice_payload = next(call.kwargs["payload"] for call in telegram.call_args_list
+                               if call.args == ("sendInvoice",))
+        handle_restock_callback(query, feed, self.stars.shop, commerce, "LIVE_PURCHASE", telegram)
+        invoices = [call for call in telegram.call_args_list if call.args == ("sendInvoice",)]
+        self.assertEqual(len(invoices), 2)
+        self.assertTrue(all(call.kwargs["payload"] == invoice_payload for call in invoices))
+        with closing(self.stars.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 1)
 
     def test_price_rules_match_catalog_checkout_and_existing_quote(self):
         event = self.event()

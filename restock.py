@@ -42,6 +42,18 @@ BEGIN
 END;
 """
 
+RESTOCK_CALLBACK_SCHEMA = """
+CREATE TABLE restock_callback_actions (
+    owner INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    product INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('PROCESSING','CREATED','FAILED')),
+    response TEXT,
+    invoice TEXT,
+    PRIMARY KEY(owner,message_id,product)
+);
+"""
+
 
 class Restock:
     def sql(self, statement):
@@ -56,6 +68,8 @@ class Restock:
                CHECK(send_state IN ('PENDING','SENDING','SENT','NEEDS_REVIEW','CANCELED'))""",
             "CREATE INDEX restock_pending ON restock_inbox(send_state, event, owner)",
         )),))
+        migrate(shop.path, self.sql("restock_callback_actions"),
+                (tuple(statements(self.sql(RESTOCK_CALLBACK_SCHEMA))),))
 
     def subscribe(self, owner: int, product: int) -> None:
         with closing(self.shop.connect()) as db, db:
@@ -105,6 +119,28 @@ class Restock:
             db.execute(self.sql("UPDATE restock_inbox SET send_state=? WHERE owner=? AND event=?"),
                        (result, job["owner"], job["id"]))
         return result == "SENT"
+
+    def claim_callback(self, owner, message_id, product):
+        with closing(self.shop.connect()) as db, db:
+            db.execute(self.sql("BEGIN IMMEDIATE"))
+            inserted = db.execute(self.sql("""
+                INSERT OR IGNORE INTO restock_callback_actions(owner,message_id,product,state)
+                VALUES (?, ?, ?, 'PROCESSING')
+            """), (owner, message_id, product))
+            row = db.execute(self.sql("""
+                SELECT state,response,invoice FROM restock_callback_actions
+                WHERE owner=? AND message_id=? AND product=?
+            """), (owner, message_id, product)).fetchone()
+            return inserted.rowcount == 1, row
+
+    def finish_callback(self, owner, message_id, product, state, *, response=None, invoice=None):
+        if state not in ("CREATED", "FAILED"):
+            raise ValueError("Invalid restock callback state.")
+        with closing(self.shop.connect()) as db, db:
+            return db.execute(self.sql("""
+                UPDATE restock_callback_actions SET state=?,response=?,invoice=?
+                WHERE owner=? AND message_id=? AND product=? AND state='PROCESSING'
+            """), (state, response, invoice, owner, message_id, product)).rowcount == 1
 
     def format_event(self, event, locale="vi"):
         retail = self.shop.pricing.resolve(event["cost"], f"mock:{event['product']}", None)
@@ -160,6 +196,8 @@ def restock_reply(restock: Restock, owner: int, args: list[str], *, locale="vi")
 
 def handle_restock_callback(query, restock, shop, sandbox, mode, call):
     """Turn a private-chat restock button into one product order or invoice."""
+    import json
+
     from bot_locale import customer_error, customer_invoice
     from shop import mock_reply
     from supplier import CatalogError
@@ -191,15 +229,38 @@ def handle_restock_callback(query, restock, shop, sandbox, mode, call):
         return True
 
     product = int(product_text)
+    message_id = message.get("message_id")
+    if type(message_id) is not int or message_id < 1:
+        call("answerCallbackQuery", callback_query_id=query_id,
+             text=tr(locale, "Nút này không hợp lệ hoặc đã hết hạn.", "This button is invalid or expired."))
+        return True
     call("answerCallbackQuery", callback_query_id=query_id,
          text=tr(locale, "Đang mở sản phẩm…", "Opening product…"))
+    claimed, previous = restock.claim_callback(owner, message_id, product)
+    if not claimed:
+        if previous["invoice"]:
+            call("sendInvoice", **customer_invoice(json.loads(previous["invoice"]), locale))
+        elif previous["response"]:
+            call("sendMessage", chat_id=owner, text=previous["response"])
+        else:
+            call("sendMessage", chat_id=owner, text=tr(
+                locale, "Yêu cầu đang được xử lý. Kiểm tra /orders trước khi gửi lại.",
+                "This request is still processing. Check /orders before retrying.",
+            ))
+        return True
+
     try:
         if sandbox:
             invoice = sandbox.create_invoice(owner, product, 1)
+            restock.finish_callback(owner, message_id, product, "CREATED",
+                                    invoice=json.dumps(invoice, ensure_ascii=False))
             call("sendInvoice", **customer_invoice(invoice, locale))
         else:
             answer = mock_reply(shop, owner, ["/buy", str(product), "1"], mode, locale)
+            restock.finish_callback(owner, message_id, product, "CREATED", response=answer)
             call("sendMessage", chat_id=owner, text=answer)
     except (ValueError, CatalogError) as error:
-        call("sendMessage", chat_id=owner, text=customer_error(error, locale))
+        answer = customer_error(error, locale)
+        restock.finish_callback(owner, message_id, product, "FAILED", response=answer)
+        call("sendMessage", chat_id=owner, text=answer)
     return True
