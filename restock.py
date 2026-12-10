@@ -2,7 +2,8 @@
 
 from contextlib import closing
 
-from shop import Shop, price
+from shop import Shop
+from schema import migrate
 
 
 RESTOCK_SCHEMA = """
@@ -46,6 +47,11 @@ class Restock:
         self.shop = shop
         with closing(shop.connect()) as db:
             db.executescript(RESTOCK_SCHEMA)
+        migrate(shop.path, "restock_delivery", ((
+            """ALTER TABLE restock_inbox ADD COLUMN send_state TEXT NOT NULL DEFAULT 'PENDING'
+               CHECK(send_state IN ('PENDING','SENDING','SENT','NEEDS_REVIEW','CANCELED'))""",
+            "CREATE INDEX restock_pending ON restock_inbox(send_state, event, owner)",
+        ),))
 
     def subscribe(self, owner: int, product: int) -> None:
         with closing(self.shop.connect()) as db, db:
@@ -61,6 +67,44 @@ class Restock:
             db.execute(
                 "DELETE FROM restock_subscriptions WHERE owner=? AND product=?", (owner, product)
             )
+
+            db.execute(
+                "UPDATE restock_inbox SET send_state='CANCELED' WHERE owner=? "
+                "AND send_state='PENDING' AND event IN (SELECT id FROM restock_events WHERE product=?)",
+                (owner, product),
+            )
+
+    def deliver_one(self, send):
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            job = db.execute("""
+                SELECT e.*, i.owner FROM restock_inbox i JOIN restock_events e ON e.id=i.event
+                JOIN restock_subscriptions s ON s.owner=i.owner AND s.product=e.product
+                WHERE i.send_state='PENDING' AND i.read_at IS NULL
+                ORDER BY i.event, i.owner LIMIT 1
+            """).fetchone()
+            if job is None:
+                return False
+            db.execute("UPDATE restock_inbox SET send_state='SENDING' WHERE owner=? AND event=?",
+                       (job["owner"], job["id"]))
+        try:
+            send("sendMessage", chat_id=job["owner"], text=self.format_event(job))
+        except OSError:
+            result = "NEEDS_REVIEW"
+        else:
+            result = "SENT"
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE restock_inbox SET send_state=? WHERE owner=? AND event=?",
+                       (result, job["owner"], job["id"]))
+        return result == "SENT"
+
+    def format_event(self, event):
+        retail = self.shop.pricing.resolve(event["cost"], f"mock:{event['product']}", None)
+        return (
+            f"#{event['id']} · {event['name'][:120]}\n"
+            f"Thêm {event['added']} · Còn {event['stock']} · {retail:,} đ\n"
+            f"{event['occurred_at']} UTC · /buy {event['product']} 1"
+        )
 
     def unread(self, owner: int):
         with closing(self.shop.connect()) as db:
@@ -84,12 +128,7 @@ def restock_reply(restock: Restock, owner: int, args: list[str]) -> str | None:
             if not events:
                 return ("Chưa có thông báo nhập hàng mới. Dùng /subscribe <mã sản phẩm> "
                         "để theo dõi hoặc /unsubscribe <mã sản phẩm> để ngừng theo dõi.")
-            messages = [
-                f"#{event['id']} · {event['name'][:120]}\n"
-                f"Thêm {event['added']} · Còn {event['stock']} · {price(event['cost']):,} đ\n"
-                f"{event['occurred_at']} UTC · /buy {event['product']} 1"
-                for event in events
-            ]
+            messages = [restock.format_event(event) for event in events]
             return "\n\n".join(messages) + "\n\nĐánh dấu đã đọc: /notification_read <mã>"
         case ["/subscribe", product]:
             restock.subscribe(owner, int(product))

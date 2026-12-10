@@ -67,3 +67,5 @@
 - Quản lý giá CanBoSo qua Telegram admin theo toàn shop, loại hàng của nhà cung cấp hoặc SKU. Có nhật ký, ưu tiên SKU và so lại giá khi pre-checkout. Chưa có giá mặc định tùy biến cho hàng mock hay quản lý quy tắc qua web.
 
 - Web admin có xem/lưu quy tắc giá, bảo vệ bằng đăng nhập và CSRF. Shop mock và API đại lý áp dụng giá mới cho đơn mới.
+
+- Worker gửi thông báo nhập kho mock theo opt-in, mặc định tắt, có dedupe khi restart và trạng thái NEEDS_REVIEW. Đã kiểm thử transport giả lập. Chưa có thông báo nền cho danh mục CanBoSo live.

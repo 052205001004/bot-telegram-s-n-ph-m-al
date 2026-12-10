@@ -53,3 +53,30 @@ class RestockTests(unittest.TestCase):
                 raise RuntimeError("rollback")
         self.assertEqual(self.restock.unread(1), [])
         self.assertEqual(self.shop.catalog()[0]["stock"], 20)
+
+    def test_push_skips_unsubscribed_and_does_not_duplicate_after_restart(self):
+        from unittest.mock import Mock
+
+        self.restock.subscribe(1, 1)
+        self.restock.subscribe(2, 1)
+        self.stock(21)
+        self.restock.unsubscribe(2, 1)
+        self.restock.subscribe(2, 1)
+        send = Mock()
+        self.assertTrue(self.restock.deliver_one(send))
+        self.assertFalse(Restock(Shop(self.shop.path)).deliver_one(send))
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(send.call_args.kwargs["chat_id"], 1)
+
+    def test_push_timeout_requires_review(self):
+        from unittest.mock import Mock
+
+        self.restock.subscribe(1, 1)
+        self.stock(21)
+        send = Mock(side_effect=TimeoutError)
+        self.assertFalse(self.restock.deliver_one(send))
+        self.assertFalse(Restock(Shop(self.shop.path)).deliver_one(send))
+        send.assert_called_once()
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT send_state FROM restock_inbox").fetchone()[0],
+                             "NEEDS_REVIEW")

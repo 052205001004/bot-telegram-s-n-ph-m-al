@@ -19,3 +19,4 @@
 - 2026-12-10 (Asia/Bangkok). Thêm Telegram Admin và bảo hành Stars. 43/43 đạt, Compose config hợp lệ. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Thêm pricing rules, nối catalog và checkout, kiểm thử ưu tiên và thay đổi giá giữa invoice/pre-checkout. 44/44 đạt. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Nối giá mock và đại lý vào pricing rules, thêm biểu mẫu dashboard và kiểm tra HTTP/CSRF. 44/44 đạt. SOURCE_CODE_COMPLETE = FALSE.
+- 2026-12-10 (Asia/Bangkok). Nối inbox nhập kho mock với worker Telegram có opt-in. 46/46 đạt, Compose config hợp lệ. SOURCE_CODE_COMPLETE = FALSE.

@@ -35,3 +35,5 @@ Khai báo ADMIN_IDS với các ID số cách nhau bằng dấu phẩy rồi dùn
 Quy tắc giá CanBoSo: admin dùng `/admin_markup shop * 1300`, `/admin_markup kind account 1500` hoặc `/admin_markup sku <SKU> 1700`. 100 điểm cơ bản bằng 1%. Quy tắc SKU ưu tiên hơn nhóm loại hàng rồi mới đến toàn shop. Catalog áp dụng cùng công thức với báo giá và hóa đơn cũ bị từ chối nếu giá thay đổi.
 
 Dashboard local có biểu mẫu Quy tắc giá dùng cùng dữ liệu với bot. Với sản phẩm thử nghiệm ID 1, chọn SKU và nhập `mock:1`. Quy tắc áp dụng cho đơn mới, giá đã lưu ở đơn cũ vẫn giữ nguyên.
+
+Thông báo gửi chủ động cho hàng mock mặc định tắt. Khi dùng bot thử nghiệm riêng, `MOCK_RESTOCK_PUSH=1` cho phép worker gửi thông báo đến khách đã đăng ký qua /subscribe. Nếu hủy đăng ký trước khi worker lấy thông báo, lượt gửi bị hủy. Timeout chuyển sang đối soát và không tự gửi lại.

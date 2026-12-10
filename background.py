@@ -22,7 +22,7 @@ def loop(stop, action, interval):
 
 
 @contextmanager
-def background(commerce, call, *, refresh=False):
+def background(commerce, call, *, refresh=False, notify=None):
     stop = Event()
     threads = []
     if commerce is not None:
@@ -31,6 +31,9 @@ def background(commerce, call, *, refresh=False):
         if refresh:
             threads.append(Thread(target=loop, args=(stop, commerce.refresh, 10),
                                   name="bwd-catalog", daemon=True))
+    if notify is not None:
+        threads.append(Thread(target=loop, args=(stop, lambda: notify(call), 2),
+                              name="bwd-restock", daemon=True))
     for thread in threads:
         thread.start()
     try:

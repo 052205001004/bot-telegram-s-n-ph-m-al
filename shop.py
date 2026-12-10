@@ -226,7 +226,8 @@ def main():
 
     offset = 0
     allowed = ["message", "pre_checkout_query"] if sandbox else ["message"]
-    with background(sandbox, call, refresh=live_sales):
+    notify = restock.deliver_one if restock and os.getenv("MOCK_RESTOCK_PUSH") == "1" else None
+    with background(sandbox, call, refresh=live_sales, notify=notify):
         while True:
             for update in call("getUpdates", offset=offset, timeout=2 if sandbox else 25,
                                allowed_updates=allowed):
