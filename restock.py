@@ -191,16 +191,15 @@ def handle_restock_callback(query, restock, shop, sandbox, mode, call):
         return True
 
     product = int(product_text)
+    call("answerCallbackQuery", callback_query_id=query_id,
+         text=tr(locale, "Đang mở sản phẩm…", "Opening product…"))
     try:
         if sandbox:
             invoice = sandbox.create_invoice(owner, product, 1)
             call("sendInvoice", **customer_invoice(invoice, locale))
-            status = tr(locale, "Đã mở hóa đơn Stars.", "Stars invoice opened.")
         else:
             answer = mock_reply(shop, owner, ["/buy", str(product), "1"], mode, locale)
             call("sendMessage", chat_id=owner, text=answer)
-            status = tr(locale, "Đã tạo đơn thử.", "Test order created.")
     except (ValueError, CatalogError) as error:
-        status = customer_error(error, locale)
-    call("answerCallbackQuery", callback_query_id=query_id, text=status[:200])
+        call("sendMessage", chat_id=owner, text=customer_error(error, locale))
     return True

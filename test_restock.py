@@ -131,4 +131,14 @@ class RestockTests(unittest.TestCase):
         send = Mock()
         self.assertTrue(feed.deliver_one(send))
         self.assertIn("/catalog", send.call_args.kwargs["text"])
+        self.assertNotIn("reply_markup", send.call_args.kwargs)
+        denied = Mock()
+        from restock import handle_restock_callback
+        self.assertTrue(handle_restock_callback({
+            "id": "read-only-callback", "from": {"id": 12},
+            "message": {"chat": {"type": "private", "id": 12}},
+            "data": "restock_buy:1",
+        }, feed, self.shop, None, "LIVE_READ_ONLY", denied))
+        self.assertTrue(any(call.args == ("answerCallbackQuery",) for call in denied.call_args_list))
+        self.assertEqual(self.shop.orders(12), [])
         self.assertFalse(feed.deliver_one(send))

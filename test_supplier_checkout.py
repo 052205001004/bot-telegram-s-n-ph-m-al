@@ -127,7 +127,12 @@ class SupplierCheckoutTests(unittest.TestCase):
             "data": button["callback_data"],
         }
         handle_restock_callback(query, feed, self.stars.shop, commerce, "LIVE_PURCHASE", telegram)
-        self.assertTrue(any(call.args == ("sendInvoice",) for call in telegram.call_args_list))
+        sent = [index for index, call in enumerate(telegram.call_args_list) if call.args == ("sendInvoice",)]
+        answered = [index for index, call in enumerate(telegram.call_args_list)
+                    if call.args == ("answerCallbackQuery",)]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(len(answered), 1)
+        self.assertLess(answered[0], sent[0])
         self.assertFalse(any(call.args == ("refundStarPayment",) for call in telegram.call_args_list))
         buy.assert_not_called()
 
