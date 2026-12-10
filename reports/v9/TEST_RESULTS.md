@@ -2,6 +2,8 @@
 
 ## V9.4 HitMeow reseller core
 
+- Financial expense continuation: full `.venv\Scripts\python.exe -m unittest -q` — **367 tests passed in 66.857 s**. Focused ledger migration/validation, Admin expense route and profit report tests passed **4/4** before the full run; the subsequent report-label regression and ledger/Admin focused checks passed **10/10**. The v2→v3 ledger migration preserves existing rows and append-only triggers; manual payment-fee and warranty-cost events remain evidence-bound and idempotent. Changed modules compile, `git diff --check` passes, and `docker compose config --quiet` passes without starting the engine.
+
 - Previous core full regression: `.venv\Scripts\python.exe -m unittest -q` — **354 tests passed in 133.671 s**.
 - Priority continuation full regression: `.venv\Scripts\python.exe -m unittest -q` — **365 tests passed in 67.788 s**.
 - Focused metadata/UI/checkout suite passed **63/63**; independent reviewer runs over supplier/catalog/checkout/fulfillment passed **47/47**, then the final full-diff review suite passed **79/79** with no blocking findings. Architect review passed for mock/source scope. Changed-module `py_compile`, `git diff --check`, and `docker compose config --quiet` passed. Compose config validation only; no Docker Engine or container was started.

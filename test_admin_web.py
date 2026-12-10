@@ -425,6 +425,7 @@ class AdminTests(unittest.TestCase):
             shop.pay_mock(17, order)
             html = operations(shop, "MOCK")
             self.assertIn("Tổng doanh thu và giá vốn API theo cùng tiền tệ", html)
+            self.assertIn("Chưa ghi nhận", html)
             self.assertIn("Unavailable", html)
             self.assertNotIn(f"{total - cost * 2:,}", html)
 
@@ -454,6 +455,12 @@ class AdminTests(unittest.TestCase):
             with closing(shop.connect()) as db, db:
                 db.execute("INSERT INTO supplier_purchase_charges(order_id,supplier_order,amount,currency) "
                            "VALUES (?,?,?,'VND')", (order, "SUP-1", "318000"))
+            shop.financial_ledger.record(idempotency_key="payment-fee:" + order,
+                event_type="PAYMENT_FEE", amount=-700, currency="VND", source="admin",
+                order_id=order, actor=0, evidence="fee statement fixture")
+            shop.financial_ledger.record(idempotency_key="warranty-cost:" + order,
+                event_type="WARRANTY_EXPENSE", amount=-900, currency="VND", source="admin",
+                order_id=order, actor=0, evidence="replacement fixture")
             html = operations(shop, "MOCK")
             self.assertIn(f"<td>VND</td><td>1</td><td>{total:,}</td><td>1</td>"
                           f"<td>318,000</td><td>{total-318000:,}</td>", html)
@@ -461,6 +468,9 @@ class AdminTests(unittest.TestCase):
             self.assertIn("Biên gộp theo tháng UTC", html)
             self.assertIn("Biên gộp theo sản phẩm", html)
             self.assertIn("Doanh thu, giá vốn và biên gộp từng đơn", html)
+            self.assertIn("VND 700", html)
+            self.assertIn("VND 900", html)
+            self.assertIn("Unavailable", html)
 
     def test_owner_can_record_manual_supplier_balance_and_threshold(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -859,6 +869,23 @@ class AdminTests(unittest.TestCase):
                         self.assertEqual(len(rows), 1)
                         self.assertEqual(tuple(rows[0]), (
                             "SUPPLIER_EXPENSE", -12345, "VND", 0, "Verified supplier invoice fixture"))
+                        for index, event_type in enumerate(("PAYMENT_FEE", "WARRANTY_EXPENSE"), start=1):
+                            fields.update(request_id=f"typed-expense-request-{index}", event_type=event_type,
+                                          amount=str(500 * index), currency="XTR",
+                                          evidence=f"verified {event_type.lower()} fixture")
+                            for _ in range(2):
+                                conn.request("POST", "/financial-events/expense", urlencode(fields), headers=auth)
+                                response = conn.getresponse()
+                                self.assertEqual(response.status, 200)
+                                response.read()
+                            with closing(shop.connect()) as db:
+                                typed = db.execute(
+                                    "SELECT event_type,amount,currency,actor,evidence FROM financial_events "
+                                    "WHERE idempotency_key=?", ("admin-expense:" + fields["request_id"],),
+                                ).fetchall()
+                            self.assertEqual(len(typed), 1)
+                            self.assertEqual(tuple(typed[0]), (event_type, -500 * index, "XTR", 0,
+                                                               f"verified {event_type.lower()} fixture"))
                     finally:
                         conn.close()
                 finally:

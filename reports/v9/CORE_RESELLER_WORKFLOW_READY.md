@@ -32,7 +32,7 @@ The current published schema contains no warranty or replacement operation. Slot
 | Supplier purchase | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Supplier purchase remains after verified payment with the BWD order idempotency key; ambiguous results are not retried. The paid worker revalidates the latest snapshot, quote cost, stock, type and metadata immediately before calling the supplier; changed or unsupported terms enter owner review without a supplier call. Actual charge/balance evidence is recorded separately; pending charges are promoted only after exact order lookup confirms `completed`. Fresh confirmed insufficient balance creates a balance-only hold that an authenticated owner can resume after a fresh sufficient observation. No supplier POST was sent. |
 | Product delivery | **MOCK TESTED; LIVE UNVERIFIED** | Existing successful-response path queues encrypted delivery; no real supplier payload or Telegram delivery was exercised. |
 | Order tracking | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Public order lookup matches the saved supplier order code and quantity. It does not return delivery credentials; a timeout without a saved supplier order code remains for owner review. |
-| Profit reporting | **MOCK TESTED; LIVE UNVERIFIED; NET UNAVAILABLE** | Dashboard shows per-order/day/month/product revenue and supplier charges. Gross is calculated only for complete same-currency order pairs; XTR is not silently converted to VND/USD. Payment fees and warranty costs are not separately recorded, so net profit remains unavailable. Catalog quote cost is not treated as actual supplier spend. |
+| Profit reporting | **MOCK TESTED; LIVE UNVERIFIED; NET UNAVAILABLE** | Dashboard shows per-order/day/month/product revenue and supplier charges. Gross is calculated only for complete same-currency order pairs; XTR is not silently converted to VND/USD. Owner can record evidence-backed payment-fee and warranty-expense events per order and review totals by currency; these manual entries do not prove completeness, so net profit remains unavailable. Catalog quote cost is not treated as actual supplier spend. |
 | Owner support | **SOURCE PRESENT; OWNER CONTROL RETAINED** | V9.2 direct support and warranty review stay owner-managed. Supplier warranty automation is not documented. |
 | Refund management | **MOCK TESTED; OWNER APPROVAL REQUIRED** | V9.2 ordinary refunds require an explicit owner/admin decision; a customer request does not trigger a refund. No real refund was issued. |
 
@@ -48,7 +48,7 @@ The local paid-worker guard rechecks current BWD catalog metadata immediately be
 ## Evidence classification
 
 - **Public contract verified:** public Swagger/OpenAPI fields and routes; no authenticated access.
-- **Mock tested:** deterministic local test fixtures and fake transports; not provider behavior. Previous V9.4 offline regression passed **354/354 tests**; the priority continuation regression passes **365/365 tests**.
+- **Mock tested:** deterministic local test fixtures and fake transports; not provider behavior. Previous V9.4 offline regression passed **354/354 tests**; the supplier metadata continuation passed **365/365**; current typed expense ledger continuation passed **367/367**.
 - **Live verified:** none for HitMeow account authentication, balance, purchase, delivery, refund or customer payment.
 
 Supplier reference: [CanBoSo Buyer API Swagger](https://canboso.com/api/swagger/).

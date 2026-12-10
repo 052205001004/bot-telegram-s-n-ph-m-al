@@ -337,6 +337,7 @@ def payments_page(shop, page=1, *, page_size=50, filters=None, csrf=""):
             )}
     statuses = ("Đã xác nhận giả lập", "Đã hoàn", "Hoàn cần đối soát", "Đang hoàn tiền",
                 "Đã thanh toán", "Chờ thanh toán", "SALE", "REFUND", "SUPPLIER_EXPENSE",
+                "PAYMENT_FEE", "WARRANTY_EXPENSE",
                 "BALANCE_ADJUSTMENT")
     form = (f'<form method="get" action="/payments"><label>Từ ngày <input type="date" name="date_from" '
             f'value="{escape(date_from, quote=True)}"></label><label>Đến ngày <input type="date" name="date_to" '
@@ -375,14 +376,18 @@ def payments_page(shop, page=1, *, page_size=50, filters=None, csrf=""):
     expense_form = ""
     if csrf:
         expense_form = (
-            '<h2>Ghi chi phí nhà cung cấp</h2><p>Nhập số tiền dương; sổ ghi thành khoản chi âm. '
+            '<h2>Ghi khoản chi có bằng chứng</h2><p>Nhập số tiền dương; sổ ghi thành khoản chi âm. '
             'Chỉ ghi sau khi có hóa đơn hoặc bằng chứng đối chiếu.</p>'
             '<form method="post" action="/financial-events/expense">'
             f'<input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
             f'<input type="hidden" name="request_id" value="{secrets.token_urlsafe(24)}">'
             '<label>Mã đơn BWD <input name="order_id" maxlength="128" required></label>'
+            '<label>Loại khoản chi <select name="event_type">'
+            '<option value="SUPPLIER_EXPENSE">Chi phí nhập nhà cung cấp</option>'
+            '<option value="PAYMENT_FEE">Phí thanh toán</option>'
+            '<option value="WARRANTY_EXPENSE">Chi phí bảo hành</option></select></label>'
             '<label>Chi phí <input name="amount" type="number" min="1" max="1000000000000" required></label>'
-            '<label>Đơn vị <select name="currency"><option>VND</option><option>USD</option></select></label>'
+            '<label>Đơn vị <select name="currency"><option>VND</option><option>USD</option><option>XTR</option></select></label>'
             '<label>Tham chiếu hóa đơn <input name="reference" maxlength="200"></label>'
             '<label>Bằng chứng/ghi chú <input name="evidence" maxlength="500" required></label>'
             '<button>Ghi khoản chi</button></form>'
@@ -1500,7 +1505,16 @@ def gross_contribution_section(db, tables):
         expenses = db.execute("SELECT currency,SUM(amount) AS amount FROM financial_events "
                               "WHERE event_type='SUPPLIER_EXPENSE' GROUP BY currency").fetchall()
         if expenses:
-            manual_expenses = " · ".join(f"{row['currency']} {row['amount']:,}" for row in expenses)
+            manual_expenses = " · ".join(f"{row['currency']} {-row['amount']:,}" for row in expenses)
+    def expense_totals(event_type):
+        if "financial_events" not in tables:
+            return "Chưa có dữ liệu"
+        rows = db.execute("SELECT currency,SUM(amount) AS amount FROM financial_events "
+                          "WHERE event_type=? GROUP BY currency", (event_type,)).fetchall()
+        return (" · ".join(f"{row['currency']} {-row['amount']:,}" for row in rows)
+                if rows else "Chưa ghi nhận")
+    warranty_expenses = expense_totals("WARRANTY_EXPENSE")
+    payment_fees = expense_totals("PAYMENT_FEE")
     table = report_table(
         "Tổng doanh thu và giá vốn API theo cùng tiền tệ",
         ("Tiền tệ", "Đơn thanh toán", "Doanh thu", "Đơn có giá vốn", "Giá vốn API", "Biên gộp cùng đơn"),
@@ -1527,8 +1541,7 @@ def gross_contribution_section(db, tables):
     extras = report_table(
         "Khoản tài chính riêng, chưa quy đổi",
         ("Hoàn Stars", "Chi phí nhà cung cấp nhập thủ công", "Chi phí bảo hành", "Phí thanh toán", "Lợi nhuận ròng"),
-        [(refund_text, manual_expenses, "Unavailable · chưa có loại chi phí bảo hành riêng",
-          "Unavailable · chưa có nguồn phí thanh toán", "Unavailable")],
+        [(refund_text, manual_expenses, warranty_expenses, payment_fees, "Unavailable")],
         "Chưa có khoản tài chính.",
     )
     return (table + daily_table + monthly_table + product_table + order_table + extras
@@ -2748,6 +2761,7 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                 elif self.path == "/financial-events/expense":
                     request_id, = form["request_id"]
                     order_id, = form["order_id"]
+                    event_type, = form.get("event_type", ["SUPPLIER_EXPENSE"])
                     raw_amount, = form["amount"]
                     currency, = form["currency"]
                     reference, = form.get("reference", [""])
@@ -2755,10 +2769,11 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                     if (not 16 <= len(request_id) <= 100
                             or any(not (character.isascii() and (character.isalnum() or character in "_-"))
                                    for character in request_id)
+                            or event_type not in shop.financial_ledger.EXPENSE_TYPES
                             or not 1 <= len(order_id) <= 128
                             or not raw_amount.isascii() or not raw_amount.isdigit() or len(raw_amount) > 13
                             or not 1 <= int(raw_amount) <= 1_000_000_000_000
-                            or currency not in ("VND", "USD") or len(reference) > 200
+                            or currency not in shop.financial_ledger.CURRENCIES or len(reference) > 200
                             or not 1 <= len(evidence.strip()) <= 500):
                         raise ValueError("Thông tin chi phí hoặc bằng chứng không hợp lệ.")
                     with closing(shop.connect()) as db:
@@ -2766,15 +2781,15 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                             raise ValueError("Không tìm thấy đơn BWD được tham chiếu.")
                     values = shop.financial_ledger.event_values(
                         idempotency_key="admin-expense:" + request_id,
-                        event_type="SUPPLIER_EXPENSE", amount=-int(raw_amount), currency=currency,
+                        event_type=event_type, amount=-int(raw_amount), currency=currency,
                         source="ADMIN_WEB", order_id=order_id, reference=reference.strip() or None,
                         actor=0, evidence=evidence.strip(),
                     )
                     with closing(shop.connect()) as db, db:
                         db.execute("BEGIN IMMEDIATE")
                         shop.financial_ledger.record_in(db, values)
-                    record_admin_change(shop, "supplier_expense", order_id,
-                                        f"{currency} {-int(raw_amount)} · {evidence.strip()[:120]}")
+                    record_admin_change(shop, "order_expense", order_id,
+                                        f"{event_type} {currency} {-int(raw_amount)} · {evidence.strip()[:120]}")
                     self.respond(200, payments_page(shop, csrf=csrf))
                     return
                 elif self.path == "/resellers/issue":

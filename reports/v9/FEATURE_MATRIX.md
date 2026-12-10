@@ -4,7 +4,7 @@ This priority order changes sequencing only. It does not delete source, Feature 
 
 | Priority | Feature group | V9.4 status |
 |---|---|---|
-| P0 | Supplier contract, catalog/stock/price sync, 13% markup, valid customer payment, supplier balance, purchase, delivery, order/profit reconciliation | VND account products with empty promotions/requirements are eligible for mock-tested automatic flow. Metadata is synchronized and unsupported promotion/requirement products fail closed. HitMeow wallet linkage and live behavior remain unverified. |
+| P0 | Supplier contract, catalog/stock/price sync, 13% markup, valid customer payment, supplier balance, purchase, delivery, order/profit reconciliation | VND account products with empty promotions/requirements are eligible for mock-tested automatic flow. Metadata is synchronized and unsupported promotion/requirement products fail closed. Evidence-backed manual payment-fee and warranty-cost events are reported by currency; completeness/net profit, HitMeow wallet linkage and live behavior remain unverified. |
 | P0 | Customer support, warranty decisions, refunds and compensation | V9.2 owner-controlled workflows remain; a customer request does not issue an ordinary refund. Supplier warranty replacement remains unavailable without a contract. |
 | P1 | Telegram UX, Admin Dashboard, warranty operations, order history, restock notices, Excel export and VI/EN | Existing modules remain in source and tests. Follow-up work is prioritized after P0; live Telegram/Admin deployment is not verified. |
 | P2 | Multi-supplier, PostgreSQL/Redis, internal inventory, downstream reseller API, Mini App and advanced extensions | Retained in the matrix and fixed V9.1 denominator; P2 work cannot delay P0/P1. |
