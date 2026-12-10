@@ -12,7 +12,7 @@ from supplier_checkout import SupplierCheckout
 class LiveCommerce(StarsSandbox):
     supports_purchase_inputs = True
 
-    def __init__(self, shop, catalog, fetch, buy, key, vnd_per_star, clock=time, admin_ids=()):
+    def __init__(self, shop, catalog, fetch, buy, key, vnd_per_star, clock=time, admin_ids=(), terms=None):
         self.shop = shop
         self.stars = Stars(shop, key)
         self.fulfillment = Fulfillment(self.stars)
@@ -22,11 +22,14 @@ class LiveCommerce(StarsSandbox):
         self.fetch = fetch
         self.buy = buy
         self.clock = clock
+        self.terms = terms
         self.checkout = SupplierCheckout(
-            shop, catalog, self.stars, self.fulfillment, vnd_per_star, clock
+            shop, catalog, self.stars, self.fulfillment, vnd_per_star, clock, terms=terms,
         )
 
     def create_invoice(self, owner, product, quantity, *, idempotency_key=None, purchase_inputs=None):
+        if self.terms is not None:
+            self.terms.require_accepted(owner)
         if idempotency_key is not None:
             existing = self.checkout.resume_intent(
                 owner, product, quantity, idempotency_key, purchase_inputs,
@@ -48,16 +51,25 @@ class LiveCommerce(StarsSandbox):
             return super().payment_update(update, call)
         fresh, _ = self.catalog.read()
         now = self.clock()
-        accepted = fresh is not None and 0 <= now - fresh < 15
+        catalog_valid = fresh is not None and 0 <= now - fresh < 15
+        terms_accepted = (self.terms is None or self.terms.accepted(query["from"]["id"]))
+        accepted = catalog_valid and terms_accepted
         accepted = accepted and self.checkout.precheckout(query["from"]["id"], query)
         answer = {"pre_checkout_query_id": query["id"], "ok": accepted}
         if not accepted:
             locale = self.shop.languages.get(query["from"]["id"])
-            answer["error_message"] = tr(
-                locale,
-                "Danh mục đã thay đổi hoặc hết hạn. Hãy tạo lại hóa đơn.",
-                "The catalog changed or expired. Create a new invoice.",
-            )
+            if not terms_accepted:
+                answer["error_message"] = tr(
+                    locale,
+                    "Bạn cần đọc và chấp thuận Terms hiện tại trước khi thanh toán.",
+                    "Read and accept the current Terms before paying.",
+                )
+            else:
+                answer["error_message"] = tr(
+                    locale,
+                    "Danh mục đã thay đổi hoặc hết hạn. Hãy tạo lại hóa đơn.",
+                    "The catalog changed or expired. Create a new invoice.",
+                )
         call("answerPreCheckoutQuery", **answer)
         return True
 

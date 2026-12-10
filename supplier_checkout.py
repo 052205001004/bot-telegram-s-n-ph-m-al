@@ -51,7 +51,7 @@ def validate_purchase_inputs(sku, kind, requirements_json, quantity, purchase_in
 
 
 class SupplierCheckout:
-    def __init__(self, shop, catalog, stars, fulfillment, vnd_per_star, clock=time):
+    def __init__(self, shop, catalog, stars, fulfillment, vnd_per_star, clock=time, terms=None):
         if type(vnd_per_star) is not int or vnd_per_star <= 0:
             raise ValueError("Cần tỷ lệ VND/Stars dương.")
         self.shop = shop
@@ -60,6 +60,7 @@ class SupplierCheckout:
         self.fulfillment = fulfillment
         self.vnd_per_star = vnd_per_star
         self.clock = clock
+        self.terms = terms
         self.pricing = Pricing(shop)
         self.balance = SupplierBalanceBook(shop, clock=clock)
         migrate(shop.path, "supplier_checkout", ((
@@ -148,6 +149,8 @@ class SupplierCheckout:
         ).fetchone()
 
     def resume_intent(self, owner, catalog_id, quantity, idempotency_key, purchase_inputs=None):
+        if self.terms is not None:
+            self.terms.require_accepted(owner)
         if idempotency_key is None:
             return None
         if (not isinstance(idempotency_key, str) or not idempotency_key.strip()
@@ -199,6 +202,8 @@ class SupplierCheckout:
         return invoice
 
     def quote(self, owner, catalog_id, quantity, *, idempotency_key=None, purchase_inputs=None):
+        if self.terms is not None:
+            self.terms.require_accepted(owner)
         if type(quantity) is not int or not 1 <= quantity <= 99:
             raise ValueError("Số lượng phải từ 1 đến 99.")
         fetched, products = self.catalog.read()
@@ -297,13 +302,17 @@ class SupplierCheckout:
 
     def precheckout(self, owner, query):
         now = self.clock()
+        terms_field = (", EXISTS(SELECT 1 FROM terms_document td JOIN terms_acceptances ta "
+                       "ON ta.version=td.version WHERE td.singleton=1 "
+                       "AND ta.telegram_user_id=o.owner) AS terms_accepted"
+                       if self.terms is not None else "")
         with closing(self.shop.connect()) as db:
             match = db.execute("""
                 SELECT i.order_id,q.cost AS quoted_cost, q.expires, p.cost, p.stock, p.active, p.kind,
                        q.kind AS quoted_kind,q.promotions_json AS quoted_promotions,
                        q.purchase_requirements_json AS quoted_requirements,
                        p.promotions_json, p.purchase_requirements_json,j.purchase_inputs,
-                       o.qty, o.total, p.sku, c.fetched_at, a.category_id
+                       o.qty, o.total, p.sku, c.fetched_at, a.category_id""" + terms_field + """
                 FROM stars_invoices i JOIN orders o ON o.id=i.order_id
                 JOIN supplier_quotes q ON q.order_id=o.id
                 JOIN supplier_jobs j ON j.order_id=o.id
@@ -318,6 +327,8 @@ class SupplierCheckout:
                             category_id=match["category_id"],
                         )
                         * match["qty"]) if match else None
+        if self.terms is not None and (match is None or not match["terms_accepted"]):
+            return False
         try:
             saved_inputs = (json.loads(self.stars.open(
                 match["order_id"], match["purchase_inputs"],

@@ -601,6 +601,8 @@ def main():
     from warranty_telegram import download_telegram_file, ingest_warranty_message
     from support_contact import SupportContact
     from refund_approval import RefundApprovals
+    from terms import Terms
+    from terms_ui import accept_terms_callback, terms_prompt
 
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST", "LIVE_PURCHASE"):
@@ -621,6 +623,7 @@ def main():
     if live_sales:
         db_path = os.getenv("LIVE_SHOP_DB", "shop-live.sqlite")
     shop = Shop(db_path)
+    terms = Terms(shop)
     if mode == "MOCK" and os.getenv("INTERNAL_INVENTORY_KEY"):
         try:
             shop.configure_internal_inventory(bytes.fromhex(os.environ["INTERNAL_INVENTORY_KEY"]))
@@ -683,6 +686,7 @@ def main():
                 CanBoSoPurchase(supplier_key, enabled=True).buy,
                 key, int(os.environ.get("LIVE_VND_PER_STAR", "")),
                 admin_ids=admin_ids,
+                terms=terms,
             )
         except ValueError:
             raise SystemExit("Cấu hình khóa giao hàng hoặc tỷ lệ Stars live không hợp lệ.") from None
@@ -789,6 +793,23 @@ def main():
                     data = callback.get("data", "")
                     if isinstance(data, str) and data.startswith("restock_buy:"):
                         handle_restock_callback(callback, restock, shop, sandbox, mode, call)
+                    elif isinstance(data, str) and data.startswith("terms:accept:"):
+                        user_id = callback.get("from", {}).get("id")
+                        accepted = accept_terms_callback(terms, callback)
+                        locale = shop.languages.get(user_id) if type(user_id) is int else None
+                        answer = tr(locale, "Đã ghi nhận chấp thuận Terms hiện tại.",
+                                    "Acceptance of the current Terms was recorded.") if accepted else tr(
+                                        locale,
+                                        "Phiên bản Terms đã đổi hoặc chưa được cấu hình. Hãy mở lại /terms.",
+                                        "The Terms changed or are not configured. Open /terms again.",
+                                    )
+                        call("answerCallbackQuery", callback_query_id=callback.get("id", ""),
+                             text=answer, show_alert=not accepted)
+                        if accepted:
+                            call("sendMessage", chat_id=user_id, text=tr(
+                                locale, "Đã chấp thuận. Bạn có thể tiếp tục mua hàng.",
+                                "Accepted. You can continue shopping.",
+                            ))
                     elif isinstance(data, str) and data.startswith("support:"):
                         handle_support_callback(callback, shop, support_contact, call, mode=mode,
                                                 notifications=restock is not None)
@@ -832,6 +853,11 @@ def main():
                 if selection is not None:
                     answer, menu = selection
                     call("sendMessage", chat_id=owner, text=answer, reply_markup=menu)
+                    continue
+                if args[0] == "/terms":
+                    prompt = terms_prompt(terms, locale)
+                    call("sendMessage", chat_id=owner, text=prompt["text"],
+                         reply_markup=prompt["reply_markup"] or reply_markup)
                     continue
                 if args[0] in ("/support", "/paysupport"):
                     panel, markup = support_contact.customer_panel(

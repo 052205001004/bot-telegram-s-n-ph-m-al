@@ -224,6 +224,10 @@ class CustomerLanguageTests(unittest.TestCase):
             ], time())
             from supplier_balance import SupplierBalanceBook
             SupplierBalanceBook(shop).record_manual(1_000_000, "VND", 22, "fresh test balance")
+            from terms import Terms
+            terms = Terms(shop)
+            document = terms.set_text("Owner-authored test Terms.", actor_id=0, actor_is_admin=True)
+            terms.accept(22, document["version"])
 
             replies = poll(db, [
                 message(1, 22, "/language en"),

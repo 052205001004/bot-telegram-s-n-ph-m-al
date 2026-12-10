@@ -789,8 +789,21 @@ def settings_section(mode, environ=None, *, shop=None, csrf="", support=None):
 <button>Lưu liên hệ</button></form>
 <form method="post" action="/settings/support/reset"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}"><button>Khôi phục SUPPORT_USERNAME</button></form>
 <p>Owner Telegram ID chỉ dùng cho quyền và thông báo; cấu hình không hiển thị token.</p>"""
+    terms_html = ""
+    if shop is not None:
+        from terms import MAX_TERMS_CHARACTERS, Terms
+
+        terms = Terms(shop).current()
+        body = terms["body"] if terms else ""
+        version = terms["version"] if terms else "Chưa cấu hình"
+        terms_html = f"""<h2>Điều khoản mua hàng</h2>
+<p>Chỉ nhập nội dung do owner cung cấp. Khi lưu nội dung mới, khách phải chấp thuận lại phiên bản hiện tại. Checkout LIVE_PURCHASE bị khóa đến khi đã cấu hình Terms và khách chấp thuận.</p>
+<p>Phiên bản: {escape(version)}</p>
+<form method="post" action="/settings/terms"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">
+<label>Nội dung Terms<textarea name="terms" maxlength="{MAX_TERMS_CHARACTERS}" rows="14" required>{escape(body)}</textarea></label>
+<button>Lưu Terms</button></form>"""
     return admin_page(
-        "Cài đặt", "<p>Chỉ hiển thị mode và các công tắc không bí mật.</p>" + table + support_html
+        "Cài đặt", "<p>Chỉ hiển thị mode và các công tắc không bí mật.</p>" + table + support_html + terms_html
     )
 
 
@@ -1213,6 +1226,11 @@ ADMIN_EN = {
     "Kho mã nội bộ chưa bật. Cấu hình INTERNAL_INVENTORY_KEY 32-byte hex rồi khởi động lại.":
         "Internal inventory is disabled. Configure a 32-byte hex INTERNAL_INVENTORY_KEY and restart.",
     "Lưu cài đặt": "Save settings", "Cài đặt quản trị": "Admin settings", "Múi giờ": "Timezone",
+    "Điều khoản mua hàng": "Purchase Terms",
+    "Chỉ nhập nội dung do owner cung cấp. Khi lưu nội dung mới, khách phải chấp thuận lại phiên bản hiện tại. Checkout LIVE_PURCHASE bị khóa đến khi đã cấu hình Terms và khách chấp thuận.":
+        "Only enter Terms supplied by the owner. Saving new content requires customers to accept the current version again. LIVE_PURCHASE checkout remains blocked until Terms are configured and accepted.",
+    "Phiên bản": "Version", "Chưa cấu hình": "Not configured",
+    "Nội dung Terms": "Terms text", "Lưu Terms": "Save Terms",
     "Đại lý đã đăng ký": "Registered resellers", "Tạo khóa": "Issue key", "Thu hồi": "Revoke",
     "Xoay khóa": "Rotate key", "Phê duyệt": "Approve", "Tạm ngưng": "Suspend",
     "Đã hết hạn": "Expired", "Đang hoạt động": "Active", "Đang xem xét": "Under review",
@@ -2432,14 +2450,15 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                                  "/categories/assign",
                                  "/wallet/prepare", "/wallet/confirm", "/refunds/action", "/refunds/confirm",
                                  "/refunds/request",
-                                 "/settings/support", "/settings/support/reset",
+                                 "/settings/support", "/settings/support/reset", "/settings/terms",
                                  *reseller_paths, *action_paths, *inventory_paths):
                 self.respond(404)
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 size_limit = (2_500_000 if self.path == "/internal-inventory/import" else
-                              5_500_000 if self.path == "/warranty/attachment" else 8192)
+                              5_500_000 if self.path == "/warranty/attachment" else
+                              45_000 if self.path == "/settings/terms" else 8192)
                 if not 0 < size <= size_limit:
                     raise ValueError
                 body = self.rfile.read(size)
@@ -2549,6 +2568,15 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                 elif self.path == "/settings/support/reset":
                     support_contact.reset_username(actor_id=0, actor_is_admin=True)
                     record_admin_change(shop, "reset_support_username", 0)
+                    self.respond(200, settings_section(mode, shop=shop, csrf=csrf,
+                                                       support=support_contact))
+                    return
+                elif self.path == "/settings/terms":
+                    from terms import Terms
+
+                    body, = form["terms"]
+                    document = Terms(shop).set_text(body, actor_id=0, actor_is_admin=True)
+                    record_admin_change(shop, "set_purchase_terms", 0, document["version"])
                     self.respond(200, settings_section(mode, shop=shop, csrf=csrf,
                                                        support=support_contact))
                     return

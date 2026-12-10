@@ -55,6 +55,32 @@ def running_admin(shop, mode="MOCK", *, balance_fetcher=None):
 
 
 class AdminTests(unittest.TestCase):
+    def test_owner_configures_purchase_terms_in_authenticated_settings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "owner-terms.sqlite")
+            shop.seed()
+            from terms import Terms
+
+            with running_admin(shop) as request:
+                self.assertEqual(request("POST", "/settings/terms", {"terms": "not authorized"},
+                                         authenticated=False)[0], 401)
+                status, page = request("GET", "/settings")
+                self.assertEqual(status, 200)
+                self.assertIn('action="/settings/terms"', page)
+                csrf = re.search(r'name="csrf" value="([^\"]+)"', page)[1]
+                owner_text = "Điều khoản bán hàng do owner cung cấp.\nKhông thu thập mật khẩu."
+                status, page = request("POST", "/settings/terms", {
+                    "csrf": csrf, "terms": owner_text,
+                })
+                self.assertEqual(status, 200)
+                self.assertIn("Điều khoản mua hàng", page)
+            current = Terms(shop).current()
+            self.assertEqual(current["body"], owner_text)
+            with closing(shop.connect()) as db:
+                self.assertEqual(db.execute(
+                    "SELECT action,value FROM admin_actions WHERE action='set_purchase_terms'"
+                ).fetchone()[0], "set_purchase_terms")
+
     def test_english_page_catalog_audit_and_dynamic_text_preservation(self):
         with tempfile.TemporaryDirectory() as folder:
             shop = Shop(Path(folder) / "admin-translation-audit.sqlite")

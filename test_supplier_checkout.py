@@ -456,3 +456,32 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.stars.shop.categories.unassign("CANBOSO", "fixture-sku")
         fallback = self.checkout.quote(12, 1, 2)
         self.assertEqual(fallback["prices"][0]["amount"], 382)
+
+    def test_live_checkout_requires_current_terms_before_invoice_and_precheckout(self):
+        from live_commerce import LiveCommerce
+        from terms import Terms
+
+        terms = Terms(self.stars.shop)
+        buy = Mock()
+        commerce = LiveCommerce(self.stars.shop, self.catalog, Mock(), buy,
+                                bytes(32), 1000, clock=lambda: 100, terms=terms)
+        with self.assertRaisesRegex(ValueError, "not configured"):
+            commerce.create_invoice(12, 1, 1)
+
+        terms.set_text("Owner-authored Terms version 1", actor_id=0, actor_is_admin=True)
+        with self.assertRaisesRegex(ValueError, "accept"):
+            commerce.create_invoice(12, 1, 1)
+        first = terms.current()
+        self.assertTrue(terms.accept(12, first["version"]))
+        invoice = commerce.create_invoice(12, 1, 1)
+        query = dict(currency="XTR", total_amount=invoice["prices"][0]["amount"],
+                     invoice_payload=invoice["payload"], id="terms-precheckout",
+                     **{"from": {"id": 12}})
+        telegram = Mock()
+        commerce.payment_update({"pre_checkout_query": query}, telegram)
+        self.assertTrue(telegram.call_args.kwargs["ok"])
+
+        terms.set_text("Owner-authored Terms version 2", actor_id=0, actor_is_admin=True)
+        commerce.payment_update({"pre_checkout_query": dict(query, id="old-terms")}, telegram)
+        self.assertFalse(telegram.call_args.kwargs["ok"])
+        buy.assert_not_called()
