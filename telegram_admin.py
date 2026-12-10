@@ -3,11 +3,12 @@ from contextlib import closing
 
 from schema import migrate
 from pricing import Pricing
+from care import CustomerCare
 
 
 
 class TelegramAdmin:
-    commands = {"/admin", "/admin_tickets", "/admin_ticket", "/admin_warranties", "/admin_close",
+    commands = {"/admin", "/admin_tickets", "/admin_ticket", "/admin_reply", "/admin_warranties", "/admin_close",
                 "/admin_products", "/admin_stock", "/admin_markup", "/admin_orders", "/admin_order",
                 "/admin_customers", "/admin_customer", "/admin_resellers", "/admin_subscribers",
                 "/admin_unsubscribe"}
@@ -17,6 +18,7 @@ class TelegramAdmin:
         self.ids = frozenset(ids)
         self.mock = mock
         self.pricing = Pricing(shop)
+        self.care = CustomerCare(shop)
         migrate(shop.path, "telegram_admin", ((
             """CREATE TABLE admin_actions (
                 id INTEGER PRIMARY KEY, actor INTEGER NOT NULL, action TEXT NOT NULL,
@@ -34,6 +36,7 @@ class TelegramAdmin:
             case ["/admin"]:
                 stock_menu = "\n/admin_stock <mã> <tồn kho>" if self.mock else ""
                 return ("Quản trị BWD\n/admin_tickets\n/admin_warranties\n/admin_ticket <mã>\n"
+                        "/admin_reply <mã> <nội dung>\n"
                         "/admin_close <mã> [phản hồi cho khách]\n/admin_orders [trang]\n"
                         "/admin_order <mã đơn>\n/admin_products\n/admin_customers [trang]\n"
                         "/admin_customer <Telegram ID>\n/admin_resellers [trang]\n"
@@ -111,6 +114,8 @@ class TelegramAdmin:
                     for r in rows
                 ) or "Chưa có yêu cầu."
             case ["/admin_ticket", ticket]:
+                if not self.valid_identifier(ticket):
+                    return "Dùng /admin_ticket <mã>."
                 with closing(self.shop.connect()) as db:
                     row = db.execute("SELECT id,order_id,status,body,resolution FROM tickets WHERE id=?",
                                      (ticket,)).fetchone()
@@ -121,7 +126,26 @@ class TelegramAdmin:
                     lines.insert(1, f"Đơn {row['order_id']}")
                 if row['resolution']:
                     lines.append(f"Phản hồi · {row['resolution']}")
+                messages = self.care.messages(row["id"], limit=6)
+                if len(messages) > 5:
+                    lines.append("Hiển thị 5 phản hồi mới nhất; còn phản hồi cũ hơn.")
+                    messages = messages[-5:]
+                for message in messages:
+                    label = "Quản trị" if message["sender"] == "ADMIN" else "Khách"
+                    lines.append(f"{label} · {message['created_at']}\n{message['body']}")
                 return "\n".join(lines)
+            case ["/admin_reply", ticket, *words]:
+                if not self.valid_identifier(ticket) or not words:
+                    return "Dùng /admin_reply <mã> <nội dung>."
+                body = " ".join(words).strip()
+                if not 1 <= len(body) <= 500:
+                    return "Nội dung cần có từ 1 đến 500 ký tự."
+                result = self.care.append_admin_message(int(ticket), body, owner)
+                if result is None:
+                    return "Không tìm thấy yêu cầu."
+                if result is False:
+                    return "Yêu cầu đã đóng, không thể gửi phản hồi."
+                return f"Đã gửi phản hồi cho yêu cầu #{ticket}."
             case ["/admin_products"]:
                 if not self.mock:
                     return "Danh mục CanBoSo được đồng bộ từ nhà cung cấp."

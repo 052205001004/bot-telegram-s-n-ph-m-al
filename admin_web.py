@@ -587,19 +587,41 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK"):
     )
     cards = "".join(f"<div><b>{value:,}</b><br>{label}</div>" for label, value in stats)
     rows = []
-    for row in ticket_rows(shop):
+    care = CustomerCare(shop)
+    tickets = ticket_rows(shop)
+    threads = care.messages_for_tickets([row["id"] for row in tickets])
+    for row in tickets:
         ident = row["id"]
         kind = "Bảo hành" if row["order_id"] else "Hỗ trợ"
         action = ""
+        thread_state = threads.get(ident, {"messages": [], "total": 0})
+        thread_messages = thread_state["messages"]
+        thread = []
+        if thread_state["total"] > len(thread_messages):
+            thread.append(
+                f"<p>Hiển thị {len(thread_messages)} phản hồi mới nhất; "
+                f"còn {thread_state['total'] - len(thread_messages)} phản hồi cũ hơn.</p>"
+            )
+        for message in thread_messages:
+            sender = "Quản trị" if message["sender"] == "ADMIN" else "Khách"
+            body = escape(message["body"]).replace("\n", "<br>")
+            thread.append(
+                f"<p><strong>{sender} · {escape(message['created_at'])}</strong><br>{body}</p>"
+            )
         if row["status"] == "OPEN":
             action = (
                 f'<form method="post" action="/tickets/close">'
-                f'<input type="hidden" name="csrf" value="{csrf}">'
+                f'<input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
                 f'<button name="id" value="{ident}">Đóng yêu cầu</button></form>'
+                f'<form method="post" action="/tickets/reply">'
+                f'<input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
+                f'<input type="hidden" name="id" value="{ident}">'
+                f'<label>Phản hồi <textarea name="message" maxlength="500" required></textarea></label>'
+                f'<button>Gửi phản hồi</button></form>'
             )
         rows.append(
             f"<tr><td>{ident}</td><td>{kind}</td><td>{escape(row['body'])}</td>"
-            f"<td>{row['status']}</td><td>{action}</td></tr>"
+            f"<td>{row['status']}</td><td>{''.join(thread)}</td><td>{action}</td></tr>"
         )
     return admin_page("Quản trị", f"""<section>{cards}</section>
 {charts}
@@ -620,7 +642,7 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK"):
 <label>Điểm cơ bản <input name="points" type="number" min="0" max="100000" value="1300" required></label>
 <button>Lưu quy tắc</button></form><ul>{prices}</ul>
 <h2>Yêu cầu mới nhất</h2><table><thead><tr><th>Mã</th><th>Loại</th><th>Nội dung</th>
-<th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
+<th>Trạng thái</th><th>Trao đổi</th><th>Thao tác</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
 """)
 
 
@@ -684,7 +706,7 @@ def handler_for(shop, password, *, mode="MOCK"):
                 return
             reseller_paths = ("/resellers/issue", "/resellers/revoke", "/resellers/rotate")
             action_paths = ("/delivery-review",)
-            if self.path not in ("/tickets/close", "/pricing", "/products", "/product-details",
+            if self.path not in ("/tickets/close", "/tickets/reply", "/pricing", "/products", "/product-details",
                                  *reseller_paths, *action_paths):
                 self.respond(404)
                 return
@@ -799,6 +821,20 @@ def handler_for(shop, password, *, mode="MOCK"):
                     target, = form["target"]
                     points, = form["points"]
                     shop.pricing.set_rule(0, scope, target, int(points))
+                elif self.path == "/tickets/reply":
+                    identifier, = form["id"]
+                    message, = form["message"]
+                    if (not identifier.isascii() or not identifier.isdigit() or len(identifier) > 19
+                            or not 0 < int(identifier) < 2**63):
+                        raise ValueError
+                    message = CustomerCare.validate_message(message)
+                    result = CustomerCare(shop).append_admin_message(int(identifier), message, 0)
+                    if result is None:
+                        self.respond(404)
+                        return
+                    if result is False:
+                        self.respond(409)
+                        return
                 else:
                     identifier, = form["id"]
                     ticket_id = int(identifier)

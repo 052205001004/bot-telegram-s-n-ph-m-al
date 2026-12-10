@@ -394,6 +394,74 @@ class AdminTests(unittest.TestCase):
                     server.shutdown()
                     worker.join()
 
+    def test_dashboard_ticket_thread_reply_requires_auth_csrf_and_open_ticket(self):
+        from admin_web import close_ticket
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "shop.sqlite")
+            shop.seed()
+            care = CustomerCare(shop)
+            ticket = care.create(77, "Customer <question>")
+            with ThreadingHTTPServer(("127.0.0.1", 0), handler_for(shop, "test-password")) as server:
+                worker = Thread(target=server.serve_forever)
+                worker.start()
+                try:
+                    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    try:
+                        auth = {"Authorization": "Basic " + base64.b64encode(
+                            b"admin:test-password").decode()}
+                        conn.request("GET", "/")
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 401)
+                        response.read()
+
+                        conn.request("GET", "/", headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 200)
+                        html = response.read().decode()
+                        self.assertIn("Customer &lt;question&gt;", html)
+                        self.assertNotIn("Customer <question>", html)
+                        csrf = re.search(r'name="csrf" value="([^"]+)"', html)[1]
+                        form = {"id": ticket, "message": "<script>Dashboard reply</script>", "csrf": csrf}
+
+                        for token, status in (("wrong", 403), (csrf, 303)):
+                            conn.request("POST", "/tickets/reply",
+                                         urlencode({**form, "csrf": token}), headers=auth)
+                            response = conn.getresponse()
+                            self.assertEqual(response.status, status)
+                            response.read()
+
+                        conn.request("GET", "/", headers=auth)
+                        response = conn.getresponse()
+                        html = response.read().decode()
+                        self.assertIn("&lt;script&gt;Dashboard reply&lt;/script&gt;", html)
+                        self.assertNotIn("<script>Dashboard reply", html)
+                        with closing(shop.connect()) as db:
+                            audit = db.execute(
+                                "SELECT actor,action,target,value FROM admin_actions WHERE action='reply_ticket'"
+                            ).fetchone()
+                        self.assertEqual(tuple(audit), (0, "reply_ticket", ticket, None))
+
+                        conn.request("POST", "/tickets/reply", urlencode({
+                            "id": ticket, "message": "x" * 501, "csrf": csrf,
+                        }), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 400)
+                        response.read()
+
+                        self.assertTrue(close_ticket(shop, ticket))
+                        conn.request("POST", "/tickets/reply", urlencode({
+                            "id": ticket, "message": "late reply", "csrf": csrf,
+                        }), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 409)
+                        response.read()
+                    finally:
+                        conn.close()
+                finally:
+                    server.shutdown()
+                    worker.join()
+
     def test_reseller_key_management_shows_secrets_once_and_audits_lifecycle(self):
         from reseller import digest
 

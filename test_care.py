@@ -5,6 +5,7 @@ from contextlib import closing
 
 from care import CustomerCare, customer_reply
 from shop import Shop
+from telegram_admin import TelegramAdmin
 
 
 class CustomerCareTests(unittest.TestCase):
@@ -24,6 +25,60 @@ class CustomerCareTests(unittest.TestCase):
         self.assertEqual(self.care.list(2), [])
         with self.assertRaises(ValueError):
             self.care.create(1, " ")
+
+    def test_faq_and_support_guidance_are_localized_and_match_available_commands(self):
+        faq = customer_reply(self.care, 1, ["/faq"], locale="en")
+        self.assertIn("/catalog", faq)
+        self.assertIn("/ticket_reply", faq)
+        self.assertIn("MOCK never charges real money", faq)
+        self.assertIn("/faq", customer_reply(self.care, 1, ["/support"], locale="en"))
+
+    def test_customer_can_reply_to_owned_open_ticket_and_read_thread(self):
+        ticket = self.care.create(31, "The first message")
+
+        self.assertEqual(
+            customer_reply(self.care, 31, ["/ticket_reply", str(ticket), "More", "details"]),
+            f"Đã gửi phản hồi cho yêu cầu #{ticket}.",
+        )
+        thread = customer_reply(self.care, 31, ["/ticket", str(ticket)])
+        self.assertIn("The first message", thread)
+        self.assertIn("More details", thread)
+        self.assertEqual(
+            customer_reply(self.care, 32, ["/ticket_reply", str(ticket), "Private"]),
+            "Không tìm thấy yêu cầu của bạn.",
+        )
+        self.assertEqual(
+            customer_reply(self.care, 32, ["/ticket_reply", str(ticket), "x" * 501]),
+            "Không tìm thấy yêu cầu của bạn.",
+        )
+        self.assertNotIn("Private", customer_reply(self.care, 31, ["/ticket", str(ticket)]))
+
+        too_long = customer_reply(self.care, 31, ["/ticket_reply", str(ticket), "x" * 501])
+        self.assertIn("500", too_long)
+
+    def test_dashboard_thread_batch_caps_messages_and_reports_older_count(self):
+        tickets = [self.care.create(80 + index, f"Question {index}") for index in range(3)]
+        admin = TelegramAdmin(self.shop, [99])
+        for ticket in tickets:
+            for index in range(4):
+                self.assertIn("Đã gửi phản hồi", admin.reply(99, ["/admin_reply", str(ticket), f"reply{index}"]))
+
+        threads = self.care.messages_for_tickets(tickets, per_ticket_limit=2, total_limit=5)
+
+        self.assertEqual(sum(len(thread["messages"]) for thread in threads.values()), 5)
+        self.assertEqual(threads[tickets[-1]]["total"], 4)
+        self.assertEqual([message["body"] for message in threads[tickets[-1]]["messages"]], ["reply2", "reply3"])
+
+    def test_ticket_migration_preserves_legacy_ticket_rows(self):
+        ticket = self.care.create(41, "Legacy ticket")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("DROP TABLE ticket_messages")
+            db.execute("UPDATE schema_versions SET version=2 WHERE component='customer_care'")
+
+        upgraded = CustomerCare(self.shop)
+
+        self.assertEqual(upgraded.ticket(41, ticket)["body"], "Legacy ticket")
+        self.assertEqual(upgraded.messages(ticket), [])
 
     def test_profile_totals_keep_confirmed_vnd_and_xtr_separate(self):
         from refunds import Refunds

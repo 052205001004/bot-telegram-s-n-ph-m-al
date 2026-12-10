@@ -202,10 +202,82 @@ class AdminTelegramTests(unittest.TestCase):
             reply = customer_reply(care, 1, ["/ticket", ticket], locale="en")
             self.assertIn("Closed", reply)
             self.assertIn("Issue resolved", reply)
+            self.assertIn("đã đóng", customer_reply(care, 1, ["/ticket_reply", ticket, "Late"]))
             self.assertNotIn(payload, reply)
             self.assertNotIn("Different reply", reply)
             self.assertNotIn("Issue resolved", customer_reply(care, 2, ["/ticket", ticket]))
             self.assertNotIn(f"#{ticket} ·", admin.reply(99, ["/admin_warranties"]))
+
+    def test_admin_can_reply_to_open_ticket_and_closed_ticket_rejects_messages(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "shop.sqlite")
+            shop.seed()
+            care = CustomerCare(shop)
+            ticket = care.create(3, "Customer question")
+            admin = TelegramAdmin(shop, [99])
+
+            self.assertIn("không có quyền", admin.reply(4, ["/admin_ticket", str(ticket)]))
+            self.assertIn("không có quyền", admin.reply(4, ["/admin_reply", str(ticket), "No"]))
+            self.assertEqual(
+                admin.reply(99, ["/admin_reply", str(ticket), "Admin", "answer"]),
+                f"Đã gửi phản hồi cho yêu cầu #{ticket}.",
+            )
+            thread = admin.reply(99, ["/admin_ticket", str(ticket)])
+            self.assertIn("Customer question", thread)
+            self.assertIn("Admin answer", thread)
+            with closing(shop.connect()) as db:
+                audit = db.execute(
+                    "SELECT actor,action,target,value FROM admin_actions WHERE action='reply_ticket'"
+                ).fetchone()
+            self.assertEqual(tuple(audit), (99, "reply_ticket", ticket, None))
+            self.assertIn("Đã lưu thay đổi.", admin.reply(99, ["/admin_close", str(ticket)]))
+            self.assertIn("đã đóng", admin.reply(99, ["/admin_reply", str(ticket), "Late"]))
+            self.assertNotIn("Late", admin.reply(99, ["/admin_ticket", str(ticket)]))
+            self.assertIn("500", admin.reply(99, ["/admin_reply", str(ticket), "x" * 501]))
+
+    def test_admin_reply_and_audit_are_atomic_when_audit_insert_fails(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "shop.sqlite")
+            shop.seed()
+            care = CustomerCare(shop)
+            ticket = care.create(3, "Customer question")
+            admin = TelegramAdmin(shop, [99])
+            with closing(shop.connect()) as db, db:
+                db.execute("""
+                    CREATE TRIGGER reject_ticket_audit BEFORE INSERT ON admin_actions
+                    WHEN NEW.action='reply_ticket'
+                    BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END
+                """)
+
+            with self.assertRaises(sqlite3.IntegrityError):
+                admin.reply(99, ["/admin_reply", str(ticket), "Must rollback"])
+
+            self.assertEqual(care.messages(ticket), [])
+            with closing(shop.connect()) as db:
+                self.assertEqual(db.execute(
+                    "SELECT COUNT(*) FROM admin_actions WHERE action='reply_ticket'"
+                ).fetchone()[0], 0)
+
+    def test_ticket_conversation_view_is_capped_to_latest_five_messages(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "shop.sqlite")
+            shop.seed()
+            care = CustomerCare(shop)
+            ticket = care.create(3, "Question " + "q" * 480)
+            admin = TelegramAdmin(shop, [99])
+            for number in range(7):
+                result = admin.reply(99, ["/admin_reply", str(ticket), f"reply{number}", "x" * 480])
+                self.assertIn("Đã gửi phản hồi", result)
+
+            detail = admin.reply(99, ["/admin_ticket", str(ticket)])
+
+            self.assertIn("reply2", detail)
+            self.assertIn("reply6", detail)
+            self.assertNotIn("reply1", detail)
+            self.assertIn("còn phản hồi cũ hơn", detail)
+            self.assertLess(len(detail), 4096)
 
     def test_allowlist_ticket_and_stock_with_audit(self):
         with tempfile.TemporaryDirectory() as folder:

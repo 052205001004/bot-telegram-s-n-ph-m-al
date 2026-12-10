@@ -22,7 +22,16 @@ class CustomerCare:
                 CREATE INDEX IF NOT EXISTS tickets_owner ON tickets(owner, id);
                 CREATE UNIQUE INDEX IF NOT EXISTS one_open_warranty
                     ON tickets(order_id) WHERE status='OPEN' AND order_id IS NOT NULL;
-            """)), ("ALTER TABLE tickets ADD COLUMN resolution TEXT",)))
+            """)), ("ALTER TABLE tickets ADD COLUMN resolution TEXT",), tuple(statements("""
+                CREATE TABLE ticket_messages (
+                    id INTEGER PRIMARY KEY,
+                    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+                    sender TEXT NOT NULL CHECK(sender IN ('CUSTOMER','ADMIN')),
+                    body TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX ticket_messages_ticket ON ticket_messages(ticket_id,id);
+            """))))
 
     def register(self, owner):
         with closing(self.shop.connect()) as db, db:
@@ -84,6 +93,86 @@ class CustomerCare:
                 (owner, ticket)
             ).fetchone()
 
+    def messages(self, ticket, limit=50):
+        limit = min(max(int(limit), 1), 50)
+        with closing(self.shop.connect()) as db:
+            return db.execute(
+                "SELECT sender,body,created_at FROM ("
+                "SELECT id,sender,body,created_at FROM ticket_messages WHERE ticket_id=? "
+                "ORDER BY id DESC LIMIT ?) ORDER BY id", (ticket, limit)
+            ).fetchall()
+
+    def messages_for_tickets(self, tickets, *, per_ticket_limit=2, total_limit=200):
+        ticket_ids = list(dict.fromkeys(int(ticket) for ticket in tickets))[:100]
+        if not ticket_ids:
+            return {}
+        per_ticket_limit = min(max(int(per_ticket_limit), 1), 20)
+        total_limit = min(max(int(total_limit), 1), 200)
+        placeholders = ",".join("?" for _ in ticket_ids)
+        with closing(self.shop.connect()) as db:
+            rows = db.execute(
+                "WITH ranked AS ("
+                " SELECT ticket_id,sender,body,created_at,id,"
+                " ROW_NUMBER() OVER (PARTITION BY ticket_id ORDER BY id DESC) AS position,"
+                " COUNT(*) OVER (PARTITION BY ticket_id) AS message_count"
+                " FROM ticket_messages WHERE ticket_id IN (" + placeholders + ")"
+                "), limited AS ("
+                " SELECT *,ROW_NUMBER() OVER (ORDER BY ticket_id DESC,id DESC) AS display_position"
+                " FROM ranked WHERE position <= ?"
+                ") SELECT ticket_id,sender,body,created_at,message_count"
+                " FROM limited WHERE display_position <= ? ORDER BY ticket_id DESC,id",
+                (*ticket_ids, per_ticket_limit, total_limit),
+            ).fetchall()
+        result = {ticket: {"messages": [], "total": 0} for ticket in ticket_ids}
+        for row in rows:
+            entry = result[row["ticket_id"]]
+            entry["total"] = row["message_count"]
+            entry["messages"].append(row)
+        return result
+
+    @staticmethod
+    def validate_message(body):
+        body = body.strip() if isinstance(body, str) else ""
+        if not 1 <= len(body) <= 500:
+            raise ValueError("Nội dung cần có từ 1 đến 500 ký tự.")
+        return body
+
+    def append_customer_message(self, owner, ticket, body):
+        body = self.validate_message(body)
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT status FROM tickets WHERE id=? AND owner=?", (ticket, owner)
+            ).fetchone()
+            if row is None:
+                return None
+            if row["status"] != "OPEN":
+                return False
+            db.execute(
+                "INSERT INTO ticket_messages(ticket_id,sender,body) VALUES (?,'CUSTOMER',?)",
+                (ticket, body),
+            )
+            return True
+
+    def append_admin_message(self, ticket, body, actor):
+        body = self.validate_message(body)
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status FROM tickets WHERE id=?", (ticket,)).fetchone()
+            if row is None:
+                return None
+            if row["status"] != "OPEN":
+                return False
+            db.execute(
+                "INSERT INTO ticket_messages(ticket_id,sender,body) VALUES (?,'ADMIN',?)",
+                (ticket, body),
+            )
+            db.execute(
+                "INSERT INTO admin_actions(actor,action,target) VALUES (?, 'reply_ticket', ?)",
+                (actor, ticket),
+            )
+            return True
+
 
 def customer_reply(care, owner, args, *, locale="vi"):
     match args:
@@ -124,8 +213,28 @@ def customer_reply(care, owner, args, *, locale="vi"):
                 f"Paid: {paid_vnd:,} VND · {paid_xtr:,} XTR\nSee /orders or /wallet.",
             )
         case ["Hỗ", "trợ"] | ["/support"]:
-            return tr(locale, "Gửi yêu cầu bằng /support <mô tả>. Xem trạng thái bằng /tickets.",
-                      "Open a ticket with /support <description>. Check its status with /tickets.")
+            return tr(locale, "Xem hướng dẫn bằng /faq. Gửi yêu cầu bằng /support <mô tả>; "
+                      "xem trạng thái bằng /tickets.",
+                      "See /faq for help. Open a ticket with /support <description>; "
+                      "check its status with /tickets.")
+        case ["/faq"] | ["FAQ"] | ["Câu", "hỏi", "thường", "gặp"]:
+            return tr(
+                locale,
+                "Hỏi đáp BWD\n"
+                "• Mua hàng: /catalog, chọn sản phẩm rồi dùng nút mua hoặc /cart.\n"
+                "• Xem đơn: /orders; xem chi tiết: /order <mã>.\n"
+                "• MOCK không thu tiền thật. Hóa đơn Stars chỉ hoạt động trong chế độ Stars được cấu hình.\n"
+                "• Báo lỗi đơn đã giao của bạn: /warranty <mã đơn> <mô tả>.\n"
+                "• Hỗ trợ: /support <mô tả>; xem ticket: /ticket <mã>; phản hồi: /ticket_reply <mã> <nội dung>.\n"
+                "• Xuất CSV có từ 11 đơn: /orders_export.",
+                "BWD FAQ\n"
+                "• Shop: open /catalog, choose a product, then use its buy button or /cart.\n"
+                "• Orders: /orders; view one order: /order <ID>.\n"
+                "• MOCK never charges real money. Stars invoices run only in a configured Stars mode.\n"
+                "• Report an issue with your delivered order: /warranty <order ID> <description>.\n"
+                "• Support: /support <description>; view a ticket: /ticket <ID>; reply: /ticket_reply <ID> <message>.\n"
+                "• Export CSV after 11 orders: /orders_export.",
+            )
         case ["/support", *words]:
             ticket = care.create(owner, " ".join(words))
             return tr(locale, f"Yêu cầu hỗ trợ #{ticket} đang mở.", f"Support ticket #{ticket} is open.")
@@ -157,7 +266,39 @@ def customer_reply(care, owner, args, *, locale="vi"):
             lines = [f"#{ticket['id']} · {ticket_status(ticket['status'], locale)}", ticket['body']]
             if ticket['resolution']:
                 lines.append(tr(locale, "Phản hồi", "Reply") + " · " + ticket['resolution'])
+            messages = care.messages(ticket['id'], limit=6)
+            if len(messages) > 5:
+                lines.append(tr(locale, "Hiển thị 5 phản hồi mới nhất; còn phản hồi cũ hơn.",
+                                "Showing the 5 latest replies; older replies are omitted."))
+                messages = messages[-5:]
+            for message in messages:
+                label = tr(locale, "Quản trị" if message["sender"] == "ADMIN" else "Bạn",
+                           "Admin" if message["sender"] == "ADMIN" else "You")
+                lines.append(f"{label} · {message['created_at']}\n{message['body']}")
             return "\n".join(lines)
+        case ["/ticket_reply", *params]:
+            if (len(params) < 2 or not params[0].isascii() or not params[0].isdigit()
+                    or len(params[0]) > 18 or int(params[0]) == 0):
+                return tr(locale, "Dùng /ticket_reply <mã yêu cầu> <nội dung>.",
+                          "Use /ticket_reply <ticket ID> <message>.")
+            ticket = care.ticket(owner, int(params[0]))
+            if not ticket:
+                return tr(locale, "Không tìm thấy yêu cầu của bạn.", "Your ticket could not be found.")
+            if ticket["status"] != "OPEN":
+                return tr(locale, "Yêu cầu đã đóng, không thể gửi phản hồi.",
+                          "This ticket is closed; replies are unavailable.")
+            try:
+                result = care.append_customer_message(owner, int(params[0]), " ".join(params[1:]))
+            except ValueError:
+                return tr(locale, "Nội dung cần có từ 1 đến 500 ký tự.",
+                          "Message must be 1 to 500 characters.")
+            if result is None:
+                return tr(locale, "Không tìm thấy yêu cầu của bạn.", "Your ticket could not be found.")
+            if result is False:
+                return tr(locale, "Yêu cầu đã đóng, không thể gửi phản hồi.",
+                          "This ticket is closed; replies are unavailable.")
+            return tr(locale, f"Đã gửi phản hồi cho yêu cầu #{params[0]}.",
+                      f"Reply sent for ticket #{params[0]}.")
         case ["/warranty", order, *words]:
             ticket = care.create(owner, " ".join(words), order)
             return tr(locale, f"Yêu cầu bảo hành #{ticket} đang mở.", f"Warranty ticket #{ticket} is open.")
