@@ -2,7 +2,7 @@
 
 ## V9.6 — active core reseller comparison
 
-- [x] Source checkpoint `02d4d5c805ad23a632fd338542ef09e7612d2b35`, docs checkpoint `633254075950af0fc7894e475f47d6074799002e`, and final docs verification commit `47730ee1d27d8b80345ddde7e5535934ccc2a50a` are pushed; fetched `origin/main` matches. Evidence-bound `OPERATING_EXPENSE` is implemented in financial ledger v4 and Admin order/day/month/product reports. Focused ledger/Admin 45/45, full regression 399/399, compileall, diff and Compose config checks passed.
+- [x] Source checkpoints `02d4d5c805ad23a632fd338542ef09e7612d2b35` (evidence-bound expenses) and `10056cfea81ef4419999dc20e2b8b5c6089ceb0e` (paginated reconciliation queue) are pushed; fetch confirmed `HEAD` and `origin/main` match at `10056cf`. Queue tests 2/2, full regression 399/399 in 79.507 s, compileall, diff and Compose config checks passed. Acceptance, feature matrix, test results and handoff reflect the checkpoint.
 
 - Comparison base is `55b63c9ed4bf3978916c90545a795a4bb4c7091d`; source checkpoints add mock slot input (`2e105d0998fe8129281125709dbe448939fae2b8`), Terms gate (`f04343d329f33b2374dff49300714e6ed826bbe2`) and automatic supplier order-history reconciliation (`ac2550bc6a5f1d56083cf2277fed489dc95b30fb`), all pushed. Preserve existing implementation and fixed V9.1 40/37 denominator. Direct source comparison with odhasu `9d92b271abb8eb3b27076a6b095b4aa7d6e7fc7e`, TonThong `d4d00bf8600432cc190502b50623f9d58763482f`, and Nexora `e850dcb948365dda1a9bafb6a53320504bf4c1bf` is in `reports/CORE_RESELLER_COMPARISON.md`.
 - V9.6 report checkpoint `3cfc26164621c13c204a5aebc905286160019cb1` is pushed to `origin/main`; fetched remote SHA matched. `work/` remains untracked and preserved.

@@ -2,6 +2,8 @@
 
 ## V9.4 HitMeow reseller core
 
+- Paginated P0 reconciliation queue, source commit `10056cfea81ef4419999dc20e2b8b5c6089ceb0e`: focused queue and authenticated-route tests **2/2**; full `.venv\Scripts\python.exe -m unittest -q` **399/399 in 79.507 s**. Admin lists all durable in-progress/review supplier, delivery and refund jobs across pages; invalid page values return 400; sensitive payloads remain masked and no supplier call is triggered. Compileall, `git diff --check`, and `docker compose config --quiet` passed. Local/mock only; provider/payment reconciliation is not live verified.
+
 - Evidence-bound operating expense continuation, source commit `02d4d5c805ad23a632fd338542ef09e7612d2b35`: focused ledger/Admin suite **45/45**; full `.venv\Scripts\python.exe -m unittest -q` **399 tests passed in 112.184 s**. Financial-ledger v4 preserves prior events and append-only protections; Admin lists operating expenses by order/day/month/product and in separate totals, retains currency and labels missing evidence rather than implying zero. `compileall`, `git diff --check`, and `docker compose config --quiet` passed. Mock/local only; net profit remains unavailable and V9.6/V9.1 ratios are unchanged.
 
 - Manual warranty supplier-reference tracking: `.venv\Scripts\python.exe -m unittest -q` — **368 tests passed in 71.661 s**; focused warranty route, migration, privacy, and English Admin tests **4/4**. Admin records a bounded supplier reference with actor/evidence and append-only history; repeat submissions do not duplicate records, CSRF is enforced, and customer warranty history does not expose internal references. Independent review found no blockers; compile, diff and Compose validation pass.

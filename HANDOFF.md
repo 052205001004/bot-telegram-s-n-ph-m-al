@@ -2,7 +2,7 @@
 
 ## V9.6 current checkpoint (2026-12-11)
 
-Source commit `02d4d5c805ad23a632fd338542ef09e7612d2b35`, docs checkpoint `633254075950af0fc7894e475f47d6074799002e`, and final docs verification commit `47730ee1d27d8b80345ddde7e5535934ccc2a50a` are pushed; fetched `origin/main` equals the final docs SHA. The source adds evidence-bound `OPERATING_EXPENSE` in financial-ledger schema v4 and Admin profit reports. Focused ledger/Admin tests passed 45/45; full regression passed 399/399 in 112.184 s; compileall, `git diff --check` and `docker compose config --quiet` passed. This remains partial net-profit reporting; the V9.6 22-item and V9.1 37-applicable denominators and rates do not change. `work/` is untracked and must remain preserved.
+Source commits `02d4d5c805ad23a632fd338542ef09e7612d2b35` (evidence-bound expenses) and `10056cfea81ef4419999dc20e2b8b5c6089ceb0e` (paginated P0 reconciliation queue) are pushed; fetch matched `HEAD` and `origin/main` at `10056cf`. The queue passed focused tests 2/2 and full regression 399/399 in 79.507 s; compileall, `git diff --check`, and `docker compose config --quiet` passed. The expense checkpoint passed focused tests 45/45 and full regression 399/399 in 112.184 s. Acceptance, feature matrix, test results and handoff are updated. Net profit and external HitMeow/payment verification remain incomplete; V9.6/V9.1 denominators do not change. `work/` remains preserved.
 
 ## V9.4 — active priority continuation
 
