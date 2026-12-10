@@ -1,6 +1,6 @@
 # V9.1 API contract parity
 
-Audit date: 2026-12-10. Source base was `36e2f44293f899b8b619fd84f85e3f034d3f67bd`; changes listed as worktree-only are not yet committed. Current public supplier contract: [CanBoSo Buyer API Swagger](https://canboso.com/api/swagger/), OpenAPI 3.0.3, Buyer API 2.3.0, read from the embedded spec. No request was sent to the supplier.
+Audit date: 2026-12-10. This report records source/schema comparison and does not claim an authenticated live contract test. The current public supplier contract is [CanBoSo Buyer API Swagger](https://canboso.com/api/swagger/), OpenAPI 3.0.3, Buyer API 2.3.0, directly read from the embedded `swagger-ui-init.js`. No API operation was called. See [`CORE_RESELLER_COMPARISON.md`](../CORE_RESELLER_COMPARISON.md) for pinned source comparison and coverage.
 
 | Operation / behavior | Published contract | BWD source | Test/evidence | Status |
 |---|---|---|---|---|
@@ -8,7 +8,7 @@ Audit date: 2026-12-10. Source base was `36e2f44293f899b8b619fd84f85e3f034d3f67b
 | Stock/availability | `availability.available` integer or null in product snapshot | Catalog stores integer/null stock; no separate inventory transaction API | `test_supplier.py`, `test_catalog_snapshot.py`, `test_supplier_restock.py` | PARTIAL (published snapshot only) |
 | Price | `price.amount` numeric, `price.currency` VND/USD | Validates integer-valued VND amounts; quote snapshots in local data | `test_supplier.py`, `test_supplier_checkout.py` | PARTIAL (VND only) |
 | Purchase account | POST `/purchase`, required idempotency header and key/product_id; quantity optional; order status/delivery response | Account-only `CanBoSoPurchase.buy`; bounded response, fixed operation id, schema checks; unknown outcome goes to review | `test_purchase.py`, `test_fulfillment.py`, `test_supplier_checkout.py` | MOCK/contract tested; LIVE_TEST_PENDING |
-| Purchase slot | Requires email; catalog slots need quantity 1 and omit slot_months; special `slot_chatgpt_business` requires allowed slot_months | Not supported as automatic supplier purchase; BWD offers manual email/support flow only where applicable | `test_care.py`, `test_purchase.py` | PARTIAL; live operation not implemented |
+| Purchase slot | Published 2.3.0 schema: catalog `productType=slot` requires `customer_email`, quantity 1 and omits `slot_months`; special `slot_chatgpt_business` requires email and `purchaseRequirements.allowedMonths` duration | BWD blocks requirements/non-account products; no encrypted input capture, slot purchase parsing, or `invited` fulfillment state | `test_supplier.py` and `test_supplier_checkout.py` only verify safe rejection; no positive slot test | GAP; source not implemented; HitMeow linkage also unverified |
 | Purchase upgrade_account | Needs unique customer_accounts per quantity, or email substitute for quantity 1 | Not implemented in purchase adapter | No matching adapter test | MISSING (source-feasible, subject to handling credentials safely) |
 | Customer email, account identifiers, slot duration | Documented optional request fields with type-specific constraints | Not passed by BWD adapter; never inferred from product name | Existing account-only request tests | MISSING/PARTIAL by product type |
 | Order lookup | GET `/orders`, exact orderCode, buyer key via `x-buyer-key`; list/status response | `lookup_order` accepts exactly one exact known-code result and records code/status/quantity only | `test_purchase.py` | PARTIAL; cannot recover unknown order code or delivery data |
@@ -17,7 +17,7 @@ Audit date: 2026-12-10. Source base was `36e2f44293f899b8b619fd84f85e3f034d3f67b
 | Warranty/replacement | No warranty/replacement operation in published buyer API | No supplier mutation is attempted; manual BWD ticket/review only | API contract read; `test_care.py` | EXTERNAL_BLOCKER for automatic supplier actions |
 | Payment reconciliation | Supplier order lookup requires known code; API exposes wallet balance and purchase idempotency | Purchase intent idempotency and manual review; no exhaustive transaction listing/recovery for unknown code | `test_fulfillment.py`, `test_purchase.py` | PARTIAL; LIVE_TEST_PENDING |
 
-The reference screenshots show only a product API, wallet-based purchase, and buyer-facing API help. They are not used to infer undocumented endpoints. The current contract does not prove live response behavior. API key values and account deliveries are excluded from reports.
+The reference screenshots show buyer-facing API help. The official public 2.3.0 schema documents the operations above, but does not prove authenticated live response behavior or HitMeow wallet identity. API key values and account deliveries are excluded from reports.
 
 ## Supplier registry protocol slice
 

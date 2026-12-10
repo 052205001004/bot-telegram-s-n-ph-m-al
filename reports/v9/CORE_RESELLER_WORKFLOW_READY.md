@@ -1,10 +1,10 @@
 # CORE_RESELLER_WORKFLOW_READY
 
-> **V9.5 reassessment (2026-12-10):** Do not read the version statement below as proof of the current contract. The current public search index reports Buyer API 2.2.0, while this earlier source/spec snapshot recorded 2.3.0; the interactive Swagger page returned no readable spec text in the V9.5 check. Treat the current version and exact auth/field schemas as unresolved until the embedded spec is readable and compared. HitMeow key/account/wallet linkage remains unverified. See [`reports/CORE_BUSINESS_CODE_AUDIT.md`](../CORE_BUSINESS_CODE_AUDIT.md).
+> **V9.6 reassessment (2026-12-10):** The official Swagger HTML and linked `swagger-ui-init.js` were fetched directly; the embedded OpenAPI says Buyer API 2.3.0 and documents product, balance, order-lookup and purchase operations. This confirms the published contract version/schema, not authenticated server behavior or HitMeow key/wallet linkage. See [`CORE_RESELLER_COMPARISON.md`](../CORE_RESELLER_COMPARISON.md).
 
 ## Decision
 
-**Not ready for live opening.** The public CanBoSo Buyer API contract is compatible with the endpoints shown in the user's HitMeow Shop screenshot, but this does not establish that a specific API key or balance belongs to the user's HitMeow reseller account. No authenticated request or live transaction was made.
+**Not ready for live opening.** The public CanBoSo Buyer API documents routes also referenced by the supplied HitMeow screenshot, but this does not establish that a specific API key or balance belongs to the user's HitMeow reseller account. No authenticated request or live transaction was made.
 
 The implementation and test statuses below distinguish public contract evidence from local mock behavior and account-specific live verification. They must not be read as a claim that real supplier purchases or deliveries have been verified.
 
@@ -25,7 +25,7 @@ The current published schema contains no warranty or replacement operation. Slot
 
 | Step | Current status | Evidence / limitation |
 |---|---|---|
-| HitMeow API contract | **PUBLIC CONTRACT VERIFIED; ACCOUNT LINK UNVERIFIED** | Screenshot points to CanBoSo Swagger; public Buyer API 2.3.0 includes products, balance, orders and purchase. No credential was used. |
+| HitMeow API contract | **PUBLIC CANBOSO CONTRACT VERIFIED; HITMEOW ACCOUNT LINK UNVERIFIED** | Public Buyer API 2.3.0 includes products, balance, orders and purchase. No credential was used. |
 | Product synchronization | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED; PARTIAL TYPES** | VND product name, cost, stock, type, promotions and `purchaseRequirements` are retained in the catalog snapshot. Products with promotions or any purchase requirement are fail-closed from automatic checkout until BWD supports their contract. No authenticated synchronization was run. |
 | Stock synchronization | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Public product schema supplies availability; cached snapshot freshness applies. No live stock was checked. |
 | Pricing | **MOCK TESTED; LIVE UNVERIFIED** | Default is 1,300 basis points, rounded only to an integer VND amount. SKU/category/kind/shop rule precedence remains available. No sales were made. |
@@ -37,6 +37,8 @@ The current published schema contains no warranty or replacement operation. Slot
 | Profit reporting | **MOCK TESTED; LIVE UNVERIFIED; NET UNAVAILABLE** | Dashboard shows per-order/day/month/product revenue and supplier charges. Gross is calculated only for complete same-currency order pairs; XTR is not silently converted to VND/USD. Recorded payment fees and warranty costs appear separately by original currency on per-order, daily, monthly and product reports; unrecorded categories say “Chưa ghi nhận.” These manual entries do not prove completeness, so net profit remains unavailable. Catalog quote cost is not treated as actual supplier spend. Focused tests and independent review passed. |
 | Owner support | **SOURCE PRESENT; OWNER CONTROL RETAINED** | V9.2 direct support and warranty review stay owner-managed. Admin can store and audit a manual supplier warranty reference, status and evidence; supplier replacement automation is not documented. Supplier references remain owner/Admin-only and are not shown in customer warranty history. |
 | Refund management | **MOCK TESTED; OWNER APPROVAL REQUIRED** | V9.2 ordinary refunds require an explicit owner/admin decision; a customer request does not trigger a refund. No real refund was issued. |
+
+V9.6 direct reference comparison and fixed coverage measures are recorded in [`CORE_RESELLER_COMPARISON.md`](../CORE_RESELLER_COMPARISON.md): 17/22 core checks source/mock-or-contract verified (77.3%), 18/22 at least partially sourced, 0/22 live verified. V9.1 remains 26/37 offline verified / 36/37 source-present / 0/37 live verified. The requested greater-than-95% threshold has not been reached.
 
 ## Live-opening blockers
 
