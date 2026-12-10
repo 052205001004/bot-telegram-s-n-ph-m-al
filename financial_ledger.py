@@ -5,7 +5,7 @@ from schema import migrate
 
 
 class FinancialLedger:
-    EXPENSE_TYPES = {"SUPPLIER_EXPENSE", "PAYMENT_FEE", "WARRANTY_EXPENSE"}
+    EXPENSE_TYPES = {"SUPPLIER_EXPENSE", "PAYMENT_FEE", "WARRANTY_EXPENSE", "OPERATING_EXPENSE"}
     TYPES = {"SALE", "REFUND", *EXPENSE_TYPES, "BALANCE_ADJUSTMENT"}
     CURRENCIES = {"VND", "XTR", "USD"}
 
@@ -58,6 +58,37 @@ class FinancialLedger:
                 SELECT id,idempotency_key,order_id,event_type,amount,currency,source,reference,
                     actor,evidence,created_at FROM financial_events_legacy_v2""",
             "DROP TABLE financial_events_legacy_v2",
+            "CREATE INDEX financial_events_order_idx ON financial_events(order_id,id)",
+            "CREATE INDEX financial_events_currency_idx ON financial_events(currency,id)",
+            """CREATE TRIGGER financial_events_no_update BEFORE UPDATE ON financial_events
+               BEGIN SELECT RAISE(ABORT,'financial events are append-only'); END""",
+            """CREATE TRIGGER financial_events_no_delete BEFORE DELETE ON financial_events
+               BEGIN SELECT RAISE(ABORT,'financial events are append-only'); END""",
+        ), (
+            "DROP TRIGGER IF EXISTS financial_events_no_update",
+            "DROP TRIGGER IF EXISTS financial_events_no_delete",
+            "ALTER TABLE financial_events RENAME TO financial_events_legacy_v3",
+            "DROP INDEX IF EXISTS financial_events_order_idx",
+            "DROP INDEX IF EXISTS financial_events_currency_idx",
+            """CREATE TABLE financial_events (
+                id INTEGER PRIMARY KEY,
+                idempotency_key TEXT NOT NULL UNIQUE CHECK(length(idempotency_key) BETWEEN 1 AND 200),
+                order_id TEXT REFERENCES orders(id),
+                event_type TEXT NOT NULL CHECK(event_type IN
+                    ('SALE','REFUND','SUPPLIER_EXPENSE','PAYMENT_FEE','WARRANTY_EXPENSE','OPERATING_EXPENSE','BALANCE_ADJUSTMENT')),
+                amount INTEGER NOT NULL CHECK(amount != 0),
+                currency TEXT NOT NULL CHECK(currency IN ('VND','XTR','USD')),
+                source TEXT NOT NULL CHECK(length(source) BETWEEN 1 AND 80),
+                reference TEXT,
+                actor INTEGER,
+                evidence TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """INSERT INTO financial_events(id,idempotency_key,order_id,event_type,amount,currency,
+                source,reference,actor,evidence,created_at)
+                SELECT id,idempotency_key,order_id,event_type,amount,currency,source,reference,
+                    actor,evidence,created_at FROM financial_events_legacy_v3""",
+            "DROP TABLE financial_events_legacy_v3",
             "CREATE INDEX financial_events_order_idx ON financial_events(order_id,id)",
             "CREATE INDEX financial_events_currency_idx ON financial_events(currency,id)",
             """CREATE TRIGGER financial_events_no_update BEFORE UPDATE ON financial_events

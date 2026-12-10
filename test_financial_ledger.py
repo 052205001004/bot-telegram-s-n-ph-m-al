@@ -61,7 +61,7 @@ class FinancialLedgerTests(unittest.TestCase):
                            evidence="verified cashbook correction")
 
     def test_manual_fee_and_warranty_costs_are_separate_evidence_bound_expenses(self):
-        for event_type in ("PAYMENT_FEE", "WARRANTY_EXPENSE"):
+        for event_type in ("PAYMENT_FEE", "WARRANTY_EXPENSE", "OPERATING_EXPENSE"):
             with self.subTest(event_type=event_type):
                 with self.assertRaisesRegex(ValueError, "actor and evidence"):
                     self.ledger.record(idempotency_key=event_type + ":missing", event_type=event_type,
@@ -69,7 +69,9 @@ class FinancialLedgerTests(unittest.TestCase):
                 self.ledger.record(idempotency_key=event_type + ":ok", event_type=event_type,
                                    amount=-25, currency="VND", source="admin", order_id=self.order,
                                    actor=0, evidence="verified fixture")
-        self.assertEqual(self.ledger.totals("VND"), {"PAYMENT_FEE": -25, "WARRANTY_EXPENSE": -25})
+        self.assertEqual(self.ledger.totals("VND"), {
+            "OPERATING_EXPENSE": -25, "PAYMENT_FEE": -25, "WARRANTY_EXPENSE": -25,
+        })
 
     def test_v2_migration_preserves_rows_and_enables_typed_expenses(self):
         path = Path(self.temp.name) / "v2.sqlite"
@@ -111,8 +113,12 @@ class FinancialLedgerTests(unittest.TestCase):
             self.assertEqual(row, (7, "legacy-sale", "legacy-order", "SALE", 500))
             db.execute("INSERT INTO financial_events(idempotency_key,order_id,event_type,amount,currency,source,actor,evidence) "
                        "VALUES ('new-fee','legacy-order','PAYMENT_FEE',-20,'VND','admin',0,'fixture')")
-            self.assertEqual(db.execute("SELECT version FROM schema_versions WHERE component='financial_ledger'").fetchone()[0], 3)
-        self.assertEqual(ledger.totals("VND"), {"PAYMENT_FEE": -20, "SALE": 500})
+            self.assertEqual(db.execute("SELECT version FROM schema_versions WHERE component='financial_ledger'").fetchone()[0], 4)
+            db.execute("INSERT INTO financial_events(idempotency_key,order_id,event_type,amount,currency,source,actor,evidence) "
+                       "VALUES ('new-operating','legacy-order','OPERATING_EXPENSE',-30,'VND','admin',0,'fixture')")
+        self.assertEqual(ledger.totals("VND"), {
+            "OPERATING_EXPENSE": -30, "PAYMENT_FEE": -20, "SALE": 500,
+        })
 
     def test_database_triggers_reject_update_and_delete(self):
         self.ledger.record(idempotency_key="sale-immutable", event_type="SALE", amount=1,

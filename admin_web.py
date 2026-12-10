@@ -337,7 +337,7 @@ def payments_page(shop, page=1, *, page_size=50, filters=None, csrf=""):
             )}
     statuses = ("Đã xác nhận giả lập", "Đã hoàn", "Hoàn cần đối soát", "Đang hoàn tiền",
                 "Đã thanh toán", "Chờ thanh toán", "SALE", "REFUND", "SUPPLIER_EXPENSE",
-                "PAYMENT_FEE", "WARRANTY_EXPENSE",
+                "PAYMENT_FEE", "WARRANTY_EXPENSE", "OPERATING_EXPENSE",
                 "BALANCE_ADJUSTMENT")
     form = (f'<form method="get" action="/payments"><label>Từ ngày <input type="date" name="date_from" '
             f'value="{escape(date_from, quote=True)}"></label><label>Đến ngày <input type="date" name="date_to" '
@@ -385,7 +385,8 @@ def payments_page(shop, page=1, *, page_size=50, filters=None, csrf=""):
             '<label>Loại khoản chi <select name="event_type">'
             '<option value="SUPPLIER_EXPENSE">Chi phí nhập nhà cung cấp</option>'
             '<option value="PAYMENT_FEE">Phí thanh toán</option>'
-            '<option value="WARRANTY_EXPENSE">Chi phí bảo hành</option></select></label>'
+            '<option value="WARRANTY_EXPENSE">Chi phí bảo hành</option>'
+            '<option value="OPERATING_EXPENSE">Chi phí vận hành</option></select></label>'
             '<label>Chi phí <input name="amount" type="number" min="1" max="1000000000000" required></label>'
             '<label>Đơn vị <select name="currency"><option>VND</option><option>USD</option><option>XTR</option></select></label>'
             '<label>Tham chiếu hóa đơn <input name="reference" maxlength="200"></label>'
@@ -1378,15 +1379,18 @@ ADMIN_EN = {
     "Chưa có đơn đã thanh toán với giá nhập VND xác nhận.":
         "No paid orders with a confirmed VND supplier cost.",
     "Phí ghi nhận": "Recorded fees", "Bảo hành ghi nhận": "Recorded warranty costs",
+    "Chi phí vận hành ghi nhận": "Recorded operating costs",
     "Phí thanh toán đã ghi nhận": "Recorded payment fees",
     "Chi phí bảo hành đã ghi nhận": "Recorded warranty costs",
+    "Chi phí vận hành đã ghi nhận": "Recorded operating costs",
     "Ghi khoản chi có bằng chứng": "Record evidence-backed expense",
     "Nhập số tiền dương; sổ ghi thành khoản chi âm. Chỉ ghi sau khi có hóa đơn hoặc bằng chứng đối chiếu.":
         "Enter a positive amount; the ledger records a negative expense. Use an invoice or reconciliation evidence.",
     "Loại khoản chi ": "Expense type ", "Chi phí nhập nhà cung cấp": "Supplier purchase cost",
     "Phí thanh toán": "Payment fee", "Chi phí bảo hành": "Warranty expense",
+    "Chi phí vận hành": "Operating expense",
     "Giá vốn ước tính trong danh mục không dùng làm chi phí thực tế. Biên gộp chỉ hiện khi từng đơn có doanh thu và giá vốn API cùng tiền tệ. Doanh thu XTR không được quy đổi sang VND hoặc USD. Chênh lệch giá niêm yết VND dùng tổng bán đã chụp trừ giá nhập API VND đã xác nhận; đây là chỉ số giá niêm yết, không quy đổi doanh thu XTR và chưa trừ phí. Lợi nhuận ròng không khả dụng khi phí thanh toán và chi phí bảo hành chưa đầy đủ.":
-        "Catalog estimates are not actual costs. Gross margin appears only when an order's revenue and API cost use the same currency. XTR revenue is not converted to VND or USD. The VND list-price spread uses the saved retail total minus confirmed VND API cost; it is a list-price indicator, does not convert XTR revenue, and excludes fees. Net profit is unavailable while payment fees and warranty costs are incomplete.",
+        "Catalog estimates are not actual costs. Gross margin appears only when an order's revenue and API cost use the same currency. XTR revenue is not converted to VND or USD. The VND list-price spread uses the saved retail total minus confirmed VND API cost; it is a list-price indicator, does not convert XTR revenue, and excludes fees. Net profit is unavailable while payment fees, warranty costs and operating costs are incomplete.",
 }
 
 
@@ -1497,7 +1501,7 @@ def gross_contribution_section(db, tables):
     recorded_expenses = {}
     if "financial_events" in tables:
         for row in db.execute("SELECT order_id,event_type,currency,SUM(amount) AS amount "
-                              "FROM financial_events WHERE event_type IN ('PAYMENT_FEE','WARRANTY_EXPENSE') "
+                              "FROM financial_events WHERE event_type IN ('PAYMENT_FEE','WARRANTY_EXPENSE','OPERATING_EXPENSE') "
                               "GROUP BY order_id,event_type,currency"):
             recorded_expenses.setdefault((row["order_id"], row["event_type"]), {})[row["currency"]] = Decimal(
                 -row["amount"])
@@ -1516,7 +1520,7 @@ def gross_contribution_section(db, tables):
             item = grouped.setdefault(key, {"orders": 0, "revenue": Decimal(0),
                                             "cost_orders": 0, "cost": Decimal(0),
                                             "pairs": 0, "gross": Decimal(0),
-                                            "fees": {}, "warranty": {}})
+                                            "fees": {}, "warranty": {}, "operating": {}})
             item["orders"] += 1
             item["revenue"] += Decimal(sale["amount"])
             actual = costs.get(sale["order_id"])
@@ -1525,7 +1529,8 @@ def gross_contribution_section(db, tables):
                 item["cost"] += actual[1]
                 item["pairs"] += 1
                 item["gross"] += Decimal(sale["amount"]) - actual[1]
-            for event_type, field in (("PAYMENT_FEE", "fees"), ("WARRANTY_EXPENSE", "warranty")):
+            for event_type, field in (("PAYMENT_FEE", "fees"), ("WARRANTY_EXPENSE", "warranty"),
+                                      ("OPERATING_EXPENSE", "operating")):
                 for currency, amount in recorded_expenses.get((sale["order_id"], event_type), {}).items():
                     item[field][currency] = item[field].get(currency, Decimal(0)) + amount
         return [(key, value) for key, value in sorted(grouped.items(), key=lambda item: str(item[0]), reverse=True)]
@@ -1556,7 +1561,8 @@ def gross_contribution_section(db, tables):
                            f"{cost[1]:,} {cost[0]}" if cost else "Unavailable",
                            f"{Decimal(sale['amount'])-cost[1]:,}" if same_currency else "Unavailable",
                            recorded_expense_text(sale["order_id"], "PAYMENT_FEE"),
-                           recorded_expense_text(sale["order_id"], "WARRANTY_EXPENSE")))
+                           recorded_expense_text(sale["order_id"], "WARRANTY_EXPENSE"),
+                           recorded_expense_text(sale["order_id"], "OPERATING_EXPENSE")))
     if "stars_invoices" in tables and "stars_refunds" in tables:
         refunds = db.execute("SELECT COUNT(*),COALESCE(SUM(i.amount),0) FROM stars_refunds r "
                              "JOIN stars_invoices i ON i.order_id=r.order_id WHERE r.state='REFUNDED'").fetchone()
@@ -1578,6 +1584,7 @@ def gross_contribution_section(db, tables):
                 if rows else "Chưa ghi nhận")
     warranty_expenses = expense_totals("WARRANTY_EXPENSE")
     payment_fees = expense_totals("PAYMENT_FEE")
+    operating_expenses = expense_totals("OPERATING_EXPENSE")
     table = report_table(
         "Tổng doanh thu và giá vốn API theo cùng tiền tệ",
         ("Tiền tệ", "Đơn thanh toán", "Doanh thu", "Đơn có giá vốn", "Giá vốn API", "Biên gộp cùng đơn"),
@@ -1585,28 +1592,32 @@ def gross_contribution_section(db, tables):
     )
     daily_table = report_table("Biên gộp theo ngày UTC và tiền tệ",
                                ("Ngày · tiền tệ", "Đơn", "Doanh thu", "Đơn có giá vốn", "Giá vốn", "Biên gộp",
-                                "Phí ghi nhận", "Bảo hành ghi nhận"),
+                                "Phí ghi nhận", "Bảo hành ghi nhận", "Chi phí vận hành ghi nhận"),
                                [(key, value["orders"], f"{value['revenue']:,}", value["cost_orders"],
                                  f"{value['cost']:,}", f"{value['gross']:,}" if value["orders"] == value["pairs"]
                                  else "Unavailable", grouped_expense_text(value["fees"]),
-                                 grouped_expense_text(value["warranty"])) for key, value in daily], "Chưa có doanh thu.")
+                                 grouped_expense_text(value["warranty"]),
+                                 grouped_expense_text(value["operating"])) for key, value in daily], "Chưa có doanh thu.")
     monthly_table = report_table("Biên gộp theo tháng UTC và tiền tệ",
                                  ("Tháng · tiền tệ", "Đơn", "Doanh thu", "Đơn có giá vốn", "Giá vốn", "Biên gộp",
-                                  "Phí ghi nhận", "Bảo hành ghi nhận"),
+                                  "Phí ghi nhận", "Bảo hành ghi nhận", "Chi phí vận hành ghi nhận"),
                                  [(key, value["orders"], f"{value['revenue']:,}", value["cost_orders"],
                                    f"{value['cost']:,}", f"{value['gross']:,}" if value["orders"] == value["pairs"]
                                    else "Unavailable", grouped_expense_text(value["fees"]),
-                                   grouped_expense_text(value["warranty"])) for key, value in monthly], "Chưa có doanh thu.")
+                                   grouped_expense_text(value["warranty"]),
+                                   grouped_expense_text(value["operating"])) for key, value in monthly], "Chưa có doanh thu.")
     product_table = report_table("Biên gộp theo sản phẩm và tiền tệ",
                                  ("Sản phẩm · tiền tệ", "Đơn", "Doanh thu", "Đơn có giá vốn", "Giá vốn", "Biên gộp",
-                                  "Phí ghi nhận", "Bảo hành ghi nhận"),
+                                  "Phí ghi nhận", "Bảo hành ghi nhận", "Chi phí vận hành ghi nhận"),
                                  [(key, value["orders"], f"{value['revenue']:,}", value["cost_orders"],
                                    f"{value['cost']:,}", f"{value['gross']:,}" if value["orders"] == value["pairs"]
                                    else "Unavailable", grouped_expense_text(value["fees"]),
-                                   grouped_expense_text(value["warranty"])) for key, value in by_product], "Chưa có doanh thu.")
+                                   grouped_expense_text(value["warranty"]),
+                                   grouped_expense_text(value["operating"])) for key, value in by_product], "Chưa có doanh thu.")
     order_table = report_table("Doanh thu, giá vốn và biên gộp từng đơn",
                                ("Đơn BWD", "Sản phẩm", "Tiền tệ doanh thu", "Doanh thu", "Giá vốn API", "Biên gộp",
-                                "Phí thanh toán đã ghi nhận", "Chi phí bảo hành đã ghi nhận"),
+                                "Phí thanh toán đã ghi nhận", "Chi phí bảo hành đã ghi nhận",
+                                "Chi phí vận hành đã ghi nhận"),
                                order_rows, "Chưa có doanh thu.")
     # A Telegram Stars receipt is denominated in XTR, while the customer-facing
     # catalog quote and CanBoSo supplier charge are denominated in VND. Keep the
@@ -1654,15 +1665,16 @@ def gross_contribution_section(db, tables):
     )
     extras = report_table(
         "Khoản tài chính riêng, chưa quy đổi",
-        ("Hoàn Stars", "Chi phí nhà cung cấp nhập thủ công", "Chi phí bảo hành", "Phí thanh toán", "Lợi nhuận ròng"),
-        [(refund_text, manual_expenses, warranty_expenses, payment_fees, "Unavailable")],
+        ("Hoàn Stars", "Chi phí nhà cung cấp nhập thủ công", "Chi phí vận hành", "Chi phí bảo hành",
+         "Phí thanh toán", "Lợi nhuận ròng"),
+        [(refund_text, manual_expenses, operating_expenses, warranty_expenses, payment_fees, "Unavailable")],
         "Chưa có khoản tài chính.",
     )
     return (table + daily_table + monthly_table + product_table + order_table + spread_table + extras
             + "<p>Giá vốn ước tính trong danh mục không dùng làm chi phí thực tế. Biên gộp chỉ hiện khi từng đơn "
               "có doanh thu và giá vốn API cùng tiền tệ. Doanh thu XTR không được quy đổi sang VND hoặc USD. "
               "Chênh lệch giá niêm yết VND dùng tổng bán đã chụp trừ giá nhập API VND đã xác nhận; đây là chỉ số giá niêm yết, không quy đổi doanh thu XTR và chưa trừ phí. "
-              "Lợi nhuận ròng không khả dụng khi phí thanh toán và chi phí bảo hành chưa đầy đủ.</p>")
+              "Lợi nhuận ròng không khả dụng khi phí thanh toán, chi phí bảo hành và chi phí vận hành chưa đầy đủ.</p>")
 
 
 def supplier_balance_section(shop, csrf, *, can_refresh=False, can_resume=False):

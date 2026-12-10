@@ -525,6 +525,9 @@ class AdminTests(unittest.TestCase):
             shop.financial_ledger.record(idempotency_key="warranty-cost:" + order,
                 event_type="WARRANTY_EXPENSE", amount=-900, currency="VND", source="admin",
                 order_id=order, actor=0, evidence="replacement fixture")
+            shop.financial_ledger.record(idempotency_key="operating-cost:" + order,
+                event_type="OPERATING_EXPENSE", amount=-1200, currency="VND", source="admin",
+                order_id=order, actor=0, evidence="allocated service cost fixture")
             html = operations(shop, "MOCK")
             self.assertIn(f"<td>VND</td><td>1</td><td>{total:,}</td><td>1</td>"
                           f"<td>318,000</td><td>{total-318000:,}</td>", html)
@@ -534,14 +537,17 @@ class AdminTests(unittest.TestCase):
             self.assertIn("Doanh thu, giá vốn và biên gộp từng đơn", html)
             self.assertIn("VND 700", html)
             self.assertIn("VND 900", html)
+            self.assertIn("VND 1,200", html)
             self.assertIn("Unavailable", html)
             self.assertIn("Phí ghi nhận", html)
             self.assertIn("Bảo hành ghi nhận", html)
             self.assertGreaterEqual(html.count("<td>VND 700</td>"), 4)
             self.assertGreaterEqual(html.count("<td>VND 900</td>"), 4)
+            self.assertGreaterEqual(html.count("<td>VND 1,200</td>"), 4)
             self.assertIn("Phí thanh toán đã ghi nhận", html)
             self.assertIn("Chi phí bảo hành đã ghi nhận", html)
-            self.assertIn("<td>VND 700</td><td>VND 900</td>", html)
+            self.assertIn("Chi phí vận hành đã ghi nhận", html)
+            self.assertIn("<td>VND 700</td><td>VND 900</td><td>VND 1,200</td>", html)
 
     def test_owner_can_record_manual_supplier_balance_and_threshold(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -940,7 +946,9 @@ class AdminTests(unittest.TestCase):
                         self.assertEqual(len(rows), 1)
                         self.assertEqual(tuple(rows[0]), (
                             "SUPPLIER_EXPENSE", -12345, "VND", 0, "Verified supplier invoice fixture"))
-                        for index, event_type in enumerate(("PAYMENT_FEE", "WARRANTY_EXPENSE"), start=1):
+                        for index, event_type in enumerate(
+                            ("PAYMENT_FEE", "WARRANTY_EXPENSE", "OPERATING_EXPENSE"), start=1,
+                        ):
                             fields.update(request_id=f"typed-expense-request-{index}", event_type=event_type,
                                           amount=str(500 * index), currency="XTR",
                                           evidence=f"verified {event_type.lower()} fixture")
