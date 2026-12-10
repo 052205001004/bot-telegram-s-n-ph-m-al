@@ -1456,11 +1456,15 @@ def gross_contribution_section(db, tables):
         for row in db.execute("SELECT order_id,event_type,currency,SUM(amount) AS amount "
                               "FROM financial_events WHERE event_type IN ('PAYMENT_FEE','WARRANTY_EXPENSE') "
                               "GROUP BY order_id,event_type,currency"):
-            recorded_expenses.setdefault((row["order_id"], row["event_type"]), []).append(
-                f"{row['currency']} {-row['amount']:,}")
+            recorded_expenses.setdefault((row["order_id"], row["event_type"]), {})[row["currency"]] = Decimal(
+                -row["amount"])
 
     def recorded_expense_text(order_id, event_type):
-        return " · ".join(recorded_expenses.get((order_id, event_type), ())) or "Chưa ghi nhận"
+        values = recorded_expenses.get((order_id, event_type), {})
+        return " · ".join(f"{currency} {amount:,}" for currency, amount in sorted(values.items())) or "Chưa ghi nhận"
+
+    def grouped_expense_text(totals):
+        return " · ".join(f"{currency} {amount:,}" for currency, amount in sorted(totals.items())) or "Chưa ghi nhận"
 
     def profit_rows(group_key):
         grouped = {}
@@ -1468,7 +1472,8 @@ def gross_contribution_section(db, tables):
             key = group_key(sale)
             item = grouped.setdefault(key, {"orders": 0, "revenue": Decimal(0),
                                             "cost_orders": 0, "cost": Decimal(0),
-                                            "pairs": 0, "gross": Decimal(0)})
+                                            "pairs": 0, "gross": Decimal(0),
+                                            "fees": {}, "warranty": {}})
             item["orders"] += 1
             item["revenue"] += Decimal(sale["amount"])
             actual = costs.get(sale["order_id"])
@@ -1477,6 +1482,9 @@ def gross_contribution_section(db, tables):
                 item["cost"] += actual[1]
                 item["pairs"] += 1
                 item["gross"] += Decimal(sale["amount"]) - actual[1]
+            for event_type, field in (("PAYMENT_FEE", "fees"), ("WARRANTY_EXPENSE", "warranty")):
+                for currency, amount in recorded_expenses.get((sale["order_id"], event_type), {}).items():
+                    item[field][currency] = item[field].get(currency, Decimal(0)) + amount
         return [(key, value) for key, value in sorted(grouped.items(), key=lambda item: str(item[0]), reverse=True)]
 
     summary = []
@@ -1533,20 +1541,26 @@ def gross_contribution_section(db, tables):
         summary, "Chưa có doanh thu hoặc giá vốn xác nhận.",
     )
     daily_table = report_table("Biên gộp theo ngày UTC và tiền tệ",
-                               ("Ngày · tiền tệ", "Đơn", "Doanh thu", "Đơn có giá vốn", "Giá vốn", "Biên gộp"),
+                               ("Ngày · tiền tệ", "Đơn", "Doanh thu", "Đơn có giá vốn", "Giá vốn", "Biên gộp",
+                                "Phí ghi nhận", "Bảo hành ghi nhận"),
                                [(key, value["orders"], f"{value['revenue']:,}", value["cost_orders"],
                                  f"{value['cost']:,}", f"{value['gross']:,}" if value["orders"] == value["pairs"]
-                                 else "Unavailable") for key, value in daily], "Chưa có doanh thu.")
+                                 else "Unavailable", grouped_expense_text(value["fees"]),
+                                 grouped_expense_text(value["warranty"])) for key, value in daily], "Chưa có doanh thu.")
     monthly_table = report_table("Biên gộp theo tháng UTC và tiền tệ",
-                                 ("Tháng · tiền tệ", "Đơn", "Doanh thu", "Đơn có giá vốn", "Giá vốn", "Biên gộp"),
+                                 ("Tháng · tiền tệ", "Đơn", "Doanh thu", "Đơn có giá vốn", "Giá vốn", "Biên gộp",
+                                  "Phí ghi nhận", "Bảo hành ghi nhận"),
                                  [(key, value["orders"], f"{value['revenue']:,}", value["cost_orders"],
                                    f"{value['cost']:,}", f"{value['gross']:,}" if value["orders"] == value["pairs"]
-                                   else "Unavailable") for key, value in monthly], "Chưa có doanh thu.")
+                                   else "Unavailable", grouped_expense_text(value["fees"]),
+                                   grouped_expense_text(value["warranty"])) for key, value in monthly], "Chưa có doanh thu.")
     product_table = report_table("Biên gộp theo sản phẩm và tiền tệ",
-                                 ("Sản phẩm · tiền tệ", "Đơn", "Doanh thu", "Đơn có giá vốn", "Giá vốn", "Biên gộp"),
+                                 ("Sản phẩm · tiền tệ", "Đơn", "Doanh thu", "Đơn có giá vốn", "Giá vốn", "Biên gộp",
+                                  "Phí ghi nhận", "Bảo hành ghi nhận"),
                                  [(key, value["orders"], f"{value['revenue']:,}", value["cost_orders"],
                                    f"{value['cost']:,}", f"{value['gross']:,}" if value["orders"] == value["pairs"]
-                                   else "Unavailable") for key, value in by_product], "Chưa có doanh thu.")
+                                   else "Unavailable", grouped_expense_text(value["fees"]),
+                                   grouped_expense_text(value["warranty"])) for key, value in by_product], "Chưa có doanh thu.")
     order_table = report_table("Doanh thu, giá vốn và biên gộp từng đơn",
                                ("Đơn BWD", "Sản phẩm", "Tiền tệ doanh thu", "Doanh thu", "Giá vốn API", "Biên gộp",
                                 "Phí thanh toán đã ghi nhận", "Chi phí bảo hành đã ghi nhận"),
