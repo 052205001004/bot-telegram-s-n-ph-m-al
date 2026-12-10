@@ -88,6 +88,75 @@ def product_screen(cart, owner, product, *, checkout, mode, locale="vi"):
     return text, {"inline_keyboard": buttons}
 
 
+def cart_screen(cart, owner, *, checkout, mode, locale="vi"):
+    """Render the customer's own cart and per-item controls for a private chat."""
+    text = cart.reply(owner, ["/cart"], checkout=checkout, locale=locale)
+    items = cart.items(owner)
+    if not items or not checkout:
+        return text, None
+
+    currency = tr(locale, "đ", "VND")
+    keyboard = []
+    notes = []
+    for product, quantity in items:
+        item = cart.product(product)
+        if item is None:
+            keyboard.append([{
+                "text": tr(locale, f"#{product} · Xóa khỏi giỏ", f"#{product} · Remove from cart"),
+                "callback_data": f"shop:cartremove:{product}",
+            }])
+            continue
+
+        can_buy = item.checkout and item.stock is not None and item.stock >= quantity
+        quantity_limit = min(99, item.stock or 0, 10 if mode == "STARS_TEST" else 99)
+        if not item.checkout:
+            notes.append(tr(locale, f"#{product}: chưa hỗ trợ mua tự động.",
+                            f"#{product}: automatic purchase is unavailable."))
+        elif item.stock is None:
+            notes.append(tr(locale, f"#{product}: chưa có thông tin tồn kho.",
+                            f"#{product}: stock is unavailable."))
+        elif item.stock < 1:
+            notes.append(tr(locale, f"#{product}: hiện hết hàng.", f"#{product}: currently out of stock."))
+        elif quantity > quantity_limit:
+            can_buy = False
+            notes.append(tr(
+                locale,
+                f"#{product}: giảm số lượng còn tối đa {quantity_limit} để đặt hàng.",
+                f"#{product}: reduce quantity to {quantity_limit} or less to order.",
+            ))
+
+        controls = []
+        if quantity > 1:
+            controls.append({
+                "text": tr(locale, f"− #{product}", f"− #{product}"),
+                "callback_data": f"shop:cartqty:{product}:down",
+            })
+        if (item.checkout and item.stock is not None
+                and quantity < min(99, item.stock, 10 if mode == "STARS_TEST" else 99)):
+            controls.append({
+                "text": tr(locale, f"+ #{product}", f"+ #{product}"),
+                "callback_data": f"shop:cartqty:{product}:up",
+            })
+        controls.append({
+            "text": tr(locale, f"Xóa #{product}", f"Remove #{product}"),
+            "callback_data": f"shop:cartremove:{product}",
+        })
+        keyboard.append(controls)
+        if can_buy:
+            keyboard.append([{
+                "text": tr(locale, f"Mua #{product} · {item.price * quantity:,} {currency}",
+                           f"Buy #{product} · {item.price * quantity:,} {currency}"),
+                "callback_data": f"shop:cartbuy:{product}",
+                "style": "primary",
+            }])
+
+    if notes:
+        text += "\n" + "\n".join(notes)
+    text += "\n" + tr(locale, "Dùng các nút để cập nhật từng sản phẩm.",
+                       "Use the buttons to update each item.")
+    return text, {"inline_keyboard": keyboard} if keyboard else None
+
+
 class TelegramUI:
     def __init__(self, shop, cart):
         self.shop = shop
@@ -145,7 +214,8 @@ class TelegramUI:
         valid_shape = (
             action == "product" and len(parts) == 3
             or action in ("quantity", "add") and len(parts) == 4
-            or action == "buy" and len(parts) == 3
+            or action in ("buy", "cartbuy", "cartremove") and len(parts) == 3
+            or action == "cartqty" and len(parts) == 4
         )
         callback_text = None
         if chat.get("type") != "private" or type(owner) is not int or chat.get("id") != owner:
@@ -176,6 +246,11 @@ class TelegramUI:
                 self.cart, owner, product, checkout=mode != "LIVE_READ_ONLY", mode=mode, locale=locale
             )
             call("sendMessage", chat_id=owner, text=text, **({"reply_markup": keyboard} if keyboard else {}))
+            return True
+
+        if action in ("quantity", "add", "cartqty", "cartremove") and mode == "LIVE_READ_ONLY":
+            call("sendMessage", chat_id=owner,
+                 text=tr(locale, "Danh mục đang ở chế độ chỉ xem.", "This catalog is read-only."))
             return True
 
         if action == "quantity":
@@ -213,50 +288,109 @@ class TelegramUI:
                 call("sendMessage", chat_id=owner, text=customer_error(error, locale))
             return True
 
-        if action == "buy":
-            if mode == "LIVE_READ_ONLY":
-                call("sendMessage", chat_id=owner, text=tr(locale, "Giao dịch đang khóa.", "Purchases are disabled."))
-                return True
+        if action in ("cartqty", "cartremove"):
             message_id = message.get("message_id")
             if type(message_id) is not int or message_id < 1:
                 call("sendMessage", chat_id=owner,
-                     text=tr(locale, "Không thể xác nhận nút cũ. Mở lại sản phẩm.",
-                             "This old button cannot be confirmed. Open the product again."))
-                return True
-            claimed, previous = self.claim_checkout(owner, message_id, product)
-            if not claimed:
-                if previous["invoice"]:
-                    call("sendInvoice", **customer_invoice(json.loads(previous["invoice"]), locale))
-                elif previous["response"]:
-                    call("sendMessage", chat_id=owner, text=previous["response"])
-                else:
-                    call("sendMessage", chat_id=owner, text=tr(
-                        locale, "Yêu cầu đang được xử lý. Kiểm tra /orders trước khi gửi lại.",
-                        "This request is still processing. Check /orders before retrying.",
-                    ))
+                     text=tr(locale, "Màn hình giỏ hàng đã hết hạn. Mở lại /cart.",
+                             "This cart screen expired. Open /cart again."))
                 return True
             try:
-                quantity = self.cart.quantity(owner, product)
-            except ValueError:
-                quantity = 1
-            try:
-                if sandbox:
-                    invoice = sandbox.create_invoice(owner, product, quantity)
-                    self.finish_checkout(owner, message_id, product, "CREATED",
-                                         invoice=json.dumps(invoice, ensure_ascii=False))
-                    call("sendInvoice", **customer_invoice(invoice, locale))
+                current = self.cart.quantity(owner, product)
+                if action == "cartremove":
+                    self.cart.set(owner, product, 0)
                 else:
-                    from shop import mock_reply
+                    direction = parts[3]
+                    if direction not in ("up", "down"):
+                        raise ValueError("Mã hoặc số lượng không hợp lệ.")
+                    quantity = current + (1 if direction == "up" else -1)
+                    if quantity < 1 or quantity > 99:
+                        raise ValueError("Số lượng phải từ 1 đến 99.")
+                    if direction == "up" and mode == "STARS_TEST" and quantity > 10:
+                        call("sendMessage", chat_id=owner,
+                             text=tr(locale, "Số lượng Stars tối đa là 10.",
+                                     "Stars test quantity is capped at 10."))
+                        return True
+                    self.cart.set(owner, product, quantity, enforce_stock=direction == "up")
+                text, keyboard = cart_screen(
+                    self.cart, owner, checkout=True, mode=mode, locale=locale
+                )
+                call("editMessageText", chat_id=owner, message_id=message_id, text=text,
+                     reply_markup=keyboard or {"inline_keyboard": []})
+            except ValueError as error:
+                call("sendMessage", chat_id=owner, text=self.callback_error(error, locale))
+            return True
 
-                    answer = mock_reply(self.shop, owner, ["/buy", str(product), str(quantity)], mode, locale)
-                    self.finish_checkout(owner, message_id, product, "CREATED", response=answer)
-                    call("sendMessage", chat_id=owner, text=answer)
-            except (ValueError, CatalogError) as error:
-                answer = customer_error(error, locale)
-                self.finish_checkout(owner, message_id, product, "FAILED", response=answer)
-                call("sendMessage", chat_id=owner, text=answer)
+        if action == "cartbuy":
+            self.checkout_callback(query, owner, product, sandbox, mode, call, require_cart=True)
+            return True
+
+        if action == "buy":
+            self.checkout_callback(query, owner, product, sandbox, mode, call, require_cart=False)
             return True
         return True
+
+    def checkout_callback(self, query, owner, product, sandbox, mode, call, *, require_cart):
+        locale = self.shop.languages.get(owner)
+        if mode == "LIVE_READ_ONLY":
+            call("sendMessage", chat_id=owner, text=tr(locale, "Giao dịch đang khóa.", "Purchases are disabled."))
+            return
+        message_id = (query.get("message") or {}).get("message_id")
+        if type(message_id) is not int or message_id < 1:
+            prompt = (tr(locale, "Màn hình giỏ hàng đã hết hạn. Mở lại /cart.",
+                         "This cart screen expired. Open /cart again.") if require_cart else
+                      tr(locale, "Không thể xác nhận nút cũ. Mở lại sản phẩm.",
+                         "This old button cannot be confirmed. Open the product again."))
+            call("sendMessage", chat_id=owner, text=prompt)
+            return
+
+        claimed, previous = self.claim_checkout(owner, message_id, product)
+        if not claimed:
+            if previous["invoice"]:
+                call("sendInvoice", **customer_invoice(json.loads(previous["invoice"]), locale))
+            elif previous["response"]:
+                call("sendMessage", chat_id=owner, text=previous["response"])
+            else:
+                call("sendMessage", chat_id=owner, text=tr(
+                    locale, "Yêu cầu đang được xử lý. Kiểm tra /orders trước khi gửi lại.",
+                    "This request is still processing. Check /orders before retrying.",
+                ))
+            return
+
+        try:
+            if require_cart:
+                quantity = self.cart.quantity(owner, product)
+            else:
+                try:
+                    quantity = self.cart.quantity(owner, product)
+                except ValueError:
+                    quantity = 1
+            item = self.cart.product(product)
+            if item is None or not item.checkout or item.stock is None or item.stock < quantity:
+                raise ValueError("Sản phẩm chưa đủ hàng.")
+            if mode == "STARS_TEST" and quantity > 10:
+                raise ValueError("Số lượng phải từ 1 đến 10.")
+            if sandbox:
+                invoice = sandbox.create_invoice(owner, product, quantity)
+                self.finish_checkout(owner, message_id, product, "CREATED",
+                                     invoice=json.dumps(invoice, ensure_ascii=False))
+                call("sendInvoice", **customer_invoice(invoice, locale))
+            else:
+                from shop import mock_reply
+
+                answer = mock_reply(self.shop, owner, ["/buy", str(product), str(quantity)], mode, locale)
+                self.finish_checkout(owner, message_id, product, "CREATED", response=answer)
+                call("sendMessage", chat_id=owner, text=answer)
+        except (ValueError, CatalogError) as error:
+            answer = self.callback_error(error, locale)
+            self.finish_checkout(owner, message_id, product, "FAILED", response=answer)
+            call("sendMessage", chat_id=owner, text=answer)
+
+    @staticmethod
+    def callback_error(error, locale):
+        if str(error) == "Số lượng phải từ 1 đến 10.":
+            return tr(locale, "Số lượng Stars tối đa là 10.", "Stars test quantity is capped at 10.")
+        return customer_error(error, locale)
 
     @staticmethod
     def parse_quantity(text, locale, call, owner):

@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 from cart import Cart, ProductView
 from shop import Shop
-from telegram_ui import TelegramUI, catalog_keyboard, product_screen
+from telegram_ui import TelegramUI, cart_screen, catalog_keyboard, product_screen
 
 
 class TelegramInlineUITests(unittest.TestCase):
@@ -54,6 +54,33 @@ class TelegramInlineUITests(unittest.TestCase):
         self.assertNotIn("Description:", text)
         self.assertNotIn("Duration:", text)
         self.assertNotIn("Warranty:", text)
+
+    def test_cart_screen_renders_per_item_controls_and_read_only_view_is_static(self):
+        self.cart.set(7, 1, 2)
+        text, markup = cart_screen(self.cart, 7, checkout=True, mode="MOCK", locale="en")
+        self.assertIn("Fixture", text)
+        self.assertIn("Order an item with", text)
+        buttons = [button for row in markup["inline_keyboard"] for button in row]
+        callbacks = [button["callback_data"] for button in buttons]
+        self.assertIn("shop:cartqty:1:down", callbacks)
+        self.assertIn("shop:cartqty:1:up", callbacks)
+        self.assertIn("shop:cartremove:1", callbacks)
+        self.assertIn("shop:cartbuy:1", callbacks)
+
+        readonly, readonly_markup = cart_screen(
+            self.cart, 7, checkout=False, mode="LIVE_READ_ONLY", locale="en"
+        )
+        self.assertIn("read-only", readonly)
+        self.assertIsNone(readonly_markup)
+
+        self.cart.set(8, 1, 12)
+        stars_text, stars_markup = cart_screen(
+            self.cart, 8, checkout=True, mode="STARS_TEST", locale="en"
+        )
+        self.assertIn("reduce quantity to 10 or less", stars_text)
+        self.assertNotIn("shop:cartbuy:1", [
+            button["callback_data"] for row in stars_markup["inline_keyboard"] for button in row
+        ])
 
     def test_mock_product_quantity_and_checkout_replay_create_one_order(self):
         self.shop.languages.set(7, "en")
@@ -216,6 +243,76 @@ class TelegramInlineUITests(unittest.TestCase):
         self.assertIn("Quantity: 10", text)
         self.assertEqual(self.cart.quantity(18, 1), 10)
         self.assertIsNotNone(markup)
+
+    def test_cart_callbacks_adjust_remove_and_reject_read_only_or_other_owner(self):
+        self.shop.languages.set(7, "en")
+        self.cart.set(7, 1, 2)
+        self.cart.product = lambda product: ProductView("Fixture", 180000, 1) if product == 1 else None
+        call = Mock()
+        self.ui.handle_callback(self.query(7, "shop:cartqty:1:down", 81), None, "MOCK", call)
+        self.assertEqual(call.call_args_list[0].args, ("answerCallbackQuery",))
+        self.assertEqual(self.cart.quantity(7, 1), 1)
+        self.assertTrue(any(value.args == ("editMessageText",) for value in call.call_args_list))
+
+        call.reset_mock()
+        readonly = self.query(7, "shop:cartremove:1", 82)
+        self.ui.handle_callback(readonly, None, "LIVE_READ_ONLY", call)
+        self.assertEqual(self.cart.quantity(7, 1), 1)
+        self.assertIn("read-only", call.call_args.kwargs["text"])
+
+        call.reset_mock()
+        wrong_owner = self.query(8, "shop:cartremove:1", 83)
+        wrong_owner["from"]["id"] = 7
+        self.ui.handle_callback(wrong_owner, None, "MOCK", call)
+        self.assertEqual(self.cart.quantity(7, 1), 1)
+        self.assertIn("private chat", call.call_args.kwargs["text"])
+
+        call.reset_mock()
+        self.ui.handle_callback(self.query(7, "shop:cartremove:1", 84), None, "MOCK", call)
+        with self.assertRaises(ValueError):
+            self.cart.quantity(7, 1)
+        edit = next(value for value in call.call_args_list if value.args == ("editMessageText",))
+        self.assertEqual(edit.kwargs["reply_markup"], {"inline_keyboard": []})
+
+    def test_cart_mock_buy_and_callback_replay_create_one_order(self):
+        self.shop.languages.set(7, "en")
+        self.cart.set(7, 1, 2)
+        call = Mock()
+        query = self.query(7, "shop:cartbuy:1", 91)
+        self.ui.handle_callback(query, None, "MOCK", call)
+        first = next(value.kwargs["text"] for value in call.call_args_list
+                     if value.args == ("sendMessage",) and value.kwargs["text"].startswith("Test order"))
+        self.ui.handle_callback(query, None, "MOCK", call)
+        replay = [value.kwargs["text"] for value in call.call_args_list
+                  if value.args == ("sendMessage",) and value.kwargs["text"].startswith("Test order")][-1]
+        self.assertEqual(first, replay)
+        self.assertEqual(call.call_args_list[0].args, ("answerCallbackQuery",))
+        with closing(self.shop.connect()) as db:
+            rows = db.execute("SELECT owner,product,qty FROM orders").fetchall()
+        self.assertEqual([(row["owner"], row["product"], row["qty"]) for row in rows], [(7, 1, 2)])
+
+    def test_cart_stars_invoice_replay_is_idempotent_and_stock_is_checked(self):
+        from stars_sandbox import StarsSandbox
+
+        self.cart.set(22, 1, 2)
+        sandbox = StarsSandbox(self.shop, bytes(32), 10)
+        call = Mock()
+        query = self.query(22, "shop:cartbuy:1", 92)
+        self.ui.handle_callback(query, sandbox, "STARS_TEST", call)
+        self.ui.handle_callback(query, sandbox, "STARS_TEST", call)
+        invoices = [value for value in call.call_args_list if value.args == ("sendInvoice",)]
+        self.assertEqual(len(invoices), 2)
+        self.assertEqual(invoices[0].kwargs["payload"], invoices[1].kwargs["payload"])
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders WHERE owner=22").fetchone()[0], 1)
+
+        self.cart.set(23, 1, 2)
+        self.cart.product = lambda product: ProductView("Fixture", 180000, 1) if product == 1 else None
+        blocked = Mock()
+        self.ui.handle_callback(self.query(23, "shop:cartbuy:1", 93), sandbox, "STARS_TEST", blocked)
+        self.assertFalse(any(value.args == ("sendInvoice",) for value in blocked.call_args_list))
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders WHERE owner=23").fetchone()[0], 0)
 
 
 if __name__ == "__main__":

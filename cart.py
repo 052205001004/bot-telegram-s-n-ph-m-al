@@ -32,7 +32,7 @@ class Cart:
             )""",
         ),))
 
-    def set(self, owner, product, quantity):
+    def set(self, owner, product, quantity, *, enforce_stock=True):
         if not 0 <= quantity <= 99 or not 0 < product < 2**63:
             raise ValueError("Mã hoặc số lượng không hợp lệ.")
         with closing(self.shop.connect()) as db, db:
@@ -41,8 +41,15 @@ class Cart:
                 db.execute("DELETE FROM cart_items WHERE namespace=? AND owner=? AND product=?",
                            (self.namespace, owner, product))
                 return
+            if not enforce_stock:
+                existing = db.execute(
+                    "SELECT quantity FROM cart_items WHERE namespace=? AND owner=? AND product=?",
+                    (self.namespace, owner, product),
+                ).fetchone()
+                if existing is None or quantity >= existing[0]:
+                    raise ValueError("Số lượng không hợp lệ.")
             item = self.product(product)
-            if item is None or item.stock is None or item.stock < quantity:
+            if enforce_stock and (item is None or item.stock is None or item.stock < quantity):
                 raise ValueError("Sản phẩm chưa đủ hàng.")
             exists = db.execute(
                 "SELECT COUNT(*), COUNT(CASE WHEN product=? THEN 1 END) FROM cart_items "
@@ -66,6 +73,15 @@ class Cart:
         if row is None:
             raise ValueError("Sản phẩm không có trong giỏ của bạn.")
         return row[0]
+
+    def items(self, owner):
+        """Return only the requesting customer's rows in this catalog."""
+        with closing(self.shop.connect()) as db:
+            rows = db.execute(
+                "SELECT product,quantity FROM cart_items WHERE namespace=? AND owner=? ORDER BY product",
+                (self.namespace, owner),
+            ).fetchall()
+        return [(row[0], row[1]) for row in rows]
 
     def reply(self, owner, args, checkout=True, *, locale="vi"):
         match args:
@@ -99,6 +115,8 @@ class Cart:
                     action = f"{add}: /cart_set {ident} 1"
                 return "\n".join([*lines, action])
             case ["/cart_set", product, quantity]:
+                if not checkout:
+                    return tr(locale, "Danh mục đang ở chế độ chỉ xem.", "This catalog is read-only.")
                 self.set(owner, int(product), int(quantity))
                 return tr(locale, "Đã cập nhật giỏ hàng. Xem bằng /cart.", "Cart updated. View it with /cart.")
             case ["/cart"] | ["Giỏ", "hàng"]:
@@ -120,6 +138,6 @@ class Cart:
                 hint = (tr(locale, "Đặt từng sản phẩm: /confirm_cart <mã>.", "Order an item with /confirm_cart <ID>.")
                         if checkout else tr(locale, "Danh mục đang ở chế độ chỉ xem.", "This catalog is read-only."))
                 remove = tr(locale, "Xóa: /cart_set <mã> 0", "Remove an item with /cart_set <ID> 0")
-                return "\n".join([*lines, hint, remove])
+                return "\n".join([*lines, hint, *([remove] if checkout else [])])
             case _:
                 return None

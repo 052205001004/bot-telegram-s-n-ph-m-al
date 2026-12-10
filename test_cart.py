@@ -30,10 +30,14 @@ class CartTests(unittest.TestCase):
             self.assertIn("180,000", cart.reply(7, ["/product", "1"]))
             self.assertIn("read-only", cart.reply(7, ["/product", "1"], checkout=False, locale="en"))
             self.assertNotIn("Add to cart", cart.reply(7, ["/product", "1"], checkout=False, locale="en"))
+            self.assertIn("read-only", cart.reply(7, ["/cart_set", "1", "1"], checkout=False, locale="en"))
+            self.assertEqual(cart.items(7), [])
             with self.assertRaises(ValueError):
                 cart.set(7, 1, 4)
             cart.set(7, 1, 2)
             self.assertEqual(Cart(shop, "MOCK", view).quantity(7, 1), 2)
+            self.assertEqual(cart.items(7), [(1, 2)])
+            self.assertEqual(cart.items(8), [])
             self.assertIn("360,000", cart.reply(7, ["/cart"]))
             for other, owner in [(cart, 8), (Cart(shop, "canboso", view), 7)]:
                 with self.assertRaises(ValueError):

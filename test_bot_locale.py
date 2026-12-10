@@ -3,7 +3,7 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -31,7 +31,7 @@ def message(update_id, owner, text, *, private=True):
     }
 
 
-def poll(db, updates):
+def poll(db, updates, *, environment=None, disable_background=False):
     sent = []
     batches = iter([updates])
 
@@ -46,12 +46,16 @@ def poll(db, updates):
             result = {}
         return io.BytesIO(json.dumps({"ok": True, "result": result}).encode())
 
-    with patch.dict(os.environ, {"SHOP_MODE": "MOCK", "SHOP_DB": str(db), "BOT_TOKEN": "unit-fixture"}, clear=True):
+    env = {"SHOP_MODE": "MOCK", "SHOP_DB": str(db), "BOT_TOKEN": "unit-fixture"}
+    env.update(environment or {})
+    background = patch("background.background", return_value=nullcontext()) if disable_background else nullcontext()
+    with patch.dict(os.environ, env, clear=True):
         with patch("urllib.request.urlopen", side_effect=telegram):
-            try:
-                main()
-            except PollingFinished:
-                pass
+            with background:
+                try:
+                    main()
+                except PollingFinished:
+                    pass
     return sent
 
 
@@ -141,6 +145,10 @@ class CustomerLanguageTests(unittest.TestCase):
                 with self.subTest(expected=expected):
                     self.assertEqual(method, "sendMessage")
                     self.assertIn(expected, payload["text"])
+            cart_buttons = [
+                button for row in replies[6][1]["reply_markup"]["inline_keyboard"] for button in row
+            ]
+            self.assertIn("shop:cartbuy:1", [button["callback_data"] for button in cart_buttons])
 
     def test_stars_invoice_and_history_use_selected_locale(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -161,6 +169,76 @@ class CustomerLanguageTests(unittest.TestCase):
             self.assertIn("40 XTR · Awaiting payment", telegram.call_args.kwargs["text"])
             self.assertTrue(service.handle(message(3, 13, "Đơn của tôi"), telegram))
             self.assertIn("Không có đơn Stars", telegram.call_args.kwargs["text"])
+
+    def test_main_routes_stars_buy_and_history_to_owner_scoped_invoice_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "stars.sqlite"
+            replies = poll(db, [
+                message(1, 12, "/language en"),
+                message(2, 12, "/buy 1 2"),
+                message(3, 12, "/cart_set 1 3"),
+                message(4, 12, "/confirm_cart 1"),
+                message(5, 12, "/orders"),
+                message(6, 13, "/language en"),
+                message(7, 13, "/orders"),
+            ], environment={
+                "SHOP_MODE": "STARS_TEST",
+                "STARS_TEST_DB": str(db),
+                "TELEGRAM_TEST_BOT_TOKEN": "unit-fixture",
+                "STARS_TEST_DELIVERY_KEY": bytes(32).hex(),
+                "STARS_TEST_UNIT_PRICE": "10",
+            }, disable_background=True)
+
+            invoices = [payload for method, payload in replies if method == "sendInvoice"]
+            histories = [payload["text"] for method, payload in replies if method == "sendMessage"]
+            self.assertEqual(len(invoices), 2)
+            self.assertTrue(all(invoice["currency"] == "XTR" for invoice in invoices))
+            self.assertIn("Awaiting payment", next(text for text in histories if "XTR" in text))
+            self.assertIn("There are no Stars orders", histories[-1])
+            with closing(Shop(db).connect()) as conn:
+                rows = conn.execute("SELECT owner,qty FROM orders").fetchall()
+            self.assertEqual([(row["owner"], row["qty"]) for row in rows], [(12, 2), (12, 3)])
+            self.assertFalse(any(
+                method == "sendMessage" and payload["text"].startswith("Test order")
+                for method, payload in replies
+            ))
+
+    def test_main_routes_live_purchase_buy_and_history_without_real_network(self):
+        from time import time
+
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "live.sqlite"
+            shop = Shop(db)
+            CatalogSnapshot(shop).store([
+                SupplierProduct("fixture-sku", "Fixture", 159000, 3, "account"),
+            ], time())
+
+            replies = poll(db, [
+                message(1, 22, "/language en"),
+                message(2, 22, "/buy 1 2"),
+                message(3, 22, "/cart_set 1 1"),
+                message(4, 22, "/confirm_cart 1"),
+                message(5, 22, "/orders"),
+            ], environment={
+                "SHOP_MODE": "LIVE_PURCHASE",
+                "LIVE_SHOP_DB": str(db),
+                "BWD_ENABLE_LIVE_PURCHASE": "1",
+                "CANBOSO_API_KEY": "fixture-key",
+                "LIVE_DELIVERY_KEY": bytes(32).hex(),
+                "LIVE_VND_PER_STAR": "1000",
+                "BOT_TOKEN": "unit-fixture",
+            }, disable_background=True)
+
+            invoices = [payload for method, payload in replies if method == "sendInvoice"]
+            histories = [payload["text"] for method, payload in replies if method == "sendMessage"]
+            self.assertEqual(len(invoices), 2)
+            self.assertTrue(all(invoice["currency"] == "XTR" for invoice in invoices))
+            self.assertIn("Awaiting payment", next(text for text in histories if "XTR" in text))
+            with closing(shop.connect()) as conn:
+                orders = conn.execute("SELECT owner,qty FROM orders ORDER BY rowid").fetchall()
+                jobs = conn.execute("SELECT COUNT(*) FROM supplier_jobs").fetchone()[0]
+            self.assertEqual([(order["owner"], order["qty"]) for order in orders], [(22, 2), (22, 1)])
+            self.assertEqual(jobs, 2)
 
     def test_supplier_catalog_keeps_product_names_and_translates_screen(self):
         with tempfile.TemporaryDirectory() as folder:

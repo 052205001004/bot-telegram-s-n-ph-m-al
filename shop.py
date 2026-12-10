@@ -158,7 +158,7 @@ def main():
     from catalog_ui import catalog_request, category_help
     from supplier import render_catalog
     from bot_locale import command_args, customer_error, customer_invoice, language_reply, main_keyboard
-    from telegram_ui import TelegramUI, catalog_keyboard, product_screen
+    from telegram_ui import TelegramUI, cart_screen, catalog_keyboard, product_screen
 
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST", "LIVE_PURCHASE"):
@@ -347,6 +347,12 @@ def main():
                                     reply_markup = product_markup
                             except ValueError:
                                 pass
+                    elif args == ["/cart"]:
+                        answer, cart_markup = cart_screen(
+                            cart, owner, checkout=mode != "LIVE_READ_ONLY", mode=mode, locale=locale,
+                        )
+                        if cart_markup:
+                            reply_markup = cart_markup
                     elif args[0] == "/order":
                         if len(args) == 2:
                             answer = order_detail(shop, owner, args[1], mode, locale)
