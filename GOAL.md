@@ -4,11 +4,11 @@
 
 Feature-parity source upgrade is now the active objective. V7 remains recorded below as completed history.
 
-`FEATURE_PARITY_UPGRADE_COMPLETE = FALSE` until the V9 predicate in the supplied Master Prompt is verified: source/repository inventory complete, all evidence-backed feasible gaps handled, tests pass, independent review complete, and changes pushed to `main`.
+`FEATURE_PARITY_UPGRADE_COMPLETE = TRUE` for the assessed source scope: inventory/reference review is complete, all independent evidence-backed feasible gaps are implemented and tested, review passed, and the final main SHA is verified against origin. Live/proprietary parity remains unverified and is not claimed.
 
 ### V9 checkpoint — 2026-12-10, source and review complete
 
-- Branch `main`, HEAD and `origin/main`: `f9fe1d8356e80ce268dfc3554ef7e8fa38535ee1`.
+- Branch `main`, verified HEAD and `origin/main`: `fb287807ee921a74b53f9bb571926c0d93c066f8`.
 - Baseline: 209/209 tests passed in 54.137 seconds.
 - Tracked tree clean before V9 docs; existing `work/` remains untracked and untouched.
 - Main architecture: Python 3.11, SQLite, Telegram Bot API, CanBoSo catalog/purchase, Stars, threaded background workers, loopback admin and mock-only reseller API.
@@ -16,7 +16,7 @@ Feature-parity source upgrade is now the active objective. V7 remains recorded b
 - Three read-only research/inventory agents completed; independent reviewer rechecked the implementation and accepted the fixes. Reference clones remain outside BWD.
 - Implemented G-01 mock-only encrypted inventory and G-02 stale Stars-send review. Full suite: 222/222 passed.
 - No live Telegram/provider/payment/Docker operations. Existing credentials/database/worktrees were preserved; only .env.example and Compose's optional key mapping were updated.
-- Current checkpoint: source and independent review are complete; offline regression is 222/222, `py_compile`, Compose config, and staged `git diff --check` pass. Commit/push and remote SHA verification are in progress.
+- Final shipping: commit `fb287807ee921a74b53f9bb571926c0d93c066f8` pushed to `main`; fetched `origin/main` equals local HEAD. No independent source implementation item remains within the evidence-backed scope; external contracts/live checks remain documented blockers.
 
 Trạng thái hiện tại: SOURCE_CODE_COMPLETE = TRUE.
 

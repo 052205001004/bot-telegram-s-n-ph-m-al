@@ -2,7 +2,7 @@
 
 ## V9 — active
 
-Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = FALSE` pending final GitHub delivery and remote SHA verification.
+Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = TRUE` for assessed source scope; see `reports/v9/FINAL_AUDIT.md` for explicit live and proprietary-parity limits.
 
 - Baseline branch/HEAD/remote: `main` / `f9fe1d8356e80ce268dfc3554ef7e8fa38535ee1` (remote matched).
 - Baseline tests: 209/209 passed; only `work/` untracked and preserved.
@@ -11,7 +11,7 @@ Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = FALSE` pending final GitHub delivery an
 - G-01 internal inventory and G-02 stale Stars-send recovery are implemented; independent review verified worker quarantine, UTF-16 bounds, key separation and no-partial-reserve behavior.
 - Final offline regression: 222/222 passed in 58.833 s; focused tests and static/config checks passed.
 - Combined checkout remains per-SKU due missing order-item/refund/partial-failure semantics. Additional supplier/live payment, public reseller, and DB infra are contract or scale blockers, not falsely marked complete.
-- Next: commit/push reviewed source and V9 reports to main, fetch and verify the remote SHA, then close the Goal if no new blocker appears.
+- Shipped: `fb287807ee921a74b53f9bb571926c0d93c066f8`; fetched `origin/main` exactly matches local HEAD. No independent implementation task remains in assessed source scope.
 - Restrictions: no real purchase/payment, no new bot/token, no live supplier POST, no Docker Engine changes/deploy, and preserve all existing credentials, `work/`, databases and worktrees.
 
 **Cập nhật:** 2026-12-10, Asia/Bangkok. Goal Mode đã đạt exit predicate; trạng thái/tiêu chí tại [GOAL.md](GOAL.md).

@@ -2,7 +2,7 @@
 
 ## V9 checkpoint — active
 
-Current Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = FALSE`.
+Current Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = TRUE` for the assessed source scope; proprietary and live parity remain unverified.
 
 - Baseline HEAD and `origin/main`: `f9fe1d8356e80ce268dfc3554ef7e8fa38535ee1` on `main`.
 - Baseline regression: 209 tests passed (54.137 seconds).
@@ -13,7 +13,7 @@ Current Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = FALSE`.
 - G-01 adds encrypted per-license inventory for MOCK; G-02 moves stale Stars SENDING jobs to manual review without automatic retry.
 - Independent review verified worker quarantine, UTF-16 limits, key separation, and reservation/stock transaction behavior.
 - Final regression: 222/222 passed in 58.833 s; focused/static checks passed.
-- Next: commit/push V9 and verify origin/main SHA.
+- Final V9 commit `fb287807ee921a74b53f9bb571926c0d93c066f8` is pushed to `main`; fetch verified `origin/main` matches.
 - Continue from current HEAD; do not reset or clean. No live payment/purchase or Docker Engine/deployment work.
 
 ## Lịch sử V7 (preserved)

@@ -28,7 +28,7 @@
 | Predicate | Result | Evidence |
 |---|---|---|
 | SOURCE_CODE_COMPLETE | TRUE (inherited V7 source acceptance scope) | GOAL.md history; V9 changes add source features. |
-| FEATURE_PARITY_UPGRADE_COMPLETE | Pending GitHub push/SHA verification | Independent review completed; source-feasible G-01/G-02 are closed. Remaining items are documented contract, safety-model, applicability or live-evidence blockers. |
+| FEATURE_PARITY_UPGRADE_COMPLETE | TRUE for assessed source scope | Independent review completed; source-feasible G-01/G-02 are closed; final commit pushed and remote SHA verified. No independent implementation task remains in this evidence-backed scope. |
 | VERIFIED_FUNCTIONAL_PARITY | FALSE / scoped to observed behavior only | Proprietary backend is not observable. |
 | MOCK_TESTS_PASS | TRUE | 222-test full suite. |
 | OFFLINE_INTEGRATION_TESTS_PASS | TRUE | In-process HTTP, SQLite and fake transport suites. |
@@ -36,6 +36,6 @@
 | LIVE_TESTS_PASS | NOT RUN | No live actions authorized. |
 | PRODUCTION_READY | FALSE / not asserted | External contract, key custody and live readiness remain. |
 
-## Last steps before marking complete
+## Shipping result
 
-Independent review completed with no remaining concrete source defects in scope. Commit/push to main, fetch remote and confirm SHA equality; confirm no further independent source task remains, then update the Goal state. External/live limitations stay explicit.
+Commit `fb287807ee921a74b53f9bb571926c0d93c066f8` is pushed to `main`; fetched `origin/main` equals local HEAD. Independent review found no remaining concrete source defect, and no independent source implementation task remains within the evidence-backed scope. External/live limitations stay explicit.

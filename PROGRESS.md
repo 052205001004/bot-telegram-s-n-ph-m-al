@@ -6,11 +6,11 @@
 - Added mock-only encrypted per-license inventory and recovery of stale Stars send claims to manual review.
 - Final offline suite: 222/222 passed in 58.833 s; independent reviewer verified the inventory and worker fixes.
 - No live payment/provider/bot action, Docker Engine, deployment, or changes to user database/credentials/worktrees.
-- Next: commit/push, fetch remote, verify SHA and set final Goal state.
+- Shipped as `fb287807ee921a74b53f9bb571926c0d93c066f8`; fetched `origin/main` matches local HEAD. No independent source task remains in assessed scope.
 
-## V9 active checkpoint — 2026-12-10
+## V9 baseline checkpoint (historical; superseded by final checkpoint above)
 
-- Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = FALSE`.
+- Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = TRUE` for assessed source scope.
 - Baseline `main`/`origin/main`: `f9fe1d8356e80ce268dfc3554ef7e8fa38535ee1`.
 - Baseline regression: 209/209 passed in 54.137 s.
 - Source inventory complete; references and license/API analyses in progress.

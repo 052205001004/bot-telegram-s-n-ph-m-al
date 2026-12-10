@@ -1,6 +1,6 @@
 # BWD Auto Shop — hướng dẫn bắt đầu
 
-V9 feature-parity upgrade is at final shipping. Baseline is `f9fe1d8356e80ce268dfc3554ef7e8fa38535ee1`. Mock-only encrypted license inventory and stale Stars-send recovery are implemented; the full offline suite passed 222 tests. See [GOAL.md](GOAL.md), [TASKS.md](TASKS.md), and `reports/v9/`. Mock evidence is not live supplier/payment verification.
+V9 source-scope upgrade is complete and pushed to `main` at `fb287807ee921a74b53f9bb571926c0d93c066f8` (`origin/main` verified equal). Mock-only encrypted license inventory and stale Stars-send recovery are implemented; the full offline suite passed 222 tests. See [GOAL.md](GOAL.md), [TASKS.md](TASKS.md), and `reports/v9/`. Mock evidence is not live supplier/payment verification.
 
 Lịch sử V7: source acceptance audit đã push tại `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`; V9 là đợt nâng cấp mới. Xem [GOAL.md](GOAL.md) và báo cáo V9 để biết trạng thái hiện tại.
 
