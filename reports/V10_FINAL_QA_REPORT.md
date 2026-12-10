@@ -1,3 +1,13 @@
+# Current continuation amendment — 2026-12-11
+
+Current source base: `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` (`main` matched `origin/main`). This amendment supersedes stale cloud-status statements below: Supabase project `dncznikfkuqdbtgmdmer` exists and is Healthy in Mumbai, but has no migration/backups. Cloudflare has no deployed Worker or storefront URL.
+
+The current source adds pinned MIT `vietqr@1.2.0` for local dynamic PNG generation; mock OCB QR/Worker tests pass 17/17. SQL contract and storefront tests pass 13/13; dependency audit reports 0 vulnerabilities. SQL-only fixes close a public RPC permission gap, compare replayed Terms versions, lock products in canonical UUID order and route bank timestamps before intent creation to review. These are still source/mock results.
+
+Full Python regression for this continuation is pending. No PostgreSQL migration, Worker deployment, public webhook, SePay sandbox event, Telegram bot, supplier API call, or live payment was performed. Checkout remains closed. See [cloud staging](V10_CLOUD_STAGING_STATUS.md), [owner actions](OWNER_ACTION_REQUIRED.md), and [overnight report](V10_FINAL_OVERNIGHT_REPORT.md).
+
+---
+
 # V10 Final QA Report
 
 Date: 2026-12-11 (Asia/Bangkok). Base source: `e223bbb73ca72081aa9f0aefc33367e040a7425d` on `main`.

@@ -1,7 +1,9 @@
-# Production Readiness — V10
+# Production readiness — V10 continuation
 
-**Status: NOT READY.** Current source preserves live-purchase lock and supports tested local/mock flows; it is not a deployed, independent cloud service.
+**Status: NOT READY.** Checkout is disabled in Worker config and database defaults. Supabase has not run the migration. Cloudflare has no deployed Worker or public storefront. No SePay sandbox event, Telegram bot, supplier call, real payment or refund has been exercised.
 
-Blocking gates: rotate exposed HitMeow key; verify official key-to-wallet relationship and read-only contract; configure a bot token through a secure owner-controlled channel and verify owner numeric ID; implement/verify webhook and durable queue/database cloud adapters; author and approve VI/EN terms/privacy; test migrations/backup/restore on isolated data; verify Stars sandbox and cloud runtime; perform independent security and measured performance review. Vercel Hobby cannot host this commercial shop under its published non-commercial rule.
+The current source includes a local dynamic VietQR PNG renderer, idempotent mock order/payment/fulfillment functions, private order access, HMAC webhook verification and a MOCK-only supplier boundary. These are source and fixture results only. The generated PNG passed Node tests with mock OCB settings; it was not scanned or paid.
 
-No real payment, supplier purchase, refund, customer notification, public launch, or paid service is authorized by this report. Existing V9.1 parity denominator remains unchanged.
+Remaining critical gates: apply and runtime-test the migration on isolated staging; authenticate Wrangler and deploy a Worker; configure dedicated SePay Test Mode credentials and OCB sandbox receiver; run a public webhook and database E2E; validate backup/restore; provide owner-authored VI/EN terms; verify HitMeow key-to-wallet relationship and supplier contract; finish the private admin reconciliation UI; independently complete performance and security verification. The exposed HitMeow key must be rotated before any authenticated request.
+
+Telegram digital goods remain on Stars. No live purchase, real payment, refund, customer notification, sales opening, paid plan or production deployment was performed. The V9.1 parity denominator remains unchanged, and no 95%, 99% or 100% parity claim is made.

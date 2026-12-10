@@ -1,18 +1,13 @@
-# Owner Actions Required — V10
+# Owner actions required — V10 staging continuation
 
-1. Revoke the HitMeow reseller key posted in chat and generate a replacement. Do not send the replacement in chat; enter it directly into the owner-controlled secret store only after the contract/base URL is verified.
-2. Provide/configure a Telegram bot token through a secure local environment or approved secret manager. Confirm the bot name/username availability and numeric owner Telegram ID through an authenticated method.
-3. Review and author the actual VI/EN Terms, privacy/retention notice, warranty policy and authorized product-resale scope before accepting customers.
-4. Decide whether to create a Supabase organization/project and accept its terms. Free projects can pause and do not include automatic backups; no organization/project was created in this run.
-5. Approve a concrete cloud architecture and its provider terms/permissions before creating external resources. Current Worker/serverless choices do not directly run the existing Python long-polling/SQLite/threaded source.
-6. Keep live purchase, live Stars billing, top-ups, refunds and public launch off until separate explicit approval and sandbox verification.
+1. **Rotate the HitMeow reseller key exposed in chat.** Do not send the replacement in chat. Enter it only into an owner-controlled secret store after HitMeow confirms the contract and wallet mapping. No authenticated supplier call was made.
+2. **Configure a dedicated SePay Test Mode OCB destination and secrets.** Provide the sandbox receiver account number, VA behavior, exact reference prefix, webhook secret and event contract through owner-controlled secrets. Do not use the live OCB account shown in prior screenshots for testing.
+3. **Apply the mock-only migration** `supabase/migrations/20261211000100_web_store_mock_sandbox.sql` to Supabase project `dncznikfkuqdbtgmdmer`. The dashboard reports Healthy in Mumbai and no migrations/backups. The SQL Editor is open, but this agent could not transfer the local migration into it, so it has not run. Checkout defaults to disabled and migration mode is constrained to MOCK.
+4. **Authenticate Wrangler or deploy from Cloudflare dashboard** after confirming the free plan and deployment path. The Cloudflare account currently has no Worker/Pages project. The npm Wrangler attempt stalled before a dry-run; no deployment occurred.
+5. **Provide owner-authored VI/EN terms and privacy/retention text** before enabling checkout. Terms and privacy wording in source remains draft.
+6. Confirm provider fees, SePay overage exposure, zero-cost budget and backup retention before any staging traffic.
+7. Provide a Telegram bot token and a verified numeric owner Telegram ID only through an owner-controlled secret mechanism if bot activation remains wanted. Bot creation/activation was not attempted.
 
-No action above is required to continue local source QA and mock development.
+No owner action is needed for the local QR encoder source. Its mock fixture is tested with OCB BIN 970448 and cannot enable checkout without the missing sandbox configuration.
 
-## OCB / SePay checkout — before any enablement
-
-- OCB API connection and the owner-provided VA appeared active in the SePay dashboard during a read-only check. No incoming transaction had been received and no OCB webhook was configured.
-- Confirm the SePay payment-code template/prefix and any OCB/VA fees or overage terms in the owner-controlled dashboard. Public pricing currently lists 50 Free transactions/month and allows paid overage; zero-cost operation is not established.
-- Select and approve an independent non-Telegram storefront plus public HTTPS/runtime/database/queue architecture before a webhook exists. Keep Telegram digital goods on Stars.
-- Do not send replacement API keys, webhook secrets, full bank details, or transaction data in chat. Do not enable checkout until local QR generation, sandbox, durable webhook, reconciliation, and mock supplier fulfillment gates pass.
-- Current SePay module is mock/sandbox-only, unconnected, and disabled by default. See `reports/SEPAY_INTEGRATION_REPORT.md`.
+Never use live bank transfers, supplier purchases, refunds or real sales for staging acceptance. Keep Telegram digital goods on Telegram Stars.

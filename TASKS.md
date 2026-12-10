@@ -1,3 +1,15 @@
+
+
+- [x] Add offline VietQR PNG renderer with OCB BIN 970448 check and webhook-account consistency guard; use mock receiver only in tests.
+- [x] Pin `vietqr@1.2.0` (MIT), lock dependencies, audit production dependency tree.
+- [x] Hardening: private replay helper, version-matched Terms on idempotent conflict, deterministic UUID stock locks, reject transaction timestamps before intent creation.
+- [x] Focused tests: Worker 17/17; Storefront + SQL source contracts 13/13; npm audit 0 vulnerabilities.
+- [ ] Run full Python regression and final checks before shipping.
+- [ ] Apply SQL to isolated Supabase and execute DB runtime E2E; no SQL migration run yet.
+- [ ] Deploy Cloudflare Worker; no Worker URL exists, Wrangler installation stalled.
+- [ ] Configure owner-controlled SePay OCB Test Mode credentials/receiver and run end-to-end webhook.
+- [ ] Finish owner-authored terms/privacy, private admin reconciliation, backup/restore, and final report.
+
 ## V10 current checkpoint — 2026-12-11 (source/mock; cloud verification pending)
 
 - Current cloud evidence and acceptance gates: [V10 Cloud Staging Status](reports/V10_CLOUD_STAGING_STATUS.md). Supabase project `dncznikfkuqdbtgmdmer` is Healthy with zero migrations/backups; Cloudflare still has no Worker and no storefront URL. The migration has not been applied, and no SePay Test Mode event has passed through a public endpoint.

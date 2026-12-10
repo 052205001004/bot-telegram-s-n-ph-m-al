@@ -1,3 +1,7 @@
+
+
+Latest work adds local dynamic VietQR PNG generation and hardens the mock Supabase schema. Worker 17/17 and focused source contracts 13/13 pass; production dependency audit reports 0 vulnerabilities. Supabase is Healthy but migration is not applied. Cloudflare has no deployed Worker or storefront URL. Checkout is locked. Read [`reports/V10_FINAL_OVERNIGHT_REPORT.md`](reports/V10_FINAL_OVERNIGHT_REPORT.md) and [`reports/OWNER_ACTION_REQUIRED.md`](reports/OWNER_ACTION_REQUIRED.md) for the exact gates.
+
 ## V10 current checkpoint — 2026-12-11 (source/mock; cloud verification pending)
 
 - Current cloud evidence and acceptance gates: [V10 Cloud Staging Status](reports/V10_CLOUD_STAGING_STATUS.md). Supabase project `dncznikfkuqdbtgmdmer` is Healthy with zero migrations/backups; Cloudflare still has no Worker and no storefront URL. The migration has not been applied, and no SePay Test Mode event has passed through a public endpoint.

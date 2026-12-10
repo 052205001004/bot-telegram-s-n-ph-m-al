@@ -1,3 +1,7 @@
+
+
+Added offline dynamic VietQR PNG generation using pinned MIT `vietqr@1.2.0`; OCB BIN and receiver account are checked. Checkout cannot be enabled by an env flag alone. Hardened SQL helper permissions, idempotent Terms checks, stock locking and transaction-time validation. Worker 17/17, source contracts 13/13, npm audit 0 vulnerabilities. Full Python suite pending. No cloud DB migration or Worker deployment; project state and blockers in `reports/V10_CLOUD_STAGING_STATUS.md`.
+
 ## V10 current checkpoint — 2026-12-11 (source/mock; cloud verification pending)
 
 - Current cloud evidence and acceptance gates: [V10 Cloud Staging Status](reports/V10_CLOUD_STAGING_STATUS.md). Supabase project `dncznikfkuqdbtgmdmer` is Healthy with zero migrations/backups; Cloudflare still has no Worker and no storefront URL. The migration has not been applied, and no SePay Test Mode event has passed through a public endpoint.

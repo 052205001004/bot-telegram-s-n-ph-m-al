@@ -2,3 +2,5 @@
 *.sqlite*
 __pycache__/
 .venv/
+
+cloudflare/worker/node_modules/

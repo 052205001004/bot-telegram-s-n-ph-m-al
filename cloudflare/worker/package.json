@@ -1,0 +1,12 @@
+{
+  "name": "lhbapp-premium-shop-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/worker.test.mjs",
+    "check": "node --check src/index.mjs"
+  },
+  "dependencies": {
+    "vietqr": "1.2.0"
+  }
+}

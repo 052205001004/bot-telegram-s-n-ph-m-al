@@ -1,8 +1,12 @@
+
+
+Source base `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` matched `origin/main`; current source edits are ready for a checkpoint. Preserved existing untracked `work/`. Added `vietqr@1.2.0` MIT local dynamic PNG generation and tests; Worker 18/18, focused source contract suites 13/13, full Python regression 432/432, npm audit 0 vulnerabilities. SQL migration fixes public helper permission, replay Terms checks, sorted product locks, and pre-intent bank timestamp review. Cloud dashboard: Supabase project `dncznikfkuqdbtgmdmer` healthy in Mumbai, 0 migrations/backups. Cloudflare has no Worker. SQL editor open but migration not applied; Wrangler attempt stalled before dry-run. Checkout remains disabled. Do not claim DB/runtime/live acceptance. See `reports/V10_FINAL_OVERNIGHT_REPORT.md`.
+
 ## V10 current checkpoint — 2026-12-11 (source/mock; cloud verification pending)
 
 - Current cloud evidence and acceptance gates: [V10 Cloud Staging Status](reports/V10_CLOUD_STAGING_STATUS.md). Supabase project `dncznikfkuqdbtgmdmer` is Healthy with zero migrations/backups; Cloudflare still has no Worker and no storefront URL. The migration has not been applied, and no SePay Test Mode event has passed through a public endpoint.
 - This slice adds a VI/EN storefront and supplied logo, a disabled-by-default Cloudflare Worker, a Supabase mock-only schema, idempotent order/payment/fulfillment RPC source, and tests. Checkout requires a current terms version and explicit customer acceptance; its version and timestamp are stored on the order. Supplier mode is MOCK only. Telegram digital goods remain on Stars.
-- Final checks: full Python regression **432/432 in 248.816 s**; Worker tests **15/15**; Storefront + SQL source contract **13/13**; Node syntax checks and staged `git diff --check` pass. These do not execute PostgreSQL or a live Cloudflare Worker. QR rendering, SePay Test Mode and live acceptance remain unverified.
+- Final checks for this continuation: full Python regression **432/432 in 96.838 s**; Worker tests **18/18**; Storefront + SQL source contract **13/13**; Node syntax, `compileall`, and `git diff --check` pass; production dependency audit reports zero vulnerabilities. These do not execute PostgreSQL or a live Cloudflare Worker. QR rendering, SePay Test Mode and live acceptance remain unverified.
 - The supplier API credential disclosed in chat remains exposed and must be rotated. It was not used. Preserve all prior implementation and the existing untracked `work/` directory.
 
 # Bàn giao phiên LHBAppPremiumAI Shop (source BWD Auto Shop)

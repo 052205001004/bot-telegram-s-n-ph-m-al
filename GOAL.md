@@ -1,3 +1,7 @@
+
+
+Continue from `45f04deebd5fb85079f29e2fd98294e6b1ed1a77`; preserve the current Goal, existing work, `work/`, source, and V9.1 parity denominator. This slice adds offline VietQR rendering, disables flag-only checkout, and hardens replay terms, payment timestamp and stock lock order. Current remote still needs commit/push. Current staging gates: Supabase project Healthy in Mumbai with no migration/backups; Cloudflare no Worker/site; no SePay sandbox configuration. Do not call any external payment, supplier purchase, real Stars, refund, or live service. See `reports/V10_FINAL_OVERNIGHT_REPORT.md`.
+
 # LHBAppPremiumAI Shop — V10 continuation from BWD Auto Shop
 
 ## V10 active objective

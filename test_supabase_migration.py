@@ -38,10 +38,13 @@ class SupabaseMigrationContractTests(unittest.TestCase):
         self.assertIn("terms_accepted_at timestamptz not null", SQL)
         self.assertIn("p_terms_accepted is distinct from true", SQL)
         self.assertIn("p_terms_version", SQL)
+        self.assertIn("p_terms_version is distinct from old_order.accepted_terms_version", SQL)
+        self.assertIn("order by (value->>'product_id')::uuid", SQL)
         self.assertIn("'access_token',p_access_token", SQL)
         self.assertIn("'payment',jsonb_build_object('reference',ref,'amount_vnd',total,'expires_at',expiry)", SQL)
         self.assertIn("'already_created'", SQL)
         self.assertIn("exception when unique_violation then", SQL)
+        self.assertIn("p_locale is null or p_locale not in('vi','en')", SQL)
         self.assertIn("p_lines is null", SQL)
         self.assertIn("p_idempotency_key is null", SQL)
         self.assertRegex(
@@ -56,6 +59,7 @@ class SupabaseMigrationContractTests(unittest.TestCase):
         self.assertIn("where reference=p_reference for update", SQL)
         self.assertIn("p_amount<>i.amount_vnd", SQL)
         self.assertIn("p_transaction_at>i.expires_at", SQL)
+        self.assertIn("p_transaction_at<i.created_at then why:='transaction_before_intent'", SQL)
         self.assertNotIn("now()>i.expires_at", SQL)
         self.assertIn("expired_stock_unavailable", SQL)
         self.assertIn("stock_reserved=greatest(0,p.stock_reserved-q.qty)", SQL)
@@ -106,6 +110,9 @@ class SupabaseMigrationContractTests(unittest.TestCase):
         self.assertIn("where f.state='pending'", SQL)
         self.assertIn("where id=j.id", SQL)
         self.assertIn("lock products and preflight all mock stock", SQL)
+        self.assertIn("'v10-mock-159k','v10 test product (mock only)'", SQL)
+        self.assertIn("180000,159000,1,0,true,'mock'", SQL)
+        self.assertIn("'mock:v10-test-only',159000,'available'", SQL)
 
     def test_rls_no_public_table_or_rpc_access(self):
         rls_tables = re.findall(r"alter table public\.(web_store_[a-z_]+) enable row level security", SQL)
@@ -115,7 +122,9 @@ class SupabaseMigrationContractTests(unittest.TestCase):
         self.assertIn("on sequence public.web_store_financial_ledger_id_seq to service_role", SQL)
         self.assertNotIn("on all sequences in schema public", SQL)
         self.assertIn("revoke all on function public.confirm_sepay_payment", SQL)
+        self.assertIn("public.web_store_payment_replay(bigint,text) from public,anon,authenticated", SQL)
         self.assertIn("grant execute on function public.confirm_sepay_payment", SQL)
+        self.assertNotRegex(SQL, r"grant execute on function public\.web_store_payment_replay")
         self.assertNotRegex(SQL, r"create policy\s+.*web_store")
 
 

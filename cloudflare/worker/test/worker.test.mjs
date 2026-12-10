@@ -56,6 +56,30 @@ test("checkout is disabled by default and rejects LIVE mode", async () => {
   assert.equal(liveBody.checkout_enabled, false);
 });
 
+test("VietQR renderer creates a dynamic local PNG from mock account settings", async () => {
+  const env = { VIETQR_BANK_BIN: "970448", VIETQR_ACCOUNT_NUMBER: "1234567890", VIETQR_ACCOUNT_NAME: "LHB SANDBOX TEST" };
+  env.OCB_ACCOUNT_NUMBER = env.VIETQR_ACCOUNT_NUMBER;
+  assert.equal(__test.dynamicVietQrReady(env), true);
+  const qr = await __test.buildVietQr(env, { amount_vnd: 180000, reference: "TEST1234567890ABCDEF" });
+  assert.match(qr, /^data:image\/png;base64,/);
+  const invalid = await __test.buildVietQr(env, { amount_vnd: 180000, reference: "TOO-LONG-REFERENCE-12345678901234567890" });
+  assert.equal(invalid, null);
+  assert.equal(await __test.buildVietQr({}, { amount_vnd: 180000, reference: "TEST1234567890ABCDEF" }), null);
+});
+
+test("checkout stays disabled when no dedicated sandbox payment destination is configured", () => {
+  const config = __test.safeConfig({
+    PAYMENT_MODE: "SANDBOX", CHECKOUT_ENABLED: "1", SUPPLIER_MODE: "MOCK",
+    SEPAY_PAYMENT_REFERENCE_PREFIX: "TEST",
+    STORE_TERMS_VERSION: "v1", STORE_TERMS_URL: "https://shop.example/terms",
+    SUPABASE_URL: "https://db.example.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture",
+    OCB_ACCOUNT_NUMBER: "1234567890", OCB_VIRTUAL_ACCOUNT: "SBX12345",
+  }, { mode: "MOCK", checkout_enabled: true, payment_code_prefix: "TEST" });
+  assert.equal(__test.dynamicVietQrReady({ LOCAL_QR_RENDERER_READY: "1" }), false);
+  assert.equal(config.checkout_enabled, false);
+  assert.equal(config.payments_enabled, false);
+});
+
 test("terms URL must use HTTPS without embedded credentials", async () => {
   const safe = __test.safeConfig({
     PAYMENT_MODE: "SANDBOX", CHECKOUT_ENABLED: "1", SUPPLIER_MODE: "MOCK",
@@ -75,7 +99,7 @@ test("order creation fails closed when QR, terms, supplier or test configuration
   assert.deepEqual(await response.json(), { error: "checkout_disabled" });
 });
 
-test("order creation requires current terms acceptance before calling the database", async () => {
+test("order creation requires the current terms version before calling the database", async () => {
   const originalFetch = globalThis.fetch;
   let rpcCalls = 0;
   globalThis.fetch = async (url) => {
@@ -85,7 +109,7 @@ test("order creation requires current terms acceptance before calling the databa
   };
   try {
     const env = sandboxEnv({
-      CHECKOUT_ENABLED: "1", LOCAL_QR_RENDERER_READY: "1", SEPAY_PAYMENT_REFERENCE_PREFIX: "TEST",
+      CHECKOUT_ENABLED: "1", VIETQR_BANK_BIN: "970448", VIETQR_ACCOUNT_NUMBER: "1234567890", VIETQR_ACCOUNT_NAME: "LHB SANDBOX TEST", SEPAY_PAYMENT_REFERENCE_PREFIX: "TEST",
       STORE_TERMS_VERSION: "v2", STORE_TERMS_URL: "https://shop.example/terms",
     });
     const response = await worker.fetch(new Request("https://shop.example/api/orders", {
@@ -220,69 +244,95 @@ test("streaming body cap rejects oversized requests without Content-Length", asy
   assert.equal(result.oversized, true);
 });
 
-test("matching idempotency key and client access token recover the same order response", async () => {
+test("sandbox idempotent retry returns a regenerated local VietQR image", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), options });
-    if (String(url).includes("web_store_settings")) {
-      return new Response(JSON.stringify([{ mode: "MOCK", checkout_enabled: true, payment_code_prefix: "TEST" }]), { status: 200 });
-    }
+    if (String(url).includes("web_store_settings")) return new Response(JSON.stringify([{ mode: "MOCK", checkout_enabled: true, payment_code_prefix: "TEST" }]), { status: 200 });
     return new Response(JSON.stringify({
       status: "already_created", id: "33333333-3333-4333-8333-333333333333", access_token: "a".repeat(64), state: "pending_payment",
-      payment: { reference: "TEST0123456789ABCDEF", amount_vnd: 180000, expires_at: "2026-12-11T12:00:00.000Z" },
+      payment: { reference: "TEST1234567890ABCDEF", amount_vnd: 180000, expires_at: "2026-12-11T12:00:00.000Z" },
     }), { status: 200 });
   };
   try {
     const env = sandboxEnv({
-      CHECKOUT_ENABLED: "1", LOCAL_QR_RENDERER_READY: "1", SEPAY_PAYMENT_REFERENCE_PREFIX: "TEST",
-      STORE_TERMS_VERSION: "v1", STORE_TERMS_URL: "https://shop.example/terms",
+      CHECKOUT_ENABLED: "1", VIETQR_BANK_BIN: "970448", VIETQR_ACCOUNT_NUMBER: "1234567890", VIETQR_ACCOUNT_NAME: "LHB SANDBOX TEST",
+      SEPAY_PAYMENT_REFERENCE_PREFIX: "TEST", STORE_TERMS_VERSION: "v1", STORE_TERMS_URL: "https://shop.example/terms",
     });
     const response = await worker.fetch(new Request("https://shop.example/api/orders", {
       method: "POST", headers: { "content-type": "application/json", "idempotency-key": "same-order-key-001" },
-      body: JSON.stringify({ locale: "vi", lines: [{ product_id: "product-1", quantity: 1 }], access_token: "a".repeat(64), terms_version: "v1", terms_accepted: true }),
+      body: JSON.stringify({ locale: "vi", lines: [{ product_id: "11111111-1111-4111-8111-111111111111", quantity: 1 }], access_token: "a".repeat(64), terms_version: "v1", terms_accepted: true }),
     }), env);
     assert.equal(response.status, 200);
     const order = await response.json();
     assert.equal(order.status, "already_created");
-    assert.equal(order.access_token, "a".repeat(64));
+    assert.match(order.payment.qr_payload, /^data:image\/png;base64,/);
     assert.equal(calls.length, 2);
     assert.match(calls[1].url, /\/rpc\/create_web_store_order$/);
-    assert.equal(JSON.parse(calls[1].options.body).p_access_token, "a".repeat(64));
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("sandbox checkout creates an order only after the database gate and preserves retry inputs", async () => {
+test("paid and expired idempotent retries do not return a reusable QR or transfer reference", async () => {
+  const originalFetch = globalThis.fetch;
+  let currentState = "paid";
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("web_store_settings")) return new Response(JSON.stringify([{ mode: "MOCK", checkout_enabled: true, payment_code_prefix: "TEST" }]), { status: 200 });
+    return new Response(JSON.stringify({
+      status: "already_created", id: "33333333-3333-4333-8333-333333333333", access_token: "a".repeat(64), state: currentState,
+      payment: { status: currentState === "paid" ? "confirmed" : "expired", reference: "TEST1234567890ABCDEF", amount_vnd: 180000, expires_at: "2026-12-11T12:00:00.000Z" },
+    }), { status: 200 });
+  };
+  try {
+    const env = sandboxEnv({
+      CHECKOUT_ENABLED: "1", VIETQR_BANK_BIN: "970448", VIETQR_ACCOUNT_NUMBER: "1234567890", VIETQR_ACCOUNT_NAME: "LHB SANDBOX TEST",
+      SEPAY_PAYMENT_REFERENCE_PREFIX: "TEST", STORE_TERMS_VERSION: "v1", STORE_TERMS_URL: "https://shop.example/terms",
+    });
+    for (const orderState of ["paid", "expired"]) {
+      currentState = orderState;
+      const response = await worker.fetch(new Request("https://shop.example/api/orders", {
+        method: "POST", headers: { "content-type": "application/json", "idempotency-key": "same-order-key-001" },
+        body: JSON.stringify({ locale: "vi", lines: [{ product_id: "11111111-1111-4111-8111-111111111111", quantity: 1 }], access_token: "a".repeat(64), terms_version: "v1", terms_accepted: true }),
+      }), env);
+      const order = await response.json();
+      assert.equal(response.status, 200);
+      assert.equal(order.payment.state, orderState);
+      assert.equal(Object.hasOwn(order.payment, "reference"), false);
+      assert.equal(Object.hasOwn(order.payment, "expires_at"), false);
+      assert.equal(Object.hasOwn(order.payment, "qr_payload"), false);
+    }
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("sandbox checkout persists a test order and returns a local dynamic OCB VietQR", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   const accessToken = "b".repeat(64);
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), options });
-    if (String(url).includes("web_store_settings")) {
-      return new Response(JSON.stringify([{ mode: "MOCK", checkout_enabled: true, payment_code_prefix: "TEST" }]), { status: 200 });
-    }
+    if (String(url).includes("web_store_settings")) return new Response(JSON.stringify([{ mode: "MOCK", checkout_enabled: true, payment_code_prefix: "TEST" }]), { status: 200 });
     return new Response(JSON.stringify({
       status: "created", id: "44444444-4444-4444-8444-444444444444", access_token: accessToken,
-      state: "pending_payment", payment: { reference: "TEST0123456789ABCDEF", amount_vnd: 180000 },
+      state: "pending_payment", payment: { reference: "TEST1234567890ABCDEF", amount_vnd: 180000 },
     }), { status: 200 });
   };
   try {
     const env = sandboxEnv({
-      CHECKOUT_ENABLED: "1", LOCAL_QR_RENDERER_READY: "1", SEPAY_PAYMENT_REFERENCE_PREFIX: "TEST",
-      STORE_TERMS_VERSION: "v1", STORE_TERMS_URL: "https://shop.example/terms",
+      CHECKOUT_ENABLED: "1", VIETQR_BANK_BIN: "970448", VIETQR_ACCOUNT_NUMBER: "1234567890", VIETQR_ACCOUNT_NAME: "LHB SANDBOX TEST",
+      SEPAY_PAYMENT_REFERENCE_PREFIX: "TEST", STORE_TERMS_VERSION: "v1", STORE_TERMS_URL: "https://shop.example/terms",
     });
     const response = await worker.fetch(new Request("https://shop.example/api/orders", {
       method: "POST", headers: { "content-type": "application/json", "idempotency-key": "sandbox-order-0001" },
-      body: JSON.stringify({ locale: "en", lines: [{ product_id: "product-1", quantity: 2 }], access_token: accessToken, terms_version: "v1", terms_accepted: true }),
+      body: JSON.stringify({ locale: "en", lines: [{ product_id: "11111111-1111-4111-8111-111111111111", quantity: 2 }], access_token: accessToken, terms_version: "v1", terms_accepted: true }),
     }), env);
     assert.equal(response.status, 201);
     const body = await response.json();
     assert.equal(body.status, "created");
-    assert.equal(body.access_token, accessToken);
+    assert.match(body.payment.qr_payload, /^data:image\/png;base64,/);
     assert.equal(calls.length, 2);
     assert.match(calls[1].url, /\/rpc\/create_web_store_order$/);
     assert.deepEqual(JSON.parse(calls[1].options.body), {
-      p_lines: [{ product_id: "product-1", quantity: 2 }], p_locale: "en",
+      p_lines: [{ product_id: "11111111-1111-4111-8111-111111111111", quantity: 2 }], p_locale: "en",
       p_idempotency_key: "sandbox-order-0001", p_access_token: accessToken,
       p_terms_version: "v1", p_terms_accepted: true,
     });

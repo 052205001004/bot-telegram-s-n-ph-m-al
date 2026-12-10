@@ -1,3 +1,5 @@
+import { generateQR } from "vietqr";
+
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_API_BYTES = 16 * 1024;
 const ALLOWED_MODES = new Set(["MOCK", "SANDBOX"]);
@@ -19,6 +21,43 @@ function modeOf(env) {
   return ALLOWED_MODES.has(mode) ? mode : "DISABLED";
 }
 
+function dynamicVietQrReady(env) {
+  return Boolean(
+    env?.VIETQR_BANK_BIN === "970448"
+    && /^[0-9]{6,19}$/.test(env?.VIETQR_ACCOUNT_NUMBER || "")
+    && env.VIETQR_ACCOUNT_NUMBER === env.OCB_ACCOUNT_NUMBER
+    && /^[A-Z0-9 ]{5,50}$/.test(env?.VIETQR_ACCOUNT_NAME || "")
+  );
+}
+
+async function buildVietQr(env, payment) {
+  if (!dynamicVietQrReady(env) || !payment || !Number.isSafeInteger(payment.amount_vnd)
+      || payment.amount_vnd < 1 || typeof payment.reference !== "string"
+      || !/^[A-Z0-9]{3,9}[A-F0-9]{16}$/.test(payment.reference)) return null;
+  const result = await generateQR({
+    acqId: env.VIETQR_BANK_BIN,
+    accountNo: env.VIETQR_ACCOUNT_NUMBER,
+    accountName: env.VIETQR_ACCOUNT_NAME,
+    amount: payment.amount_vnd,
+    addInfo: payment.reference,
+    media: "png",
+  });
+  const qr = result?.data?.qrDataURL;
+  return result?.code === "00" && typeof qr === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(qr) ? qr : null;
+}
+
+async function attachVietQr(env, order) {
+  if (!order || !order.payment || !["created", "already_created"].includes(order.status)) return order;
+  if (order.state !== "pending_payment" || (order.payment.status && order.payment.status !== "pending")) {
+    order.payment = { state: order.state, amount_vnd: order.payment.amount_vnd };
+    return order;
+  }
+  const qr = await buildVietQr(env, order.payment);
+  if (!qr) throw new Error("vietqr_generation_failed");
+  order.payment.qr_payload = qr;
+  return order;
+}
+
 function validTermsUrl(value) {
   try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password; } catch { return false; }
 }
@@ -38,7 +77,8 @@ function isConfigured(env, settings = null) {
     && env.SEPAY_PAYMENT_REFERENCE_PREFIX
     && env.STORE_TERMS_VERSION
     && validTermsUrl(env.STORE_TERMS_URL)
-    && env.LOCAL_QR_RENDERER_READY === "1"
+    && dynamicVietQrReady(env)
+    && /^[A-Z0-9]{3,9}$/.test(env.SEPAY_PAYMENT_REFERENCE_PREFIX || "")
     && env.SUPPLIER_MODE === "MOCK"
     && env.CHECKOUT_ENABLED === "1"
   );
@@ -315,6 +355,7 @@ async function handleApi(request, env, url) {
       if (order?.status === "terms_required") return json({ error: "terms_required" }, 409);
       if (order?.status === "idempotency_conflict" || order?.status === "creation_conflict") return json({ error: "idempotency_conflict" }, 409);
       if (!["created", "already_created"].includes(order?.status) || typeof order.access_token !== "string" || order.access_token !== body.access_token || typeof order.id !== "string") return json({ error: "order_unavailable" }, 503);
+      try { await attachVietQr(env, order); } catch { return json({ error: "payment_qr_unavailable" }, 503); }
       return json(order, order.status === "created" ? 201 : 200);
     } catch {
       return json({ error: "order_unavailable" }, 503);
@@ -331,6 +372,9 @@ async function handleApi(request, env, url) {
       if (!order || order.status === "not_found" || order.error === "NOT_FOUND") return json({ error: "not_found" }, 404);
       if (order.status !== "ok") return json({ error: "order_unavailable" }, 503);
       if (url.pathname.endsWith("/payment")) {
+        if (order.state === "pending_payment" && order.payment?.status === "pending") {
+          try { order.payment.qr_payload = await buildVietQr(env, order.payment); } catch { return json({ error: "payment_qr_unavailable" }, 503); }
+        }
         return json(order.payment || {
           state: order.state,
           amount_vnd: order.amount_vnd,
@@ -389,4 +433,4 @@ export default {
   },
 };
 
-export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf };
+export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr };
