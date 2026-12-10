@@ -2,7 +2,7 @@
 
 ## V9.6 current checkpoint (2026-12-11)
 
-Source commit `02d4d5c805ad23a632fd338542ef09e7612d2b35` and docs commit `633254075950af0fc7894e475f47d6074799002e` are pushed; fetched `origin/main` equals the latter SHA. The source adds evidence-bound `OPERATING_EXPENSE` in financial-ledger schema v4 and Admin profit reports. Focused ledger/Admin tests passed 45/45; full regression passed 399/399 in 112.184 s; compileall, `git diff --check` and `docker compose config --quiet` passed. This remains partial net-profit reporting; the V9.6 22-item and V9.1 37-applicable denominators and rates do not change. `work/` is untracked and must remain preserved.
+Source commit `02d4d5c805ad23a632fd338542ef09e7612d2b35`, docs checkpoint `633254075950af0fc7894e475f47d6074799002e`, and final docs verification commit `47730ee1d27d8b80345ddde7e5535934ccc2a50a` are pushed; fetched `origin/main` equals the final docs SHA. The source adds evidence-bound `OPERATING_EXPENSE` in financial-ledger schema v4 and Admin profit reports. Focused ledger/Admin tests passed 45/45; full regression passed 399/399 in 112.184 s; compileall, `git diff --check` and `docker compose config --quiet` passed. This remains partial net-profit reporting; the V9.6 22-item and V9.1 37-applicable denominators and rates do not change. `work/` is untracked and must remain preserved.
 
 ## V9.4 — active priority continuation
 
