@@ -72,6 +72,9 @@ class CustomerCare:
 
 def customer_reply(care, owner, args):
     match args:
+        case ["API"] | ["/api"]:
+            return ("API đại lý BWD · Liên hệ qua /support để yêu cầu cấp khóa.\n"
+                    "Hợp đồng API: https://github.com/052205001004/bot-telegram-s-n-ph-m-al/blob/main/docs/reseller-openapi.yaml")
         case ["/account"] | ["Tài", "khoản"]:
             return f"Tài khoản BWD #{owner}\nNgày đăng ký (UTC): {care.register(owner)}"
         case ["Hỗ", "trợ"] | ["/support"]:

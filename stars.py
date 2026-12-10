@@ -40,7 +40,7 @@ class Stars:
                 reason TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )""",
-        )))
+        ), ("ALTER TABLE stars_invoices ADD COLUMN paid_at TEXT",)))
         with closing(shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             for row in db.execute(
@@ -130,7 +130,7 @@ class Stars:
             ).fetchone():
                 raise ValueError("Mã giao dịch đã ghi nhận.")
             db.execute(
-                "UPDATE stars_invoices SET charge_id=? WHERE order_id=?", (charge, row["order_id"])
+                "UPDATE stars_invoices SET charge_id=?, paid_at=CURRENT_TIMESTAMP WHERE order_id=?", (charge, row["order_id"])
             )
             db.execute("INSERT INTO stars_jobs(order_id) VALUES (?)", (row["order_id"],))
             return row["order_id"]

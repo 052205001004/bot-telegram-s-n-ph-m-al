@@ -75,3 +75,5 @@
 - Thêm backup/restore SQLite sang tệp mới và script khởi động PowerShell/sh. Kiểm thử backup với WAL, khôi phục đọc lại đơn và lỗi dữ liệu nguồn.
 
 - Đã thêm chi tiết sản phẩm và giỏ lưu theo chủ sở hữu, hỗ trợ checkout từng sản phẩm. Chưa hỗ trợ gộp nhiều SKU vào một hóa đơn.
+
+- Menu Ví hiển thị tối đa 10 giao dịch của chủ đơn theo chế độ, gồm trạng thái hoàn Stars. Không giữ số dư nạp. Menu API dẫn tới hợp đồng BWD và luồng liên hệ hỗ trợ cấp khóa.

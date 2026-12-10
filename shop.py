@@ -145,6 +145,7 @@ def main():
     from background import background
     from telegram_admin import TelegramAdmin
     from cart import Cart, ProductView
+    from wallet import wallet_reply
 
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST", "LIVE_PURCHASE"):
@@ -305,7 +306,9 @@ def main():
                     else:
                         if args == ["/start"]:
                             care.register(owner)
-                        answer = cart.reply(owner, args, checkout=mode != "LIVE_READ_ONLY")
+                        answer = wallet_reply(shop, owner, args, mode)
+                        if answer is None:
+                            answer = cart.reply(owner, args, checkout=mode != "LIVE_READ_ONLY")
                         if answer is None:
                             answer = customer_reply(care, owner, args)
                         if answer is None and restock is not None:
@@ -319,7 +322,7 @@ def main():
                     reply_markup={"keyboard": [
                         [{"text": "Danh mục"}, {"text": "Đơn của tôi"}],
                         [{"text": "Hỗ trợ"}, {"text": "Bảo hành"}, {"text": "Giỏ hàng"}],
-                        [{"text": "Tài khoản"}] + ([{"text": "Thông báo"}] if restock else [])
+                        [{"text": "Tài khoản"}, {"text": "Ví"}, {"text": "API"}] + ([{"text": "Thông báo"}] if restock else [])
                     ],
                                   "resize_keyboard": True}
                 )
