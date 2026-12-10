@@ -1,17 +1,16 @@
 # BWD Auto Shop — trạng thái nhiệm vụ hiện tại
 
-**Cập nhật:** 2026-12-10, Asia/Bangkok. Goal Mode vẫn `active`; tiêu chí đầy đủ tại [GOAL.md](GOAL.md), không thay đổi.
+**Cập nhật:** 2026-12-10, Asia/Bangkok. Goal Mode đã đạt exit predicate; trạng thái/tiêu chí tại [GOAL.md](GOAL.md).
 
 - Source commit `820beb0ba8e767c45f87f8d94b24f68e0ec4498d` đã push lên `main`; SHA `origin/main` đã đối chiếu khớp.
+- Bộ docs và handoff đã push trong commit `8bc0b01ddfcd6e4c1f7f026553e12946416ade1e`; remote khớp tại thời điểm shipping.
 - Hồi quy source: **209/209 đạt**; `py_compile`, `git diff --check` và `docker compose config --quiet` đạt. Không khởi động Docker Engine/container.
 - Các nhánh khảo sát, billing/fulfillment, reseller API, Telegram Admin, Dashboard, warranty, restock, migrations, VI/EN, CSV và Feature Matrix đã được rà theo V5/V6. Hai lỗi từ review cuối đã sửa và test.
 - **Giới hạn đã ghi rõ:** chưa gọi Telegram/CanBoSo có credential; chưa giao dịch, nạp ví, deploy hay chạy container. Đổi email slot được ghi nhận để admin xử lý thủ công do chưa có provider contract. Giỏ hỗ trợ checkout từng dòng; chưa có bằng chứng tham chiếu yêu cầu gộp SKU vào một hóa đơn.
 
-## Việc còn lại của checkpoint
+## Trạng thái task
 
-1. Kiểm tra liên kết và diff cho tài liệu đã đồng bộ với source `820beb0`/209 test.
-2. Stage tài liệu được chủ đích, kiểm tra diff để tránh credential và bỏ qua scratch `work/`.
-3. Commit/push docs lên `main`, đối chiếu remote SHA; sau đó chốt Goal theo exit predicate, không hạ acceptance criteria.
+Không còn task implementation độc lập khả thi trong phạm vi được giao. Các kiểm thử Telegram/CanBoSo có credential, thanh toán/mua thật, container runtime và deploy là `LIVE_TEST_PENDING`; không cần để hoàn thiện source hiện tại. Tài liệu chỉ ghi hành vi tham chiếu quan sát được; các nút chưa dùng vẫn `UNKNOWN`.
 
 ## Các phase đã hoàn thành
 

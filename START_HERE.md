@@ -1,6 +1,6 @@
 # BWD Auto Shop — hướng dẫn bắt đầu
 
-Source đã push trên branch main tại `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`. Hồi quy source gần nhất: **209/209 kiểm thử đạt**. `SOURCE_CODE_COMPLETE` đang chờ commit/push tài liệu và xác nhận exit predicate; xem [GOAL.md](GOAL.md) để biết trạng thái mới nhất.
+Source đã push trên branch main tại `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`; tài liệu/handoff đã đồng bộ và push lên main. Hồi quy source gần nhất: **209/209 kiểm thử đạt**. `SOURCE_CODE_COMPLETE = TRUE`; xem [GOAL.md](GOAL.md) để biết phạm vi và các kiểm chứng live còn pending.
 
 ## Kiểm thử offline
 

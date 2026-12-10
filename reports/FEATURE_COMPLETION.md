@@ -1,6 +1,6 @@
 # BWD Auto Shop — đối chiếu mức hoàn thành
 
-**Checkpoint source:** `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`. **Goal:** source review đã đối chiếu các acceptance criteria khả thi; `SOURCE_CODE_COMPLETE` được chốt sau khi đồng bộ tài liệu và xác minh push.
+**Checkpoint source:** `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`. **Goal:** `SOURCE_CODE_COMPLETE = TRUE`; source acceptance review, tài liệu và remote push đã được xác minh.
 
 | Nhóm | Mức hỗ trợ hiện có | Kiểm chứng / giới hạn |
 |---|---|---|

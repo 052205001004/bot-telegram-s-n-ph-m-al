@@ -1,13 +1,13 @@
-# BWD Auto Shop — bàn giao source
+# BWD Auto Shop — bàn giao hoàn tất source
 
-**Trạng thái:** source implementation và acceptance audit khả thi đã hoàn tất; tài liệu cuối được đưa vào cùng đợt shipping này.
+**Trạng thái:** `SOURCE_CODE_COMPLETE = TRUE`; acceptance audit không tìm thấy implementation task độc lập khả thi còn lại trong phạm vi source-first.
 
 - Repository: https://github.com/052205001004/bot-telegram-s-n-ph-m-al
 - Branch: `main`
-- Source commit: `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`
-- Regression: 209/209 tests; `py_compile`, `git diff --check`, Docker static checks đạt.
-- Goal Mode: active cho tới khi tài liệu được push và remote SHA đối chiếu.
-- Handoff checklist: GOAL/TASKS/HANDOFF/PROGRESS/START_HERE, reverse-engineering Feature Matrix, evidence/spec/flows, test results và feature completion được đồng bộ với source.
+- Source implementation commit: `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`
+- Tài liệu/handoff checkpoint đã push: `8bc0b01ddfcd6e4c1f7f026553e12946416ade1e`; remote được đối chiếu sau push.
+- Regression trên source: 209/209 tests; `py_compile`, `git diff --check`, Docker static checks đạt.
+- Goal Mode được đánh dấu complete sau khi push lần cuối và đối chiếu `origin/main`.
 
 ## Đã có trong source
 
@@ -16,12 +16,12 @@ Customer menu VI/EN, catalog/search/category groups, product detail, cart với 
 ## Giới hạn đã xác minh
 
 - Chưa tạo bot hoặc dùng Bot Token/API key thật; chưa gọi Telegram/CanBoSo có xác thực, nạp tiền, mua/giao thật, deploy hay chạy container.
-- Tham chiếu Telegram Web được khảo sát theo giao diện người dùng có thể quan sát; trạng thái sau các control chưa bấm còn `UNKNOWN`.
-- Reseller API là mock-only. Slot email change yêu cầu provider API chưa có contract xác minh nên được chuyển manual review.
-- CanBoSo exact-order lookup cần mã supplier đã biết; không replay khi trạng thái mua chưa rõ. Đây là giới hạn an toàn của provider contract, không được che bằng suy đoán.
-- Giỏ cho phép nhiều dòng nhưng checkout từng dòng; chưa có acceptance criterion/bằng chứng tham chiếu yêu cầu hóa đơn gộp SKU.
-- Docker source/config được kiểm tra tĩnh; không sửa Docker Engine và không deploy theo phạm vi.
+- Telegram Web được khảo sát theo giao diện người dùng có thể quan sát; không kích hoạt nút nạp/mua hoặc hành động làm đổi trạng thái. Các kết quả chưa thấy vẫn `UNKNOWN`.
+- Reseller API là mock-only. Slot email change được chuyển manual review do chưa có provider contract đã xác minh.
+- CanBoSo exact-order lookup cần mã supplier đã biết; trạng thái mua không rõ không được tự replay.
+- Giỏ có thể chứa nhiều dòng nhưng checkout từng dòng; không có acceptance criterion/bằng chứng tham chiếu yêu cầu hóa đơn gộp SKU.
+- Docker source/config được kiểm tra tĩnh; không sửa Docker Engine, không deploy theo phạm vi.
 
 ## Tiếp nhận
 
-Đọc [START_HERE.md](../START_HERE.md), [GOAL.md](../GOAL.md), [TASKS.md](../TASKS.md) và [TEST_RESULTS.md](TEST_RESULTS.md). Không có thao tác live nào cần để chạy kiểm thử offline.
+Đọc [START_HERE.md](../START_HERE.md), [GOAL.md](../GOAL.md), [TASKS.md](../TASKS.md) và [TEST_RESULTS.md](TEST_RESULTS.md). Kiểm thử offline không cần Bot Token hoặc API key.

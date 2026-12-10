@@ -1,6 +1,6 @@
 # BWD Auto Shop V6
 
-Trạng thái hiện tại: SOURCE_CODE_COMPLETE = FALSE.
+Trạng thái hiện tại: SOURCE_CODE_COMPLETE = TRUE.
 
 SOURCE_CODE_COMPLETE = TRUE khi tất cả điều kiện sau được đáp ứng:
 
@@ -45,11 +45,13 @@ Các chức năng cần credential hoặc kiểm thử live được phép đán
 
 ## Checkpoint — 2026-12-10
 
-- Goal Mode: `active`; đang hoàn tất shipping và kiểm tra cuối của tài liệu.
-- `SOURCE_CODE_COMPLETE = FALSE` cho đến khi tài liệu đồng bộ được push và xác minh đầy đủ.
+- Goal Mode: đang chốt sau khi push và đối chiếu SHA cuối.
+- `SOURCE_CODE_COMPLETE = TRUE`: acceptance audit không còn implementation task độc lập khả thi trong phạm vi source-first.
 - Source đã push trên `main` tại `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`; `origin/main` trùng SHA.
+- Tài liệu, Feature Matrix, evidence, spec, flow và handoff đã push tại checkpoint docs `8bc0b01ddfcd6e4c1f7f026553e12946416ade1e`; `origin/main` khớp sau push.
 - Hồi quy source: **209/209 đạt** (`.venv\Scripts\python.exe -m unittest -q`); `git diff --check`, `py_compile` và `docker compose config --quiet` đạt.
 - Commit `820beb0` hoàn thiện nhóm danh mục/giá Dashboard, health snapshot nhà cung cấp, phân trang API/ledger, retry warranty slot có idempotency, dịch lỗi VI/EN, chấp nhận category ID 19 chữ số hợp lệ và nhãn refund chính xác ở chi tiết đơn.
-- Đã review độc lập Feature Matrix, Dashboard, pricing, category mapping, warranty và luồng VI/EN. Hai review cuối đã phát hiện và các sửa lỗi liên quan nằm trong commit này.
+- Đã review độc lập acceptance criteria, Feature Matrix, Dashboard, pricing, category mapping, warranty, reseller API và luồng VI/EN. Các lỗi cuối đã sửa/test trước commit source.
+- Đã rà hành vi Telegram Web ở mức giao diện người dùng có thể quan sát (TG-01..TG-13). Những hành động có thể mua, nạp hoặc thay đổi trạng thái không được kích hoạt; trạng thái còn lại được ghi `UNKNOWN`.
 - Không thay đổi acceptance criteria. Chưa thực hiện live bot, giao dịch, API nhà cung cấp có xác thực, Docker Engine hoặc deploy theo phạm vi hiện hành.
-- Còn lại trong checkpoint này: kiểm tra liên kết/diff và nội dung docs, commit/push tài liệu, đối chiếu remote SHA, rồi ghi nhận exit predicate.
+- Không còn task implementation độc lập khả thi. Các phần cần credential/provider contract hoặc kiểm thử live được đánh dấu `LIVE_TEST_PENDING`; source mock/offline tương ứng đã được triển khai và kiểm tra tối đa theo contract đã xác minh.

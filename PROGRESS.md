@@ -1,8 +1,8 @@
 # Tiến độ hiện tại — BWD Auto Shop
 
-**Mốc:** 2026-12-10, source `820beb0ba8e767c45f87f8d94b24f68e0ec4498d` trên `main`; remote SHA đối chiếu đạt.
+**Mốc:** 2026-12-10, source `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`, tài liệu đã push trong `8bc0b01ddfcd6e4c1f7f026553e12946416ade1e`; remote đã đối chiếu.
 
-- **Goal Mode:** `active`.
+- **Goal Mode:** exit predicate đạt; đang chốt trạng thái hoàn thành sau lần push cuối.
 - **Kiểm thử:** `.venv\Scripts\python.exe -m unittest -q` — 209 tests, `OK`; `py_compile`, `git diff --check`, Docker static module closure và `docker compose config --quiet` đạt.
 - **Mới nhất:** `820beb0` hoàn thiện phân trang/health/danh mục/giá Dashboard, thêm khóa pricing theo category, hỗ trợ ID danh mục 19 chữ số trong các handler, sửa nhãn refund chi tiết đơn và vá hai lỗi VI/EN từ review.
 - **Ngôn ngữ:** chọn VI/EN qua `/language`, lưu theo khách; các luồng customer phổ biến được dịch và test.
@@ -13,11 +13,9 @@
 - **Mới hoàn thành:** ticket hỗ trợ nhiều lượt, review thông báo nhập kho và kiểm tra Docker image runtime module closure.
 - **Review:** Dashboard, pricing, customer categories, reseller pagination, warranty dedupe và VI/EN đã được review; lỗi cuối đã sửa. Đổi email slot được xử lý manual review vì chưa có provider API contract đã xác minh.
 
-## Việc tiếp tục
+## Exit predicate
 
-1. Kiểm tra liên kết và diff cho bộ tài liệu đã đồng bộ với source `820beb0`.
-2. Commit/push tài liệu lên `main`, xác minh SHA remote.
-3. Chốt exit predicate và Goal status sau khi xác minh push.
+Không còn implementation task khả thi chưa thực hiện. Tài liệu đã đồng bộ và push; Feature Matrix, 209 test, Docker static checks và các giới hạn live được ghi nhận. Các hành động live vẫn pending theo chỉ dẫn người dùng.
 
 Live Telegram, CanBoSo xác thực, giao dịch thật, Docker Engine và deploy vẫn là giới hạn theo chỉ dẫn người dùng; source/fixtures được kiểm tra offline. Các ghi chú V4–V6 bên dưới là lịch sử.
 
