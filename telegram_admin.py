@@ -1,10 +1,15 @@
 """Private-chat administration with a numeric Telegram user allowlist."""
 from contextlib import closing
+import json
+from secrets import token_urlsafe
 
 from schema import migrate
 from pricing import Pricing
 from care import CustomerCare
 from product_categories import ProductCategories
+from customer_credit import CustomerCredit
+from refund_approval import RefundApprovals
+from support_contact import SupportContact
 
 
 
@@ -78,7 +83,9 @@ class TelegramAdmin:
                 "/admin_customers", "/admin_customer", "/admin_resellers", "/admin_subscribers",
                 "/admin_unsubscribe", "/admin_reseller_pending", "/admin_reseller_approve",
                 "/admin_reseller_suspend", "/admin_warranty_state", "/admin_warranty_assign",
-                "/admin_warranty_expiry"}
+                "/admin_warranty_expiry", "/balance", "/addbalance", "/subtractbalance",
+                "/setbalance", "/refund", "/refund_action", "/confirm_finance",
+                "/compensate", "/wallet_history", "/set_support"}
 
     def __init__(self, shop, ids, *, mock=False):
         self.shop = shop
@@ -88,15 +95,37 @@ class TelegramAdmin:
         self.care = CustomerCare(shop)
         from reseller import Resellers
         self.resellers = Resellers(shop)
+        self.credit = CustomerCredit(shop)
+        self.refund_approvals = RefundApprovals(shop)
+        self.support = SupportContact(shop)
         migrate(shop.path, "telegram_admin", ((
             """CREATE TABLE admin_actions (
                 id INTEGER PRIMARY KEY, actor INTEGER NOT NULL, action TEXT NOT NULL,
                 target INTEGER NOT NULL, value INTEGER,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )""",
-        ),))
+        ), (
+            """CREATE TABLE admin_finance_pending (
+                token TEXT PRIMARY KEY,
+                actor INTEGER NOT NULL,
+                action TEXT NOT NULL CHECK(action IN ('CREDIT','REFUND')),
+                payload TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                expires_at TEXT NOT NULL DEFAULT (datetime('now','+15 minutes')),
+                consumed_at TEXT,
+                result_id TEXT
+            )""",
+        )))
 
-    def reply(self, owner, args, *, locale="vi"):
+    def reply(self, owner, args, *, locale="vi", refunds=None, payment_call=None,
+              notify_customer=None):
+        if args and args[0] in self.commands:
+            if owner not in self.ids:
+                return "Bạn không có quyền quản trị." if locale != "en" else "You do not have administrator access."
+            finance = self._finance_reply(owner, args, locale=locale, refunds=refunds,
+                                          payment_call=payment_call, notify_customer=notify_customer)
+            if finance is not None:
+                return finance
         text = self._reply(owner, args, locale=locale)
         if locale != "en" or text is None:
             return text
@@ -112,8 +141,269 @@ class TelegramAdmin:
                     "/admin_warranty_assign <ticket> <admin ID> <note>\n"
                     "/admin_warranty_expiry <ticket> <ISO-8601|none> <policy>\n"
                     "/admin_subscribers [page]\n/admin_unsubscribe <Telegram ID> <mock|canboso> <ID>\n"
-                    "/admin_markup <shop|kind|category|sku> <target|category ID> <basis points>" + stock)
+                    "/admin_markup <shop|kind|category|sku> <target|category ID> <basis points>\n"
+                    "/balance USER_ID\n/addbalance USER_ID AMOUNT CREDIT_TYPE REASON\n"
+                    "/subtractbalance USER_ID AMOUNT CREDIT_TYPE REASON\n/setbalance USER_ID AMOUNT CREDIT_TYPE REASON\n"
+                    "/wallet_history USER_ID\n/refund ORDER_ID\n/refund_action REQUEST_ID ACTION NOTE\n"
+                    "/compensate ORDER_ID AMOUNT REASON\n/confirm_finance TOKEN\n/set_support USERNAME" + stock)
         return translate_admin_reply(text)
+
+    def _finance_reply(self, actor, args, *, locale="vi", refunds=None, payment_call=None,
+                       notify_customer=None):
+        en = locale == "en"
+        currency = "VND credit" if en else "credit nội bộ"
+        match args:
+            case ["/balance", customer] | ["/wallet_history", customer]:
+                if not self.valid_identifier(customer):
+                    return "Use /balance <USER_ID> or /wallet_history <USER_ID>." if en else "Dùng /balance <USER_ID> hoặc /wallet_history <USER_ID>."
+                customer_id = int(customer)
+                if args[0] == "/balance":
+                    balances = self.credit.balances(customer_id)
+                    return f"Customer #{customer_id} · " + " · ".join(
+                        f"{kind}: {amount:,} {currency}" for kind, amount in sorted(balances.items()))
+                rows = self.credit.history(customer_id=customer_id, limit=20)
+                return "\n".join(
+                    f"{row['created_at']} · {row['id']} · {row['credit_type']} · {row['operation']} "
+                    f"{row['amount']:+,} · {row['balance_before']:,}→{row['balance_after']:,} · "
+                    f"{row['order_id'] or '—'} · {row['reason']}"
+                    for row in rows
+                ) or ("No internal credit history." if en else "Chưa có lịch sử credit nội bộ.")
+            case ["/addbalance", customer, amount, credit_type, *reason] | \
+                 ["/subtractbalance", customer, amount, credit_type, *reason] | \
+                 ["/setbalance", customer, amount, credit_type, *reason]:
+                if (not self.valid_identifier(customer) or not amount.isascii() or not amount.isdigit()
+                        or len(amount) > 18 or not 0 < int(amount) < 2**63
+                        or credit_type not in CustomerCredit.TYPES or not reason):
+                    return ("Use /addbalance|/subtractbalance|/setbalance USER_ID AMOUNT CREDIT_TYPE REASON."
+                            if en else "Dùng /addbalance|/subtractbalance|/setbalance USER_ID AMOUNT CREDIT_TYPE LÝ_DO.")
+                operation = {"/addbalance": "ADD", "/subtractbalance": "SUBTRACT",
+                             "/setbalance": "SET"}[args[0]]
+                customer_id, value = int(customer), int(amount)
+                before = self.credit.balance(customer_id, credit_type)
+                after = before + value if operation == "ADD" else before - value if operation == "SUBTRACT" else value
+                if after < 0 or after >= 2**63 or after == before:
+                    return "Balance change would be invalid." if en else "Số dư sau điều chỉnh không hợp lệ."
+                return self._prepare_finance(actor, "CREDIT", {
+                    "customer_id": customer_id, "credit_type": credit_type, "operation": operation,
+                    "amount": value, "reason": " ".join(reason), "order_id": None,
+                }, locale=locale,
+                   preview=(f"Customer #{customer_id} · {credit_type} · {operation} · {before:,} → {after:,}"
+                            if en else f"Khách #{customer_id} · {credit_type} · {operation} · {before:,} → {after:,}"))
+            case ["/compensate", order_id, amount, *reason]:
+                if (not order_id or len(order_id) > 128 or not amount.isascii() or not amount.isdigit()
+                        or len(amount) > 18 or not 0 < int(amount) < 2**63 or not reason):
+                    return "Use /compensate ORDER_ID AMOUNT REASON." if en else "Dùng /compensate ORDER_ID AMOUNT LÝ_DO."
+                with closing(self.shop.connect()) as db:
+                    order = db.execute("SELECT owner FROM orders WHERE id=?", (order_id,)).fetchone()
+                if order is None:
+                    return "Order not found." if en else "Không tìm thấy đơn hàng."
+                note = " ".join(reason)
+                approval = self.refund_approvals.for_order(order_id)
+                return self._prepare_finance(actor, "CREDIT", {
+                    "customer_id": order["owner"], "credit_type": "COMPENSATION_CREDIT",
+                    "operation": "ADD", "amount": int(amount), "reason": note,
+                    "order_id": order_id,
+                    "refund_request_id": approval["id"] if approval else None,
+                }, locale=locale,
+                   preview=(f"Compensate order {order_id} · customer #{order['owner']} · {amount}"
+                            if en else f"Bồi thường đơn {order_id} · khách #{order['owner']} · {amount}"))
+            case ["/refund", order_id]:
+                with closing(self.shop.connect()) as db:
+                    order = db.execute("SELECT id,owner,product,qty,total,delivery FROM orders WHERE id=?",
+                                       (order_id,)).fetchone()
+                if order is None:
+                    return "Order not found." if en else "Không tìm thấy đơn hàng."
+                request = self.refund_approvals.for_order(order_id)
+                if request is None:
+                    request = self.refund_approvals.request(
+                        order["owner"], order_id,
+                        "Customer contacted support; administrator opened a manual review.",
+                        actor_id=actor, actor_is_admin=True,
+                        idempotency_key="telegram-admin-refund-open:" + token_urlsafe(18),
+                    )
+                    self.audit(actor, "open_refund_review", request["id"])
+                with closing(self.shop.connect()) as db:
+                    payment = db.execute("SELECT amount,charge_id,paid_at FROM stars_invoices WHERE order_id=?",
+                                         (order_id,)).fetchone() if db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stars_invoices'").fetchone() else None
+                    supplier = db.execute("SELECT state FROM supplier_jobs WHERE order_id=?", (order_id,)).fetchone() if db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='supplier_jobs'").fetchone() else None
+                    warranty = db.execute("SELECT id,status FROM tickets WHERE order_id=? ORDER BY id DESC LIMIT 1",
+                                          (order_id,)).fetchone()
+                return (f"Order {order_id} · customer #{order['owner']} · product #{order['product']} × {order['qty']} · "
+                        f"total {order['total']:,} · payment {'Stars ' + str(payment['amount']) if payment else 'MOCK/unpaid'} · "
+                        f"charge {'captured' if payment and payment['charge_id'] else 'not captured'} · "
+                        f"fulfillment {order['delivery'] or 'pending'} · supplier {supplier['state'] if supplier else 'n/a'} · "
+                        f"warranty {('#' + str(warranty['id']) + ' ' + warranty['status']) if warranty else 'none'} · "
+                        f"refund request {('#' + str(request['id']) + ' ' + request['state']) if request else 'none'}\n"
+                        f"Use /refund_action REQUEST_ID ACTION NOTE then /confirm_finance KEY.")
+            case ["/refund_action", request_id, action, *note]:
+                if (not self.valid_identifier(request_id) or action not in (
+                        "UNDER_REVIEW", "APPROVED", "REJECTED", "REFUND", "COMPENSATE", "REPLACEMENT_PENDING", "REPLACED",
+                        "NEEDS_RECONCILIATION") or not note):
+                    return "Use /refund_action REQUEST_ID UNDER_REVIEW|APPROVED|REJECTED|REFUND|REPLACEMENT_PENDING|NEEDS_RECONCILIATION NOTE." if en else "Dùng /refund_action REQUEST_ID UNDER_REVIEW|APPROVED|REJECTED|REFUND|REPLACEMENT_PENDING|NEEDS_RECONCILIATION GHI_CHÚ."
+                request = self.refund_approvals.get(int(request_id))
+                if request is None:
+                    return "Refund request not found." if en else "Không tìm thấy yêu cầu hoàn tiền."
+                amount = None
+                note_words = note
+                if action == "COMPENSATE":
+                    if not note[0].isascii() or not note[0].isdigit() or not 0 < int(note[0]) < 2**63 or len(note) < 2:
+                        return "Use /refund_action ID COMPENSATE AMOUNT NOTE." if en else "Dùng /refund_action ID COMPENSATE SỐ_LƯỢNG GHI_CHÚ."
+                    amount, note_words = int(note[0]), note[1:]
+                return self._prepare_finance(actor, "REFUND", {
+                    "request_id": int(request_id), "action": action, "note": " ".join(note_words),
+                    "amount": amount,
+                }, locale=locale,
+                   preview=f"Refund #{request_id} · {request['state']} → {action} · "
+                           f"{amount if amount is not None else ''} {' '.join(note_words)}")
+            case ["/set_support", username]:
+                contact = self.support.set_username(username, actor_id=actor, actor_is_admin=True)
+                self.audit(actor, "set_support_username", actor)
+                return (f"Support contact updated: @{contact['username']}" if en
+                        else f"Đã đổi Telegram hỗ trợ thành @{contact['username']}")
+            case ["/confirm_finance", key]:
+                return self._confirm_finance(actor, key, locale=locale, refunds=refunds,
+                                             payment_call=payment_call, notify_customer=notify_customer)
+            case _:
+                return None
+
+    def _prepare_finance(self, actor, action, payload, *, locale, preview):
+        token = token_urlsafe(16)
+        with closing(self.shop.connect()) as db, db:
+            db.execute("INSERT INTO admin_finance_pending(token,actor,action,payload) VALUES (?,?,?,?)",
+                       (token, actor, action, json.dumps(payload, separators=(",", ":"))))
+        self.audit(actor, "prepare_" + action.lower(),
+                   int(payload.get("customer_id", payload.get("request_id", actor))))
+        return (f"Confirm this action within 15 minutes: {preview}\n/confirm_finance {token}" if locale == "en"
+                else f"Xác nhận thao tác trong 15 phút: {preview}\n/confirm_finance {token}")
+
+    def _confirm_finance(self, actor, token, *, locale, refunds=None, payment_call=None,
+                         notify_customer=None):
+        if not isinstance(token, str) or not 20 <= len(token) <= 80:
+            return "Invalid confirmation token." if locale == "en" else "Mã xác nhận không hợp lệ."
+        with closing(self.shop.connect()) as db:
+            pending = db.execute("SELECT * FROM admin_finance_pending WHERE token=? AND actor=?",
+                                 (token, actor)).fetchone()
+        if pending is None:
+            return "Confirmation not found or belongs to another admin." if locale == "en" else "Không tìm thấy xác nhận hoặc mã thuộc admin khác."
+        if pending["consumed_at"]:
+            return "This confirmation was already processed." if locale == "en" else "Xác nhận này đã được xử lý."
+        if pending["expires_at"] <= self._now_utc_sql():
+            return "Confirmation expired; prepare the action again." if locale == "en" else "Mã xác nhận đã hết hạn; hãy chuẩn bị lại."
+        payload = json.loads(pending["payload"])
+        if pending["action"] == "CREDIT":
+            transaction = self.credit.adjust(
+                customer_id=payload["customer_id"], credit_type=payload["credit_type"],
+                operation=payload["operation"], amount=payload["amount"], actor=actor,
+                reason=payload["reason"], order_id=payload["order_id"],
+                idempotency_key="telegram-credit:" + token,
+            )
+            result_id = transaction["id"]
+            if notify_customer is not None:
+                try:
+                    notify_customer(payload["customer_id"],
+                                    f"✅ Credit updated · transaction {result_id} · "
+                                    f"{transaction['balance_before']:,} → {transaction['balance_after']:,} · "
+                                    f"{payload['reason']}")
+                except OSError:
+                    self.audit(actor, "credit_notification_failed", payload["customer_id"])
+            linked_request_id = payload.get("refund_request_id")
+            if linked_request_id:
+                refund_request = self.refund_approvals.get(linked_request_id)
+                if refund_request and refund_request["state"] in ("REQUESTED", "UNDER_REVIEW"):
+                    self.refund_approvals.transition(
+                        linked_request_id, "APPROVED", actor_id=actor, actor_is_admin=True,
+                        idempotency_key="telegram-compensation-approve:" + token,
+                        note=payload["reason"],
+                    )
+                self.refund_approvals.transition(
+                    linked_request_id, "CREDIT_COMPENSATED", actor_id=actor, actor_is_admin=True,
+                    idempotency_key="telegram-compensation-complete:" + token,
+                    note=payload["reason"],
+                )
+            reply = (f"Ledger entry {result_id} · {transaction['balance_before']:,} → "
+                     f"{transaction['balance_after']:,}.")
+        else:
+            request = self.refund_approvals.get(payload["request_id"])
+            if request is None:
+                return "Refund request not found." if locale == "en" else "Không tìm thấy yêu cầu hoàn tiền."
+            action, note = payload["action"], payload["note"]
+            def transition(state, suffix):
+                return self.refund_approvals.transition(
+                    request["id"], state, actor_id=actor, actor_is_admin=True,
+                    idempotency_key=f"telegram-refund:{token}:{suffix}", note=note,
+                )
+            current = request["state"]
+            if action == "UNDER_REVIEW":
+                result = transition("UNDER_REVIEW", "review")
+            elif action == "REJECTED":
+                result = transition("REJECTED", "reject")
+            elif action == "APPROVED":
+                result = transition("APPROVED", "approve")
+            elif action == "REPLACEMENT_PENDING":
+                if current in ("REQUESTED", "UNDER_REVIEW"):
+                    transition("APPROVED", "approve")
+                result = transition("REPLACEMENT_PENDING", "replacement")
+            elif action == "REPLACED":
+                result = transition("REPLACED", "replacement-complete")
+            elif action == "COMPENSATE":
+                if current in ("REQUESTED", "UNDER_REVIEW"):
+                    transition("APPROVED", "approve")
+                with closing(self.shop.connect()) as db:
+                    order = db.execute("SELECT owner FROM orders WHERE id=?", (request["order_id"],)).fetchone()
+                transaction = self.credit.adjust(
+                    customer_id=request["owner"], credit_type="COMPENSATION_CREDIT", operation="ADD",
+                    amount=payload["amount"], actor=actor, order_id=request["order_id"], reason=note,
+                    idempotency_key="telegram-refund-credit:" + token,
+                )
+                result = transition("CREDIT_COMPENSATED", "credit-complete")
+                if notify_customer is not None:
+                    try:
+                        notify_customer(request["owner"],
+                                        f"Compensation credit {transaction['amount']:,} recorded. "
+                                        f"Transaction {transaction['id']}. Reason: {note}")
+                    except OSError:
+                        self.audit(actor, "credit_notification_failed", request["owner"])
+            elif action == "NEEDS_RECONCILIATION":
+                result = transition("NEEDS_RECONCILIATION", "reconcile")
+            else:
+                if current in ("REQUESTED", "UNDER_REVIEW"):
+                    transition("APPROVED", "approve")
+                transition("REFUND_PROCESSING", "processing")
+                if refunds is None or payment_call is None:
+                    result = transition("NEEDS_RECONCILIATION", "no-provider")
+                else:
+                    state = refunds.request(request["order_id"], note, payment_call)
+                    final_state = "REFUNDED" if state == "REFUNDED" else (
+                        "FAILED" if state not in ("NEEDS_REVIEW", "REQUESTING") else "NEEDS_RECONCILIATION")
+                    result = transition(final_state, "provider-result")
+                    if final_state == "REFUNDED" and notify_customer is not None:
+                        with closing(self.shop.connect()) as db:
+                            invoice = db.execute("SELECT amount FROM stars_invoices WHERE order_id=?",
+                                                (request["order_id"],)).fetchone()
+                        try:
+                            notify_customer(request["owner"], f"✅ Refunded {invoice['amount']} Stars for order {request['order_id']}.")
+                        except OSError:
+                            self.audit(actor, "refund_notification_failed", request["id"])
+            result_id = str(request["id"])
+            reply = f"Refund request #{request['id']} is now {result['state']}."
+            if action == "REJECTED" and notify_customer is not None:
+                try:
+                    notify_customer(request["owner"], f"Refund request for order {request['order_id']} was rejected: {note}")
+                except OSError:
+                    self.audit(actor, "refund_notification_failed", request["id"])
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE admin_finance_pending SET consumed_at=CURRENT_TIMESTAMP,result_id=? WHERE token=?",
+                       (result_id, token))
+        self.audit(actor, "confirm_" + pending["action"].lower(),
+                   int(payload.get("customer_id", payload.get("request_id", actor))))
+        return reply if locale == "en" else "Đã ghi nhận: " + reply
+
+    @staticmethod
+    def _now_utc_sql():
+        from datetime import datetime, timezone
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
     def _reply(self, owner, args, *, locale="vi"):
         if not args or args[0] not in self.commands:

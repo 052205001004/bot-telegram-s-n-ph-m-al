@@ -82,14 +82,17 @@ class RefundApprovals:
 
     @staticmethod
     def _actor(actor_id):
-        if type(actor_id) is not int or not 0 < actor_id < 2**63:
+        # 0 is reserved for an authenticated Web Admin action; Telegram admins
+        # always use their positive Telegram user ID.
+        if type(actor_id) is not int or not 0 <= actor_id < 2**63:
             raise ValueError("Invalid refund workflow actor.")
 
     @staticmethod
     def _dict(row):
         return dict(row) if row else None
 
-    def request(self, owner, order_id, reason, *, idempotency_key):
+    def request(self, owner, order_id, reason, *, idempotency_key, actor_id=None,
+                actor_is_admin=False):
         """Open one support/refund request after verifying order ownership."""
         if type(owner) is not int or not 0 < owner < 2**63:
             raise ValueError("Invalid customer ID.")
@@ -98,6 +101,15 @@ class RefundApprovals:
         order_id = order_id.strip()
         reason = self._text(reason, "request reason", 1000)
         key = self._key(idempotency_key)
+        if type(actor_is_admin) is not bool:
+            raise ValueError("Explicit admin authorization is required.")
+        if actor_is_admin:
+            self._actor(actor_id)
+            request_actor = actor_id
+        else:
+            if actor_id is not None:
+                raise ValueError("Customer refund requests do not accept an admin actor.")
+            request_actor = owner
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute(
@@ -124,8 +136,8 @@ class RefundApprovals:
             request_id = cursor.lastrowid
             db.execute(
                 "INSERT INTO refund_approval_events(request_id,from_state,to_state,actor_id,"
-                "actor_is_admin,idempotency_key,note) VALUES (?,NULL,'REQUESTED',?,0,?,?)",
-                (request_id, owner, f"refund-request-created:{request_id}", reason),
+                "actor_is_admin,idempotency_key,note) VALUES (?,NULL,'REQUESTED',?,?,?,?)",
+                (request_id, request_actor, int(actor_is_admin), f"refund-request-created:{request_id}", reason),
             )
             return self._dict(db.execute(
                 "SELECT * FROM refund_approval_requests WHERE id=?", (request_id,),
@@ -165,7 +177,7 @@ class RefundApprovals:
             )]
 
     def transition(self, request_id, to_state, *, actor_id, actor_is_admin,
-                   idempotency_key, note=""):
+                   idempotency_key, note="", system_reconciliation=False):
         """Record an authorized, idempotent transition; performs no payment side effect."""
         self._actor(actor_id)
         if not isinstance(to_state, str) or to_state not in self.STATES:
@@ -173,10 +185,14 @@ class RefundApprovals:
         if type(actor_is_admin) is not bool:
             raise ValueError("Explicit admin authorization is required.")
         key = self._key(idempotency_key)
+        if system_reconciliation and (actor_id != 0 or actor_is_admin
+                                      or to_state != "REFUNDED"
+                                      or not key.startswith("stars-refund-reconcile:")):
+            raise PermissionError("Invalid system refund reconciliation proof.")
         note = note.strip() if isinstance(note, str) else None
         if note is None or len(note) > 1000 or any(ord(char) < 32 for char in note):
             raise ValueError("Invalid admin note.")
-        if not actor_is_admin:
+        if not actor_is_admin and not (system_reconciliation and actor_id == 0 and to_state == "REFUNDED"):
             raise PermissionError("Only an authorized admin may decide a refund request.")
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -196,8 +212,21 @@ class RefundApprovals:
             ).fetchone()
             if row is None:
                 raise ValueError("Refund request not found.")
+            if system_reconciliation:
+                charge_id = key.removeprefix("stars-refund-reconcile:")
+                verified = db.execute(
+                    "SELECT 1 FROM orders o JOIN stars_invoices i ON i.order_id=o.id "
+                    "JOIN stars_refunds s ON s.order_id=o.id "
+                    "WHERE o.id=? AND o.owner=? AND i.charge_id=? AND s.state='REFUNDED'",
+                    (row["order_id"], row["owner"], charge_id),
+                ).fetchone()
+                if verified is None:
+                    raise PermissionError("Telegram refund event is not reconciled in the Stars ledger.")
             previous = row["state"]
-            if to_state not in self.TRANSITIONS.get(previous, set()):
+            if previous == to_state:
+                return self._dict(row)
+            if not (system_reconciliation and actor_id == 0 and to_state == "REFUNDED") and \
+                    to_state not in self.TRANSITIONS.get(previous, set()):
                 raise ValueError(f"Invalid refund request transition: {previous} -> {to_state}.")
             db.execute(
                 "UPDATE refund_approval_requests SET state=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
@@ -205,12 +234,34 @@ class RefundApprovals:
             )
             db.execute(
                 "INSERT INTO refund_approval_events(request_id,from_state,to_state,actor_id,"
-                "actor_is_admin,idempotency_key,note) VALUES (?,?,?,?,1,?,?)",
-                (request_id, previous, to_state, actor_id, key, note),
+                "actor_is_admin,idempotency_key,note) VALUES (?,?,?,?,?,?,?)",
+                (request_id, previous, to_state, actor_id, int(actor_is_admin), key, note),
             )
             return self._dict(db.execute(
                 "SELECT * FROM refund_approval_requests WHERE id=?", (request_id,),
             ).fetchone())
+
+    def reconcile_stars_event(self, owner, charge_id):
+        """Reflect only a charge-matched, persisted Telegram refunded_payment fact."""
+        if type(owner) is not int or owner <= 0 or not isinstance(charge_id, str) or not charge_id:
+            raise ValueError("Invalid Telegram Stars reconciliation reference.")
+        with closing(self.shop.connect()) as db:
+            row = db.execute(
+                "SELECT r.id,r.state FROM refund_approval_requests r "
+                "JOIN orders o ON o.id=r.order_id JOIN stars_invoices i ON i.order_id=o.id "
+                "JOIN stars_refunds s ON s.order_id=o.id "
+                "WHERE r.owner=? AND o.owner=? AND i.charge_id=? AND s.state='REFUNDED'",
+                (owner, owner, charge_id),
+            ).fetchone()
+        if row is None:
+            return None
+        if row["state"] == "REFUNDED":
+            return self.get(row["id"])
+        return self.transition(
+            row["id"], "REFUNDED", actor_id=0, actor_is_admin=False,
+            system_reconciliation=True, idempotency_key="stars-refund-reconcile:" + charge_id,
+            note="Verified Telegram refunded_payment event",
+        )
 
     def history(self, request_id):
         with closing(self.shop.connect()) as db:

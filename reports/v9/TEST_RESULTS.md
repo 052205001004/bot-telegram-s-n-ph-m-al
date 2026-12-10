@@ -1,5 +1,12 @@
 # V9 test results
 
+## V9.2 integration
+
+- Focused integration/regression: 100 tests passed across customer credit, refund approvals, support contact, Telegram/Web Admin, migrations and support callbacks.
+- Full offline regression: `.venv\\Scripts\\python.exe -m unittest -q` — **324 tests passed in 65.007 s** after correcting Dockerfile module closure and legacy support wording expectations.
+- Changed Python modules passed `py_compile`; `git diff --check`, Dockerfile runtime module-closure test, and `docker compose config --quiet` passed.
+- Fake/local transports only. No Telegram/CanBoSo API, live payment/refund, Docker Engine/container, or deployment was used.
+
 ## Baseline
 
 - SHA: f9fe1d8356e80ce268dfc3554ef7e8fa38535ee1

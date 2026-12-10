@@ -1,4 +1,4 @@
-# V9.1 feature matrix (working tree)
+# V9.2 feature matrix
 
 Statuses refer to BWD source and offline/mock verification, not live verification.
 
@@ -11,7 +11,10 @@ Statuses refer to BWD source and offline/mock verification, not live verificatio
 | Telegram Stars ledger | COMPLETE (source scope) | stars.py, refunds.py, stars_sandbox.py wired through polling/background | Mock/update tests; live Telegram payment was not performed. V9 adds stale-send recovery. |
 | Supplier checkout/purchase | PARTIAL / LIVE_UNVERIFIED | supplier_checkout.py, purchase.py, fulfillment.py; CanBoSo account flow | Fake contract tests; supplier POST and idempotency need authorized live evidence. |
 | Internal digital-key inventory | MOCK_ONLY (new) | internal_inventory.py, local admin route, payment-time reservation and Shop.fulfill_mock | Encrypted mock keys, no partial reserve, replay/concurrency/quarantine/admin-review tests. No LIVE_PURCHASE integration. |
-| Refunds | COMPLETE (source scope) | refunds.py, operator review and payment ledger | Offline refund/reconciliation tests; network outcome UNVERIFIED. |
+| Refunds | COMPLETE (offline source scope) | `refund_approval.py` owns ordinary review/decision; only confirmed admin action invokes existing `refunds.py`; `stars.py` reconciliation updates approval state from a validated `refunded_payment`. | `test_refund_approval.py`, `test_refunds.py`, `test_stars_sandbox.py`, `test_v92_admin_workflows.py`; fake Telegram only. Actual live network result remains unverified. |
+| Internal customer credit | COMPLETE (offline source scope) | `customer_credit.py` has append-only STORE, PROMOTIONAL, COMPENSATION and RESELLER buckets, integer VND credit units, before/after and idempotency audit. No checkout/Stars tender path. | `test_customer_credit.py`, `test_v92_admin_workflows.py` cover concurrency, nonnegative, authorization, replay, persistence and XLSX readback. |
+| Direct owner support | COMPLETE (offline source scope) | Env defaults and audited DB override, owner allowlist/notification, VI/EN inline support panel, order/warranty navigation and customer username profile migration. | `test_support_contact.py`, `test_v92_admin_workflows.py`, `test_care.py`, `test_admin_directory.py`; Telegram sends are not live-tested. |
+| Wallet/refund Admin flows | COMPLETE (offline source scope) | Telegram `/balance`, `/addbalance`, `/subtractbalance`, `/setbalance`, `/compensate`, `/wallet_history`, `/refund`, `/refund_action`, `/set_support`, `/confirm_finance`; Web `/wallet`, `/refunds`, settings, CSRF-protected confirm, filtered XLSX. | `test_telegram_admin.py`, `test_admin_web.py`, `test_v92_admin_workflows.py`; auth/CSRF/replay/export/provider adapter are fixture-tested. |
 | Warranty/support | PARTIAL (MOCK/local lifecycle) | `care.py` structured case/events and durable outbox; `warranty_attachments.py` encrypted evidence; `warranty_telegram.py` explicit private caption ingress; Admin upload/review/download | Offline ticket/status/notification and fake Telegram file-transport tests. No live message/download; no supplier replacement contract. |
 | Restock | COMPLETE (source scope) | restock.py, supplier_restock.py, background opt-in inbox | Mock transports; actual Telegram message delivery was not executed. |
 | Admin dashboard | COMPLETE (local source scope) | admin_web.py loopback, auth, CSRF, operations and support | HTTP fixture tests; no deployment/browser production proof. V9 adds mock-only inventory UI. |

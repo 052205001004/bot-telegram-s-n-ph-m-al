@@ -1,5 +1,16 @@
 # BWD Auto Shop — hướng dẫn bắt đầu
 
+V9.2 implementation is complete. Ordinary refunds require an owner/admin decision; the existing Stars adapter and reconciliation remain in place. The separate typed internal-credit ledger is never usable for digital-goods checkout; owner-configured support, Telegram/Web Admin workflows and wallet XLSX export are connected. **324/324** offline tests pass. The final commit and exact `origin/main` comparison are the remaining shipping steps; see [GOAL.md](GOAL.md), [TASKS.md](TASKS.md) and `reports/v9/V9.2_PLAN.md`.
+
+## V9.2 operations
+
+- Optional configuration: `SUPPORT_USERNAME`, `OWNER_TELEGRAM_ID`, and `SUPPORT_DISPLAY_NAME`. Web Admin `/settings` can update or reset the persisted support username without exposing credentials. The owner ID joins the existing Telegram Admin allowlist and receives refund review notifications.
+- Customers can use `/support` for the VI/EN contact panel, `/warranty <order ID> <description>` for delivered-order support, and `/refund_request <order ID> <issue description>` to ask for manual review. Opening a request never triggers a refund.
+- Telegram Admin finance commands: `/balance USER_ID`, `/addbalance USER_ID AMOUNT CREDIT_TYPE REASON`, `/subtractbalance ...`, `/setbalance ...`, `/compensate ORDER_ID AMOUNT REASON`, `/wallet_history USER_ID`, `/refund ORDER_ID`, `/refund_action REQUEST_ID ACTION NOTE`, and `/set_support USERNAME`. Mutations produce a one-use `/confirm_finance TOKEN` challenge.
+- Web Admin adds `/wallet`, `/refunds`, and editable support settings. Credit changes use preview/confirm, CSRF and the append-only ledger; refund decisions use a separate confirm step. `/wallet/export.xlsx` exports filtered credit history.
+- Credit types are `STORE_CREDIT`, `PROMOTIONAL_CREDIT`, `COMPENSATION_CREDIT`, and `RESELLER_BALANCE`; amounts are integer VND-denominated internal credit units. These do not represent Stars and cannot be applied to digital-goods checkout. A compensatory credit is not a refund.
+- Stars refunds are issued only after an authorized admin confirms the refund decision. The existing `refundStarPayment` adapter records the actual result; uncertain outcomes remain in reconciliation. The API does not assume partial Stars refunds.
+
 V9.1 continuation adds durable grouped cart checkout, atomic MOCK group payment, coordinated per-child Stars invoices with partial-payment resume, CanBoSo/mock/internal-inventory provider adapters, an append-only VND/XTR ledger for sales/refunds, evidence-bound supplier expenses, and encrypted warranty attachments through Admin or an explicit private Telegram media caption. Customer/Admin VI/EN source paths and combined mock journeys are covered by tests. The fixed 40-leaf/20-group register currently reports 26/37 offline verified, 36/37 source-present, and 0/37 live-verified. Offline evidence is not live verification or 99% parity. Remaining gaps are listed in `reports/v9/REMAINING_BLOCKERS.md`.
 
 V9 source-scope upgrade is complete and pushed to `main` at `fb287807ee921a74b53f9bb571926c0d93c066f8` (`origin/main` verified equal). Mock-only encrypted license inventory and stale Stars-send recovery are implemented; the full offline suite passed 222 tests. See [GOAL.md](GOAL.md), [TASKS.md](TASKS.md), and `reports/v9/`. Mock evidence is not live supplier/payment verification.

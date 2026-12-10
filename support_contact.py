@@ -24,7 +24,7 @@ _VI = {
 }
 _EN = {
     "title": "🎧 CUSTOMER SUPPORT",
-    "intro": "If a product has an issue or you need help, please contact the administrator directly.",
+    "intro": "If a product has an issue or you need help, contact the administrator directly. Open a ticket with /support <description>.",
     "contact": "💬 Contact Admin",
     "orders": "📋 My Orders",
     "warranty": "🛡 Warranty Request",
@@ -50,13 +50,13 @@ class SupportContact:
             """CREATE TABLE support_contact_settings (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                 username TEXT NOT NULL,
-                updated_by INTEGER NOT NULL CHECK(updated_by > 0),
+                updated_by INTEGER NOT NULL CHECK(updated_by >= 0),
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )""",
         ), (
             """CREATE TABLE support_contact_audit (
                 id INTEGER PRIMARY KEY,
-                actor INTEGER NOT NULL CHECK(actor > 0),
+                actor INTEGER NOT NULL CHECK(actor >= 0),
                 previous_username TEXT,
                 new_username TEXT,
                 operation TEXT NOT NULL CHECK(operation IN ('SET','RESET')),
@@ -136,7 +136,7 @@ class SupportContact:
             raise PermissionError("Administrator access is required.")
         if actor_id is None:
             actor_id = actor
-        if type(actor_id) is not int or not 0 < actor_id < 2**63:
+        if type(actor_id) is not int or not 0 <= actor_id < 2**63:
             raise ValueError("A valid Telegram administrator ID is required.")
         username = self._validate_username(username)
         with closing(self.shop.connect()) as db, db:
@@ -158,7 +158,7 @@ class SupportContact:
         """Remove the persisted override and return to SUPPORT_USERNAME."""
         if not actor_is_admin:
             raise PermissionError("Administrator access is required.")
-        if type(actor_id) is not int or not 0 < actor_id < 2**63:
+        if type(actor_id) is not int or not 0 <= actor_id < 2**63:
             raise ValueError("A valid Telegram administrator ID is required.")
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")

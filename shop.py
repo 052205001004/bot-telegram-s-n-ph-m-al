@@ -6,7 +6,7 @@ from math import ceil
 from uuid import uuid4
 
 from schema import migrate, statements
-from bot_locale import CustomerLanguages, tr
+from bot_locale import CustomerLanguages, main_keyboard, tr
 from order_export import history_footer, order_detail
 from order_costs import OrderCostSnapshots
 from pricing import Pricing
@@ -598,6 +598,8 @@ def main():
     from bot_locale import command_args, customer_error, customer_invoice, language_reply, main_keyboard
     from telegram_ui import TelegramUI, cart_screen, catalog_keyboard, product_screen
     from warranty_telegram import download_telegram_file, ingest_warranty_message
+    from support_contact import SupportContact
+    from refund_approval import RefundApprovals
 
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST", "LIVE_PURCHASE"):
@@ -632,10 +634,19 @@ def main():
     if not live_sales:
         shop.seed()
     care = CustomerCare(shop)
+    support_contact = SupportContact(shop)
     try:
         admin_ids = {int(v) for v in os.getenv("ADMIN_IDS", "").split(",") if v.strip()}
     except ValueError:
         raise SystemExit("ADMIN_IDS cần chứa các ID số phân cách bằng dấu phẩy.") from None
+    if testing_stars:
+        try:
+            admin_ids.update(int(value) for value in
+                             os.getenv("STARS_TEST_ADMIN_IDS", "").split(",") if value.strip())
+        except ValueError:
+            raise SystemExit("STARS_TEST_ADMIN_IDS cần chứa các ID số phân cách bằng dấu phẩy.") from None
+    if support_contact.owner_id is not None:
+        admin_ids.add(support_contact.owner_id)
     admin = TelegramAdmin(shop, admin_ids, mock=mode == "MOCK")
     live_catalog = CatalogSnapshot(shop) if mode == "LIVE_READ_ONLY" or live_sales else None
     product_details = ProductDetails(shop)
@@ -652,9 +663,6 @@ def main():
             key = bytes.fromhex(os.environ.get("STARS_TEST_DELIVERY_KEY", ""))
             if len(key) != 32:
                 raise ValueError
-            admin_ids = {
-                int(value) for value in os.getenv("STARS_TEST_ADMIN_IDS", "").split(",") if value.strip()
-            }
             sandbox = StarsSandbox(
                 shop, key, int(os.getenv("STARS_TEST_UNIT_PRICE", "10")), admin_ids,
             )
@@ -757,6 +765,9 @@ def main():
                     data = callback.get("data", "")
                     if isinstance(data, str) and data.startswith("restock_buy:"):
                         handle_restock_callback(callback, restock, shop, sandbox, mode, call)
+                    elif isinstance(data, str) and data.startswith("support:"):
+                        handle_support_callback(callback, shop, support_contact, call, mode=mode,
+                                                notifications=restock is not None)
                     else:
                         telegram_ui.handle_callback(callback, sandbox, mode, call)
                     continue
@@ -777,6 +788,7 @@ def main():
                 owner = message.get("from", {}).get("id")
                 if chat.get("type") != "private" or type(owner) is not int or chat.get("id") != owner:
                     continue
+                care.register(owner, message.get("from", {}).get("username"))
                 attachment_reply = ingest_warranty_message(
                     shop.warranty_attachments, owner, message,
                     lookup_file=lambda file_id: call("getFile", file_id=file_id),
@@ -796,6 +808,41 @@ def main():
                 if selection is not None:
                     answer, menu = selection
                     call("sendMessage", chat_id=owner, text=answer, reply_markup=menu)
+                    continue
+                if args[0] == "/support" or args == ["/support"]:
+                    panel, markup = support_contact.customer_panel(
+                        locale, orders_callback="support:orders",
+                        warranty_callback="support:warranty", back_callback="support:back",
+                    )
+                    if len(args) > 1:
+                        ticket_id = care.create(owner, " ".join(args[1:]))
+                        panel = tr(locale, f"Phiếu hỗ trợ #{ticket_id} đã được mở.\n\n",
+                                   f"Support ticket #{ticket_id} is open.\n\n") + panel
+                    call("sendMessage", chat_id=owner, text=panel, reply_markup={"inline_keyboard": markup})
+                    continue
+                if args[0] == "/refund_request":
+                    if len(args) < 3 or len(args[1]) > 100:
+                        answer = tr(locale, "Dùng /refund_request <mã đơn> <mô tả lỗi>.",
+                                    "Use /refund_request <order ID> <issue description>.")
+                    else:
+                        message_id = message.get("message_id")
+                        request_key = (f"customer-refund:{owner}:{message_id}" if type(message_id) is int
+                                       else "customer-refund:" + uuid4().hex)
+                        try:
+                            request = RefundApprovals(shop).request(
+                                owner, args[1], " ".join(args[2:]), idempotency_key=request_key,
+                            )
+                        except ValueError as error:
+                            answer = customer_error(error, locale)
+                        else:
+                            answer = tr(locale,
+                                        f"Đã gửi yêu cầu xem xét hoàn tiền #{request['id']}. Quản trị viên sẽ kiểm tra đơn; chưa có khoản hoàn nào được thực hiện.",
+                                        f"Refund review request #{request['id']} was submitted. An administrator will review the order; no refund has been issued.")
+                            owner_id = support_contact.owner_id
+                            if owner_id is not None:
+                                call("sendMessage", chat_id=owner_id,
+                                     text=f"Refund request #{request['id']} · order {request['order_id']} · customer {owner} · {request['reason']}")
+                    call("sendMessage", chat_id=owner, text=answer, reply_markup=reply_markup)
                     continue
                 try:
                     if args and args[0] == "/orders_export":
@@ -858,7 +905,10 @@ def main():
                                 continue
                             answer = mock_reply(shop, owner, ["/buy", str(product), str(quantity)], mode, locale)
                     elif args and args[0] in admin.commands:
-                        answer = admin.reply(owner, args, locale=locale)
+                        answer = admin.reply(owner, args, locale=locale,
+                                             refunds=sandbox.refunds if sandbox else None,
+                                             payment_call=call, notify_customer=lambda customer, text:
+                                             call("sendMessage", chat_id=customer, text=text))
                     elif mode == "LIVE_READ_ONLY" and args and args[0] in ("/buy", "/pay"):
                         answer = tr(locale, "Giao dịch đang khóa. Bạn có thể xem danh mục.",
                                     "Purchases are disabled. You can browse the catalog.")
@@ -918,6 +968,51 @@ def main():
                     reply_markup=reply_markup,
                     protect_content=args[0] in ("/api_key", "/api_key_rotate"),
                 )
+
+
+def handle_support_callback(query, shop, support_contact, call, *, mode="MOCK", notifications=False):
+    """Serve only recognized support callbacks from the owner's private chat."""
+    callback_id = query.get("id")
+    sender = query.get("from") or {}
+    owner = sender.get("id")
+    message = query.get("message") or {}
+    chat = message.get("chat") or {}
+    if not isinstance(callback_id, str) or type(owner) is not int:
+        return
+    if chat.get("type") != "private" or chat.get("id") != owner:
+        call("answerCallbackQuery", callback_query_id=callback_id,
+             text="This menu is available in a private chat.", show_alert=True)
+        return
+    action = query.get("data", "").partition(":")[2]
+    locale = shop.languages.get(owner)
+    currency = tr(locale, "đ", "VND")
+    if action == "orders":
+        rows = shop.orders(owner, 1)
+        answer = "\n".join(
+            f"{row['id']} · {row['total']:,} {currency} · " +
+            (tr(locale, "Đã giao thử", "Test delivery complete") if row["delivery"]
+             else tr(locale, "Chờ xác nhận", "Awaiting confirmation")) for row in rows
+        ) or tr(locale, "Bạn chưa có đơn hàng.", "You have no orders yet.")
+        answer += "\n/order <ID> · /orders"
+    elif action == "warranty":
+        with closing(shop.connect()) as db:
+            rows = db.execute("SELECT id FROM orders WHERE owner=? AND delivery IS NOT NULL "
+                              "ORDER BY rowid DESC LIMIT 5", (owner,)).fetchall()
+        answer = tr(locale, "Yêu cầu bảo hành cần gắn với đơn đã giao. Chọn mã bên dưới rồi gửi "
+                    "/warranty <mã đơn> <mô tả lỗi>.",
+                    "Warranty requests must refer to a delivered order. Choose an order ID below, then send "
+                    "/warranty <order ID> <issue description>.")
+        if rows:
+            answer += "\n" + "\n".join(str(row["id"]) for row in rows)
+        answer += "\n/refund_request <order ID> <issue description>"
+    elif action == "back":
+        answer = tr(locale, "Menu chính.", "Main menu.")
+    else:
+        call("answerCallbackQuery", callback_query_id=callback_id, text="Unknown action.")
+        return
+    call("answerCallbackQuery", callback_query_id=callback_id)
+    call("sendMessage", chat_id=owner, text=answer,
+         reply_markup=main_keyboard(locale, notifications=notifications))
 
 
 def mock_reply(shop, owner, args, mode, locale="vi", *, idempotency_key=None):

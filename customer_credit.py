@@ -37,7 +37,7 @@ class CustomerCredit:
                 balance_after INTEGER NOT NULL CHECK(balance_after >= 0),
                 order_id TEXT REFERENCES orders(id),
                 reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 500),
-                actor INTEGER NOT NULL CHECK(actor > 0),
+                actor INTEGER NOT NULL CHECK(actor >= 0),
                 idempotency_key TEXT NOT NULL UNIQUE CHECK(length(idempotency_key) BETWEEN 1 AND 200),
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 CHECK(balance_after = balance_before + amount)
@@ -65,7 +65,9 @@ class CustomerCredit:
             raise ValueError("Unsupported customer credit operation.")
         if type(amount) is not int or not 0 < amount < 2**63:
             raise ValueError("Credit amount must be a positive integer.")
-        if type(actor) is not int or not 0 < actor < 2**63:
+        # 0 is reserved for an authenticated Web Admin action; Telegram admins
+        # always use their positive Telegram user ID.
+        if type(actor) is not int or not 0 <= actor < 2**63:
             raise ValueError("An admin actor is required.")
         if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500 or any(ord(c) < 32 for c in reason):
             raise ValueError("A bounded credit reason is required.")

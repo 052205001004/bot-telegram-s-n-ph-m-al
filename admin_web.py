@@ -1,6 +1,8 @@
 """Loopback-only administration for the local BWD database."""
 import base64
 import hmac
+import io
+import json
 import os
 import secrets
 from contextlib import closing
@@ -13,6 +15,9 @@ from email.parser import BytesParser
 from time import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from openpyxl import Workbook
 
 from admin_directory import AdminDirectory
 from admin_settings import runtime_settings_snapshot
@@ -26,6 +31,13 @@ from reseller import Resellers
 from telegram_admin import TelegramAdmin
 from supplier_health import SupplierHealth
 from order_export import export_admin_orders, export_filters, query_export_rows
+from customer_credit import CustomerCredit
+from refund_approval import RefundApprovals
+from support_contact import SupportContact
+from order_export import spreadsheet_text
+from refunds import Refunds
+from stars import Stars
+from schema import migrate
 
 
 def ticket_rows(shop):
@@ -752,14 +764,201 @@ def category_section(shop, csrf, mode, categories, *, query="", page=1, page_siz
 <p>Trang {page}/{pages} {nav}</p>"""
 
 
-def settings_section(mode, environ=None):
+def settings_section(mode, environ=None, *, shop=None, csrf="", support=None):
     rows = runtime_settings_snapshot(mode, environ)
     table = report_table("Cài đặt runtime (chỉ đọc)", ("Cấu hình", "Trạng thái"),
                          [(row["label"], row["status"]) for row in rows],
                          "Không có cài đặt runtime.")
+    contact = support or (SupportContact(shop, environ) if shop is not None else None)
+    support_html = ""
+    if contact is not None:
+        current = contact.get()
+        support_html = f"""<h2>Liên hệ hỗ trợ khách hàng</h2>
+<p>Tên hiển thị: {escape(current['display_name'])} · Username hiện tại: {escape(current['username_display'] or 'Chưa cấu hình')}</p>
+<form method="post" action="/settings/support"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">
+<label>Telegram username <input name="username" maxlength="33" value="{escape(current['username'], quote=True)}" placeholder="username" required></label>
+<button>Lưu liên hệ</button></form>
+<form method="post" action="/settings/support/reset"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}"><button>Khôi phục SUPPORT_USERNAME</button></form>
+<p>Owner Telegram ID chỉ dùng cho quyền và thông báo; cấu hình không hiển thị token.</p>"""
     return admin_page(
-        "Cài đặt", "<p>Chỉ hiển thị mode và các công tắc không bí mật; trang này không sửa cấu hình.</p>" + table
+        "Cài đặt", "<p>Chỉ hiển thị mode và các công tắc không bí mật.</p>" + table + support_html
     )
+
+
+def wallet_management_page(shop, csrf, *, owner="", order_id="", credit_type="", operation="",
+                           since="", until="", history=None):
+    credit = CustomerCredit(shop)
+    resolved_owner = owner
+    if order_id:
+        found = credit.search_for_order(order_id)
+        resolved_owner = str(found["customer_id"]) if found else ""
+    balances = credit.balances(int(resolved_owner)) if resolved_owner.isdigit() and int(resolved_owner) else {}
+    username = None
+    spent = {}
+    refunded = {}
+    compensation_total = 0
+    if balances:
+        with closing(shop.connect()) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(customers)")}
+            if "username" in columns:
+                customer = db.execute("SELECT username FROM customers WHERE id=?", (int(resolved_owner),)).fetchone()
+                username = customer[0] if customer else None
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "mock_payments" in tables:
+                spent["VND"] = db.execute(
+                    "SELECT COALESCE(SUM(m.amount),0) FROM mock_payments m "
+                    "JOIN orders o ON o.id=m.order_id WHERE o.owner=?", (int(resolved_owner),),
+                ).fetchone()[0]
+            if "stars_invoices" in tables:
+                spent["XTR"] = db.execute(
+                    "SELECT COALESCE(SUM(i.amount),0) FROM stars_invoices i "
+                    "JOIN orders o ON o.id=i.order_id WHERE o.owner=? AND i.charge_id IS NOT NULL",
+                    (int(resolved_owner),),
+                ).fetchone()[0]
+            if "financial_events" in tables:
+                refunded = {row["currency"]: -row["amount"] for row in db.execute(
+                    "SELECT currency,SUM(amount) AS amount FROM financial_events "
+                    "WHERE order_id IN (SELECT id FROM orders WHERE owner=?) AND event_type='REFUND' "
+                    "GROUP BY currency", (int(resolved_owner),),
+                )}
+            compensation_total = db.execute(
+                "SELECT COALESCE(SUM(amount),0) FROM customer_credit_transactions "
+                "WHERE customer_id=? AND credit_type='COMPENSATION_CREDIT' AND operation='ADD'",
+                (int(resolved_owner),),
+            ).fetchone()[0]
+    try:
+        rows = history if history is not None else credit.history(
+            customer_id=int(resolved_owner) if resolved_owner.isdigit() and int(resolved_owner) else None,
+            order_id=order_id or None, credit_type=credit_type or None,
+            operation=operation or None,
+            since=(since + " 00:00:00") if since else None,
+            until=(until + " 23:59:59") if until else None,
+        )
+    except ValueError as error:
+        rows = []
+        issue = f"<p role='alert'>{escape(str(error))}</p>"
+    else:
+        issue = ""
+    balance_html = ""
+    if balances:
+        balance_rows = "".join(f"<tr><td>{kind}</td><td>{amount:,}</td></tr>"
+                                for kind, amount in sorted(balances.items()))
+        spend_text = " · ".join(f"{kind}: {amount:,}" for kind, amount in sorted(spent.items())) or "Chưa có"
+        refund_text = " · ".join(f"{kind}: {amount:,}" for kind, amount in sorted(refunded.items())) or "Chưa có"
+        balance_html = (f"<h2>Khách #{escape(resolved_owner)} · @{escape(username) if username else '—'}</h2>"
+                        f"<p>Chi tiêu: {escape(spend_text)} · Hoàn thực tế: {escape(refund_text)} · "
+                        f"Credit bồi thường cấp ròng: {compensation_total:,}</p>"
+                        f"<table><thead><tr><th>Credit type</th>"
+                        f"<th>Số dư nội bộ</th></tr></thead><tbody>{balance_rows}</tbody></table>")
+    table_rows = "".join(
+        "<tr>" + "".join(f"<td>{escape(str(row[key] if row[key] is not None else ''))}</td>"
+                          for key in ("id", "customer_id", "credit_type", "operation", "amount",
+                                      "balance_before", "balance_after", "order_id", "reason", "actor",
+                                      "idempotency_key", "created_at")) + "</tr>" for row in rows
+    )
+    history_table = ("<table><thead><tr><th>Transaction</th><th>Customer</th><th>Credit type</th>"
+                     "<th>Operation</th><th>Delta</th><th>Before</th><th>After</th><th>Order</th>"
+                     "<th>Reason</th><th>Actor</th><th>Idempotency</th><th>UTC</th></tr></thead><tbody>" +
+                     table_rows + "</tbody></table>" if table_rows else "<p>Chưa có giao dịch credit.</p>")
+    options = "".join(f'<option value="{kind}"{" selected" if kind == credit_type else ""}>{kind}</option>'
+                      for kind in sorted(CustomerCredit.TYPES))
+    operations = "".join(f'<option value="{value}"{" selected" if value == operation else ""}>{value}</option>'
+                         for value in ("", "ADD", "SUBTRACT", "SET"))
+    form = f"""<h2>Điều chỉnh ví nội bộ</h2>
+<form method="post" action="/wallet/prepare"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">
+<label>Telegram ID <input name="owner" inputmode="numeric" maxlength="19" value="{escape(resolved_owner, quote=True)}" required></label>
+<label>Credit type <select name="credit_type">{options}</select></label>
+<label>Operation <select name="operation"><option value="ADD">ADD</option><option value="SUBTRACT">SUBTRACT</option><option value="SET">SET</option></select></label>
+<label>Số nguyên dương <input name="amount" inputmode="numeric" maxlength="18" required></label>
+<label>Mã đơn tùy chọn <input name="order_id" maxlength="128" value="{escape(order_id, quote=True)}"></label>
+<label>Lý do <input name="reason" maxlength="500" required></label><button>Xem trước giao dịch</button></form>
+<p>Credit nội bộ không phải Stars và không dùng thanh toán hàng hóa số.</p>"""
+    filters = f"""<h2>Lịch sử và bộ lọc</h2><form method="get" action="/wallet">
+<label>Telegram ID <input name="owner" maxlength="19" value="{escape(resolved_owner, quote=True)}"></label>
+<label>Mã đơn <input name="order_id" maxlength="128" value="{escape(order_id, quote=True)}"></label>
+<label>Credit type <select name="credit_type"><option value="">Tất cả</option>{options}</select></label>
+<label>Operation <select name="operation">{operations}</select></label>
+<label>Từ ngày <input type="date" name="since" value="{escape(since, quote=True)}"></label>
+<label>Đến ngày <input type="date" name="until" value="{escape(until, quote=True)}"></label><button>Lọc</button></form>
+<p><a href="/wallet/export.xlsx?owner={quote(resolved_owner, safe='')}&order_id={quote(order_id, safe='')}&credit_type={quote(credit_type, safe='')}&operation={quote(operation, safe='')}&since={quote(since, safe='')}&until={quote(until, safe='')}">Xuất XLSX</a></p>"""
+    return admin_page("Ví nội bộ", issue + balance_html + form + filters + history_table)
+
+
+def export_wallet_xlsx(rows):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Customer credit ledger"
+    sheet.append(("Transaction ID", "Customer Telegram ID", "Credit type", "Operation", "Delta",
+                  "Requested amount", "Balance before", "Balance after", "Order ID", "Reason",
+                  "Admin actor", "Idempotency key", "Created at UTC"))
+    for row in rows:
+        sheet.append(tuple(spreadsheet_text(row[key]) if isinstance(row[key], str) else row[key]
+                           for key in ("id", "customer_id", "credit_type", "operation", "amount",
+                                       "requested_amount", "balance_before", "balance_after", "order_id",
+                                       "reason", "actor", "idempotency_key", "created_at")))
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def refund_management_page(shop, csrf, *, state=""):
+    approvals = RefundApprovals(shop)
+    rows = approvals.list(state=state or None, limit=200)
+    rendered = []
+    for row in rows:
+        with closing(shop.connect()) as db:
+            order = db.execute(
+                "SELECT o.id,o.owner,o.product,o.qty,o.total,o.delivery,p.name "
+                "FROM orders o JOIN products p ON p.id=o.product WHERE o.id=?", (row["order_id"],),
+            ).fetchone()
+            tables = {table[0] for table in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            payment = None
+            if order and "stars_invoices" in tables:
+                payment = db.execute("SELECT amount,charge_id,paid_at FROM stars_invoices WHERE order_id=?",
+                                     (row["order_id"],)).fetchone()
+            if order and "supplier_jobs" in tables:
+                supplier = db.execute("SELECT state FROM supplier_jobs WHERE order_id=?",
+                                      (row["order_id"],)).fetchone()
+            else:
+                supplier = None
+            warranty = db.execute("SELECT id,status,body FROM tickets WHERE order_id=? ORDER BY id DESC LIMIT 1",
+                                  (row["order_id"],)).fetchone() if order else None
+        details = "Order missing" if order is None else (
+            f"Owner #{order['owner']} · {order['name']} × {order['qty']} · "
+            f"total {order['total']:,} · payment "
+            f"{str(payment['amount']) + ' XTR' if payment else 'VND/mock or unpaid'} · "
+            f"{('charge captured' if payment and payment['charge_id'] else 'not captured')} · "
+            f"fulfillment {order['delivery'] or 'pending'} · supplier {supplier['state'] if supplier else 'n/a'}"
+        )
+        if warranty:
+            details += f" · warranty #{warranty['id']} {warranty['status']}: {warranty['body'][:180]}"
+        events = approvals.history(row["id"])
+        history = "<br>".join(escape(f"{event['created_at']} · {event['from_state'] or '—'} → "
+                                    f"{event['to_state']} · actor {event['actor_id']} · {event['note']}")
+                               for event in events)
+        actions = f"""<form method="post" action="/refunds/action">
+<input type="hidden" name="csrf" value="{escape(csrf, quote=True)}"><input type="hidden" name="request_id" value="{row['id']}">
+<label>Quyết định <select name="action"><option value="UNDER_REVIEW">Xem xét</option><option value="APPROVED">Phê duyệt</option><option value="REJECTED">Từ chối</option><option value="REFUND">Hoàn Stars</option><option value="COMPENSATE">Bồi thường credit</option><option value="REPLACEMENT_PENDING">Đổi sản phẩm đang chờ</option><option value="REPLACED">Đã đổi sản phẩm</option><option value="NEEDS_RECONCILIATION">Chờ đối soát</option></select></label>
+<label>Credit amount (bồi thường) <input name="amount" inputmode="numeric" maxlength="18"></label>
+<label>Note <input name="note" maxlength="500" required></label><button>Tiếp tục để xác nhận</button></form>"""
+        rendered.append(f"<tr><td>{row['id']}</td><td>{escape(row['order_id'])}</td><td>#{row['owner']}</td>"
+                        f"<td>{escape(row['state'])}</td><td>{escape(row['reason'])}</td><td>{escape(details)}</td>"
+                        f"<td>{history}</td><td>{actions}</td></tr>")
+    body = ("<table><thead><tr><th>Request</th><th>Order</th><th>Customer</th><th>Status</th><th>Reason</th>"
+            "<th>Order details</th><th>Audit history</th><th>Decision</th></tr></thead><tbody>" +
+            "".join(rendered) + "</tbody></table>" if rendered else "<p>Chưa có yêu cầu hoàn tiền.</p>")
+    states = "".join(f'<option value="{value}"{" selected" if value == state else ""}>{value}</option>'
+                     for value in sorted(RefundApprovals.STATES))
+    request_form = f"""<h2>Mở yêu cầu xem xét</h2><form method="post" action="/refunds/request">
+<input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">
+<input type="hidden" name="idempotency_key" value="{secrets.token_urlsafe(18)}">
+<label>Mã đơn <input name="order_id" maxlength="100" required></label>
+<label>Lý do/yêu cầu khách <input name="reason" maxlength="1000" required></label><button>Mở xem xét</button></form>"""
+    return admin_page("Hoàn tiền", request_form +
+                      f"<form method='get' action='/refunds'><select name='state'><option value=''>Tất cả</option>{states}</select><button>Lọc</button></form>" + body)
 
 
 def customers_page(shop, page=1, owner_search=None, *, page_size=25):
@@ -775,11 +974,11 @@ def customers_page(shop, page=1, owner_search=None, *, page_size=25):
         owner = customer["owner"]
         body.append(
             f'<tr><td><a href="/customers/{owner}">#{owner}</a></td>'
-            f'<td>{escape(customer["joined_at"])}</td><td>{customer["order_count"]}</td>'
+            f'<td>{escape(customer["username"] or "—")}</td><td>{escape(customer["joined_at"])}</td><td>{customer["order_count"]}</td>'
             f'<td>{customer["open_ticket_count"]}</td></tr>'
         )
     table = (
-        "<h2>Khách hàng đã đăng ký</h2><table><thead><tr><th>Mã khách</th><th>Ngày tham gia UTC</th>"
+        "<h2>Khách hàng đã đăng ký</h2><table><thead><tr><th>Mã khách</th><th>Username</th><th>Ngày tham gia UTC</th>"
         "<th>Đơn</th><th>Ticket mở</th></tr></thead><tbody>" + "".join(body) + "</tbody></table>"
         if body else "<h2>Khách hàng đã đăng ký</h2><p>Chưa có khách hàng.</p>"
     )
@@ -818,7 +1017,7 @@ def customer_detail_page(shop, owner):
     )
     return admin_page(
         "Khách hàng",
-        f"<p>Khách #{customer['owner']} · tham gia UTC {escape(customer['joined_at'])}</p>"
+        f"<p>Khách #{customer['owner']} · @{escape(customer['username']) if customer['username'] else '—'} · tham gia UTC {escape(customer['joined_at'])}</p>"
         + orders + tickets + '<p><a href="/customers">Danh sách khách hàng</a></p>',
     )
 
@@ -1460,6 +1659,8 @@ def admin_page(title, contents):
                                    ("/internal-inventory", "Kho mã", "Kho mã nội bộ"),
                                    ("/orders", "Đơn hàng", "Đơn hàng"),
                                    ("/payments", "Thanh toán", "Thanh toán"),
+                                   ("/wallet", "Ví nội bộ", "Ví nội bộ"),
+                                   ("/refunds", "Hoàn tiền", "Hoàn tiền"),
                                    ("/settings", "Cài đặt", "Cài đặt"))
     )
     return f"""<!doctype html><html lang="vi"><meta charset="utf-8">
@@ -1687,11 +1888,34 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
 """)
 
 
-def handler_for(shop, password, *, mode="MOCK"):
+def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_customer=None):
     if not password:
         raise ValueError("Cần cấu hình ADMIN_PASSWORD.")
     care = CustomerCare(shop)
     TelegramAdmin(shop, (), mock=mode == "MOCK")  # Creates the shared admin action log.
+    support_contact = SupportContact(shop)
+    credit_ledger = CustomerCredit(shop)
+    refund_approvals = RefundApprovals(shop)
+    migrate(shop.path, "admin_finance_confirmations", ((
+        """CREATE TABLE admin_finance_confirmations (
+            token TEXT PRIMARY KEY,
+            action TEXT NOT NULL CHECK(action IN ('CREDIT','REFUND')),
+            payload TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            consumed_at TEXT,
+            result_id TEXT
+        )""",
+    ),))
+
+    def send_customer_notice(owner, message):
+        if notify_customer is None:
+            return False
+        try:
+            notify_customer(owner, message)
+            return True
+        except OSError:
+            record_admin_change(shop, "customer_notification_failed", owner)
+            return False
     products = ProductAdmin(shop) if mode == "MOCK" else None
     product_details = ProductDetails(shop)
     resellers = Resellers(shop)
@@ -1777,7 +2001,58 @@ def handler_for(shop, password, *, mode="MOCK"):
                         return
                     self.respond(200, internal_inventory_page(shop, csrf))
                 elif parsed.path == "/settings":
-                    self.respond(200, settings_section(mode))
+                    self.respond(200, settings_section(mode, shop=shop, csrf=csrf,
+                                                       support=support_contact))
+                elif parsed.path == "/wallet":
+                    values = {key: query.get(key, [""])[0]
+                              for key in ("owner", "order_id", "credit_type", "operation", "since", "until")}
+                    if (len(values["owner"]) > 19 or len(values["order_id"]) > 128
+                            or len(values["since"]) > 10 or len(values["until"]) > 10
+                            or (values["owner"] and (not values["owner"].isascii() or not values["owner"].isdigit()))
+                            or (values["credit_type"] and values["credit_type"] not in CustomerCredit.TYPES)
+                            or (values["operation"] and values["operation"] not in CustomerCredit.OPERATIONS)):
+                        self.respond(400)
+                        return
+                    try:
+                        export_filters(date_from=values["since"], date_to=values["until"])
+                    except ValueError:
+                        self.respond(400)
+                        return
+                    self.respond(200, wallet_management_page(shop, csrf, **values))
+                elif parsed.path == "/wallet/export.xlsx":
+                    values = {key: query.get(key, [""])[0]
+                              for key in ("owner", "order_id", "credit_type", "operation", "since", "until")}
+                    if (len(values["owner"]) > 19 or len(values["order_id"]) > 128
+                            or len(values["since"]) > 10 or len(values["until"]) > 10
+                            or (values["owner"] and (not values["owner"].isascii() or not values["owner"].isdigit()))
+                            or (values["credit_type"] and values["credit_type"] not in CustomerCredit.TYPES)
+                            or (values["operation"] and values["operation"] not in CustomerCredit.OPERATIONS)):
+                        self.respond(400)
+                        return
+                    try:
+                        date_filters = export_filters(date_from=values["since"], date_to=values["until"])
+                        history = credit_ledger.history(
+                            customer_id=int(values["owner"]) if values["owner"] else None,
+                            order_id=values["order_id"] or None,
+                            credit_type=values["credit_type"] or None,
+                            operation=values["operation"] or None,
+                            since=date_filters.date_from + " 00:00:00" if date_filters.date_from else None,
+                            until=date_filters.date_to + " 23:59:59" if date_filters.date_to else None,
+                            limit=1000,
+                        )
+                    except ValueError as error:
+                        self.respond(400, admin_page("Ví nội bộ", f"<p>{escape(str(error))}</p>"))
+                        return
+                    self.respond(200, export_wallet_xlsx(history), (
+                        ("Content-Disposition", 'attachment; filename="bwd-wallet-ledger.xlsx"'),
+                        ("X-Content-Type-Options", "nosniff"),
+                    ), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                elif parsed.path == "/refunds":
+                    state = query.get("state", [""])[0]
+                    if state and state not in RefundApprovals.STATES:
+                        self.respond(400)
+                        return
+                    self.respond(200, refund_management_page(shop, csrf, state=state))
                 elif parsed.path == "/customers":
                     page = query.get("page", ["1"])[0]
                     owner = query.get("owner", [""])[0]
@@ -1881,6 +2156,9 @@ def handler_for(shop, password, *, mode="MOCK"):
                                  "/financial-events/expense", "/warranty/attachment",
                                  "/categories/create", "/categories/rename", "/categories/delete",
                                  "/categories/assign",
+                                 "/wallet/prepare", "/wallet/confirm", "/refunds/action", "/refunds/confirm",
+                                 "/refunds/request",
+                                 "/settings/support", "/settings/support/reset",
                                  *reseller_paths, *action_paths, *inventory_paths):
                 self.respond(404)
                 return
@@ -1907,6 +2185,233 @@ def handler_for(shop, password, *, mode="MOCK"):
                 self.respond(403)
                 return
             try:
+                if self.path == "/refunds/request":
+                    order_id, = form["order_id"]
+                    reason, = form["reason"]
+                    idempotency_key, = form["idempotency_key"]
+                    if (not order_id or len(order_id) > 100 or not 1 <= len(reason.strip()) <= 1000
+                            or not 16 <= len(idempotency_key) <= 100):
+                        raise ValueError("Thông tin yêu cầu xem xét không hợp lệ.")
+                    with closing(shop.connect()) as db:
+                        order = db.execute("SELECT owner FROM orders WHERE id=?", (order_id,)).fetchone()
+                    if order is None:
+                        raise ValueError("Không tìm thấy đơn hàng.")
+                    request = refund_approvals.request(
+                        order["owner"], order_id, reason, actor_id=0, actor_is_admin=True,
+                        idempotency_key=idempotency_key,
+                    )
+                    record_admin_change(shop, "open_refund_review", request["id"], order_id)
+                    self.respond(200, refund_management_page(shop, csrf))
+                    return
+                elif self.path == "/settings/support":
+                    username, = form["username"]
+                    support_contact.set_username(username, actor_id=0, actor_is_admin=True)
+                    record_admin_change(shop, "set_support_username", 0, username.lstrip("@").strip())
+                    self.respond(200, settings_section(mode, shop=shop, csrf=csrf,
+                                                       support=support_contact))
+                    return
+                elif self.path == "/settings/support/reset":
+                    support_contact.reset_username(actor_id=0, actor_is_admin=True)
+                    record_admin_change(shop, "reset_support_username", 0)
+                    self.respond(200, settings_section(mode, shop=shop, csrf=csrf,
+                                                       support=support_contact))
+                    return
+                elif self.path == "/wallet/prepare":
+                    raw_owner, = form["owner"]
+                    credit_type, = form["credit_type"]
+                    operation, = form["operation"]
+                    raw_amount, = form["amount"]
+                    order_id, = form.get("order_id", [""])
+                    reason, = form["reason"]
+                    if (not raw_owner.isascii() or not raw_owner.isdigit() or len(raw_owner) > 19
+                            or not 0 < int(raw_owner) < 2**63
+                            or credit_type not in CustomerCredit.TYPES
+                            or operation not in CustomerCredit.OPERATIONS
+                            or not raw_amount.isascii() or not raw_amount.isdigit()
+                            or len(raw_amount) > 18 or not 0 < int(raw_amount) < 2**63
+                            or len(order_id) > 128):
+                        raise ValueError("Thông tin điều chỉnh credit không hợp lệ.")
+                    owner_id, amount = int(raw_owner), int(raw_amount)
+                    if order_id:
+                        found = credit_ledger.search_for_order(order_id)
+                        if found is None or found["customer_id"] != owner_id:
+                            raise ValueError("Mã đơn không thuộc khách hàng này.")
+                    before = credit_ledger.balance(owner_id, credit_type)
+                    after = (before + amount if operation == "ADD" else
+                             before - amount if operation == "SUBTRACT" else amount)
+                    if after < 0 or after >= 2**63 or after == before:
+                        raise ValueError("Số dư sau điều chỉnh không hợp lệ.")
+                    pending_token = secrets.token_urlsafe(24)
+                    payload = {"customer_id": owner_id, "credit_type": credit_type,
+                               "operation": operation, "amount": amount, "order_id": order_id or None,
+                               "reason": reason.strip(), "balance_before": before,
+                               "balance_after": after}
+                    if not 1 <= len(payload["reason"]) <= 500:
+                        raise ValueError("Lý do cần từ 1 đến 500 ký tự.")
+                    with closing(shop.connect()) as db, db:
+                        db.execute("INSERT INTO admin_finance_confirmations(token,action,payload) VALUES (?,'CREDIT',?)",
+                                   (pending_token, json.dumps(payload, separators=(",", ":"))))
+                    confirm = f"""<h2>Xác nhận điều chỉnh credit</h2><p>Khách #{owner_id} · {credit_type} · {operation}</p>
+<p>Số dư: {before:,} → {after:,} · số lượng: {amount:,}</p><p>Đơn: {escape(order_id or '—')} · Lý do: {escape(payload['reason'])}</p>
+<form method="post" action="/wallet/confirm"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">
+<input type="hidden" name="token" value="{escape(pending_token, quote=True)}"><button>Xác nhận ghi sổ</button></form>"""
+                    self.respond(200, admin_page("Ví nội bộ", confirm))
+                    return
+                elif self.path == "/wallet/confirm":
+                    pending_token, = form["token"]
+                    with closing(shop.connect()) as db:
+                        pending = db.execute("SELECT * FROM admin_finance_confirmations WHERE token=? AND action='CREDIT'",
+                                             (pending_token,)).fetchone()
+                    if pending is None:
+                        self.respond(404)
+                        return
+                    if pending["consumed_at"]:
+                        self.respond(200, admin_page("Ví nội bộ", "<p>Yêu cầu này đã được ghi sổ.</p>"))
+                        return
+                    with closing(shop.connect()) as db, db:
+                        claimed = db.execute(
+                            "UPDATE admin_finance_confirmations SET consumed_at=CURRENT_TIMESTAMP "
+                            "WHERE token=? AND consumed_at IS NULL", (pending_token,),
+                        )
+                    if claimed.rowcount != 1:
+                        self.respond(200, admin_page("Ví nội bộ", "<p>Yêu cầu này đã được xử lý.</p>"))
+                        return
+                    payload = json.loads(pending["payload"])
+                    transaction = credit_ledger.adjust(
+                        customer_id=payload["customer_id"], credit_type=payload["credit_type"],
+                        operation=payload["operation"], amount=payload["amount"], actor=0,
+                        reason=payload["reason"], order_id=payload["order_id"],
+                        idempotency_key="web-credit:" + pending_token,
+                    )
+                    with closing(shop.connect()) as db, db:
+                        db.execute("UPDATE admin_finance_confirmations SET consumed_at=CURRENT_TIMESTAMP,result_id=? WHERE token=?",
+                                   (transaction["id"], pending_token))
+                    record_admin_change(shop, "customer_credit_adjustment", payload["customer_id"],
+                                        f"{transaction['id']} {payload['credit_type']} {transaction['amount']}")
+                    send_customer_notice(payload["customer_id"],
+                                         f"✅ TÀI KHOẢN ĐƯỢC CẬP NHẬT\n🆔 Mã giao dịch: {transaction['id']}\n"
+                                         f"💰 Số dư trước: {transaction['balance_before']:,}\n"
+                                         f"➕/➖ Credit thay đổi: {transaction['amount']:,}\n"
+                                         f"💳 Số dư hiện tại: {transaction['balance_after']:,}\n"
+                                         f"📝 Lý do: {transaction['reason']}")
+                    self.respond(200, wallet_management_page(shop, csrf, owner=str(payload["customer_id"])))
+                    return
+                elif self.path == "/refunds/action":
+                    raw_request, = form["request_id"]
+                    action, = form["action"]
+                    amount_text, = form.get("amount", [""])
+                    note, = form["note"]
+                    if (not raw_request.isascii() or not raw_request.isdigit() or len(raw_request) > 19
+                            or action not in ("UNDER_REVIEW", "APPROVED", "REJECTED", "REFUND", "COMPENSATE",
+                                              "REPLACEMENT_PENDING", "REPLACED", "NEEDS_RECONCILIATION")
+                            or not 1 <= len(note.strip()) <= 500):
+                        raise ValueError("Quyết định hoặc ghi chú không hợp lệ.")
+                    amount = None
+                    if action == "COMPENSATE":
+                        if not amount_text.isascii() or not amount_text.isdigit() or not 0 < len(amount_text) <= 18:
+                            raise ValueError("Credit bồi thường cần là số nguyên dương.")
+                        amount = int(amount_text)
+                    pending_token = secrets.token_urlsafe(24)
+                    payload = {"request_id": int(raw_request), "action": action,
+                               "amount": amount, "note": note.strip()}
+                    with closing(shop.connect()) as db, db:
+                        db.execute("INSERT INTO admin_finance_confirmations(token,action,payload) VALUES (?,'REFUND',?)",
+                                   (pending_token, json.dumps(payload, separators=(",", ":"))))
+                    confirm = f"""<h2>Xác nhận quyết định hoàn tiền</h2><p>Yêu cầu #{raw_request} · {action}</p>
+<p>Credit bồi thường: {amount if amount is not None else '—'} · Ghi chú: {escape(note.strip())}</p>
+<form method="post" action="/refunds/confirm"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">
+<input type="hidden" name="token" value="{escape(pending_token, quote=True)}"><button>Xác nhận quyết định</button></form>"""
+                    self.respond(200, admin_page("Hoàn tiền", confirm))
+                    return
+                elif self.path == "/refunds/confirm":
+                    pending_token, = form["token"]
+                    with closing(shop.connect()) as db:
+                        pending = db.execute("SELECT * FROM admin_finance_confirmations WHERE token=? AND action='REFUND'",
+                                             (pending_token,)).fetchone()
+                    if pending is None:
+                        self.respond(404)
+                        return
+                    if pending["consumed_at"]:
+                        self.respond(200, admin_page("Hoàn tiền", "<p>Quyết định này đã được ghi nhận.</p>"))
+                        return
+                    with closing(shop.connect()) as db, db:
+                        claimed = db.execute(
+                            "UPDATE admin_finance_confirmations SET consumed_at=CURRENT_TIMESTAMP "
+                            "WHERE token=? AND consumed_at IS NULL", (pending_token,),
+                        )
+                    if claimed.rowcount != 1:
+                        self.respond(200, admin_page("Hoàn tiền", "<p>Quyết định này đã được xử lý.</p>"))
+                        return
+                    payload = json.loads(pending["payload"])
+                    request = refund_approvals.get(payload["request_id"])
+                    if request is None:
+                        self.respond(404)
+                        return
+                    action, note = payload["action"], payload["note"]
+                    def transition(state, suffix):
+                        return refund_approvals.transition(
+                            request["id"], state, actor_id=0, actor_is_admin=True,
+                            idempotency_key=f"web-refund:{pending_token}:{suffix}", note=note,
+                        )
+                    current = request["state"]
+                    if action == "UNDER_REVIEW":
+                        result = transition("UNDER_REVIEW", "review")
+                    elif action == "APPROVED":
+                        result = transition("APPROVED", "approve")
+                    elif action == "REJECTED":
+                        result = transition("REJECTED", "reject")
+                    elif action == "NEEDS_RECONCILIATION":
+                        result = transition("NEEDS_RECONCILIATION", "reconcile")
+                    elif action == "REPLACEMENT_PENDING":
+                        if current in ("REQUESTED", "UNDER_REVIEW"):
+                            transition("APPROVED", "approve")
+                        result = transition("REPLACEMENT_PENDING", "replace")
+                    elif action == "REPLACED":
+                        result = transition("REPLACED", "replacement-complete")
+                    elif action == "COMPENSATE":
+                        if current in ("REQUESTED", "UNDER_REVIEW"):
+                            transition("APPROVED", "approve")
+                        with closing(shop.connect()) as db:
+                            order = db.execute("SELECT owner FROM orders WHERE id=?", (request["order_id"],)).fetchone()
+                        if order is None or order["owner"] != request["owner"]:
+                            raise ValueError("Không xác minh được chủ đơn.")
+                        transaction = credit_ledger.adjust(
+                            customer_id=request["owner"], credit_type="COMPENSATION_CREDIT", operation="ADD",
+                            amount=payload["amount"], actor=0, order_id=request["order_id"], reason=note,
+                            idempotency_key="web-refund-credit:" + pending_token,
+                        )
+                        result = transition("CREDIT_COMPENSATED", "credit-complete")
+                        send_customer_notice(request["owner"],
+                                             f"✅ Credit bồi thường {transaction['amount']:,} đã được ghi nhận. "
+                                             f"Mã giao dịch: {transaction['id']}. Lý do: {note}")
+                    else:  # REFUND: invoke the existing Stars adapter only after explicit approval.
+                        if current in ("REQUESTED", "UNDER_REVIEW"):
+                            transition("APPROVED", "approve")
+                        transition("REFUND_PROCESSING", "processing")
+                        if telegram_call is None or delivery_key is None or mode not in ("STARS_TEST", "LIVE_PURCHASE"):
+                            result = transition("NEEDS_RECONCILIATION", "no-transport")
+                        else:
+                            try:
+                                state = Refunds(Stars(shop, delivery_key)).request(request["order_id"], note, telegram_call)
+                            except ValueError:
+                                state = "FAILED"
+                            final_state = ("REFUNDED" if state == "REFUNDED" else
+                                           "FAILED" if state == "FAILED" else "NEEDS_RECONCILIATION")
+                            result = transition(final_state, "provider-result")
+                            if final_state == "REFUNDED":
+                                with closing(shop.connect()) as db:
+                                    invoice = db.execute("SELECT amount FROM stars_invoices WHERE order_id=?",
+                                                        (request["order_id"],)).fetchone()
+                                send_customer_notice(request["owner"], f"✅ Đã hoàn {invoice['amount']} Stars cho đơn {request['order_id']}.")
+                    with closing(shop.connect()) as db, db:
+                        db.execute("UPDATE admin_finance_confirmations SET consumed_at=CURRENT_TIMESTAMP,result_id=? WHERE token=?",
+                                   (result["state"], pending_token))
+                    record_admin_change(shop, "refund_decision", request["id"],
+                                        f"{action}:{result['state']}:{note[:120]}")
+                    if action == "REJECTED":
+                        send_customer_notice(request["owner"], f"Yêu cầu hoàn tiền cho đơn {request['order_id']} bị từ chối. Lý do: {note}")
+                    self.respond(200, refund_management_page(shop, csrf))
+                    return
                 if self.path in inventory_paths:
                     if mode != "MOCK" or shop.internal_inventory is None:
                         self.respond(403)
@@ -2144,8 +2649,6 @@ def handler_for(shop, password, *, mode="MOCK"):
                     if current is None or current[0] != "NEEDS_REVIEW":
                         self.respond(409)
                         return
-                    from stars import Stars
-
                     result = Stars(shop, delivery_key).review_delivery(order, action, evidence)
                     self.respond(200, admin_page(
                         "Vận hành", f"<p>Đối soát đã lưu: {escape(order)} · {escape(result)}.</p>"
@@ -2373,7 +2876,29 @@ def main():
             shop.configure_internal_inventory(bytes.fromhex(inventory_key))
         except ValueError:
             raise SystemExit("INTERNAL_INVENTORY_KEY cần là 64 ký tự hex.") from None
-    handler = handler_for(shop, password, mode=mode)
+    token = os.getenv("TELEGRAM_TEST_BOT_TOKEN" if mode == "STARS_TEST" else "BOT_TOKEN", "")
+    test_path = "/test" if mode == "STARS_TEST" else ""
+
+    def telegram_call(method, **payload):
+        if not token:
+            raise OSError("Telegram Bot API is not configured.")
+        request = Request("https://api.telegram.org/bot" + token + test_path + "/" + method,
+                          data=json.dumps(payload).encode(),
+                          headers={"Content-Type": "application/json"})
+        try:
+            with urlopen(request, timeout=40) as response:
+                result = json.load(response)
+        except OSError:
+            raise OSError("Telegram Bot API request failed.") from None
+        if not result.get("ok"):
+            raise OSError("Telegram Bot API rejected the request.")
+        return result["result"]
+
+    def notify_customer(owner, message):
+        telegram_call("sendMessage", chat_id=owner, text=message)
+
+    handler = handler_for(shop, password, mode=mode, telegram_call=telegram_call,
+                          notify_customer=notify_customer)
     with ThreadingHTTPServer(("127.0.0.1", 8765), handler) as server:
         server.serve_forever()
 

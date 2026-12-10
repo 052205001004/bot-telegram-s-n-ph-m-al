@@ -77,7 +77,7 @@ class SupportContactTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             support.reset_username(actor_id=987)
         with self.assertRaises(ValueError):
-            support.set_username("BwdOwner", 0, actor_is_admin=True)
+            support.set_username("BwdOwner", -1, actor_is_admin=True)
         support.set_username("BwdOwner", 987, actor_is_admin=True)
         with self.assertRaises(Exception):
             with closing(support.shop.connect()) as db, db:

@@ -101,10 +101,19 @@ class CustomerCare:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )""",
             )))
+        migrate(shop.path, "customer_profiles", ((
+            "ALTER TABLE customers ADD COLUMN username TEXT",
+        ),))
 
-    def register(self, owner):
+    def register(self, owner, username=None):
+        if username is not None:
+            if (not isinstance(username, str) or len(username) > 32
+                    or any(not (char.isascii() and (char.isalnum() or char == "_")) for char in username)):
+                username = None
         with closing(self.shop.connect()) as db, db:
             db.execute("INSERT OR IGNORE INTO customers(id) VALUES (?)", (owner,))
+            if username:
+                db.execute("UPDATE customers SET username=? WHERE id=?", (username, owner))
             return db.execute("SELECT joined_at FROM customers WHERE id=?", (owner,)).fetchone()[0]
 
     @staticmethod

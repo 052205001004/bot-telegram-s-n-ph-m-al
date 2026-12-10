@@ -66,7 +66,8 @@ class AdminTests(unittest.TestCase):
                 request("GET", "/language?lang=en")
                 cookie = request.last_headers["set-cookie"].split(";", 1)[0]
                 for path in ("/", "/operations", "/resellers", "/customers",
-                             "/internal-inventory", "/orders", "/payments", "/settings"):
+                             "/internal-inventory", "/orders", "/payments", "/wallet",
+                             "/refunds", "/settings"):
                     with self.subTest(path=path):
                         status, page = request("GET", path, extra_headers={"Cookie": cookie})
                         self.assertEqual(status, 200)

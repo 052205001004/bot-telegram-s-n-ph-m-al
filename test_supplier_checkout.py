@@ -82,7 +82,7 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.assertFalse(commerce.work(telegram))
         buy.assert_called_once()
 
-    def test_live_refund_route_uses_allowlisted_admin(self):
+    def test_checkout_adapter_never_executes_refund_commands(self):
         from live_commerce import LiveCommerce
 
         fetch = Mock(return_value=[SupplierProduct("fixture-sku", "Fixture", 159000, 4, "account")])
@@ -101,17 +101,17 @@ class SupplierCheckoutTests(unittest.TestCase):
                                      "from": {"id": 12}, "successful_payment": payment}}, telegram)
         order = commerce.stars.history(12)[0]["order_id"]
 
-        commerce.handle({"message": {"chat": {"type": "private", "id": 12},
-                                     "from": {"id": 12}, "text": f"/refund {order} test"}}, telegram)
-        self.assertEqual(telegram.call_args.kwargs["text"], "Bạn không có quyền hoàn tiền.")
+        handled = commerce.handle({"message": {"chat": {"type": "private", "id": 12},
+                                               "from": {"id": 12}, "text": f"/refund {order} test"}}, telegram)
+        self.assertFalse(handled)
         self.assertFalse(any(call.args == ("refundStarPayment",) for call in telegram.call_args_list))
 
-        commerce.handle({"message": {"chat": {"type": "private", "id": 99},
-                                     "from": {"id": 99}, "text": f"/refund {order} test"}}, telegram)
+        handled = commerce.handle({"message": {"chat": {"type": "private", "id": 99},
+                                               "from": {"id": 99}, "text": f"/refund {order} test"}}, telegram)
         refunds = [call for call in telegram.call_args_list if call.args == ("refundStarPayment",)]
-        self.assertEqual(len(refunds), 1)
-        self.assertEqual(refunds[0].kwargs["user_id"], 12)
-        self.assertEqual(commerce.stars.history(12)[0]["state"], "REFUND_REFUNDED")
+        self.assertFalse(handled)
+        self.assertEqual(refunds, [])
+        self.assertEqual(commerce.stars.history(12)[0]["state"], "QUEUED")
 
     def test_supplier_restock_button_creates_live_invoice_only_in_checkout_mode(self):
         from unittest.mock import Mock

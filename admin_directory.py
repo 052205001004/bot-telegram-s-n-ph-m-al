@@ -83,8 +83,11 @@ class AdminDirectory:
             ticket_join = ("LEFT JOIN tickets t ON t.owner=c.id" if "tickets" in tables else "")
             ticket_id = "t.id" if "tickets" in tables else "NULL"
             ticket_status = "t.status" if "tickets" in tables else "NULL"
+            username_expr = "c.username" if "username" in {
+                item[1] for item in db.execute("PRAGMA table_info(customers)")
+            } else "NULL"
             rows = db.execute(
-                "SELECT c.id AS owner,c.joined_at,"
+                f"SELECT c.id AS owner,c.joined_at,{username_expr} AS username,"
                 f"COUNT(DISTINCT {order_id}) AS order_count,"
                 f"COUNT(DISTINCT CASE WHEN {ticket_status}='OPEN' THEN {ticket_id} END) AS open_ticket_count "
                 f"FROM customers c {order_join} {ticket_join} {where} "
@@ -110,8 +113,11 @@ class AdminDirectory:
             tables = self._tables(db)
             if "customers" not in tables:
                 return None
+            username_expr = "username" if "username" in {
+                item[1] for item in db.execute("PRAGMA table_info(customers)")
+            } else "NULL"
             customer = db.execute(
-                "SELECT id AS owner,joined_at FROM customers WHERE id=?", (owner,)
+                f"SELECT id AS owner,joined_at,{username_expr} AS username FROM customers WHERE id=?", (owner,)
             ).fetchone()
             if customer is None:
                 return None
