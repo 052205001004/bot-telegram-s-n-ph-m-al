@@ -22,7 +22,7 @@ class CustomerCare:
                 CREATE INDEX IF NOT EXISTS tickets_owner ON tickets(owner, id);
                 CREATE UNIQUE INDEX IF NOT EXISTS one_open_warranty
                     ON tickets(order_id) WHERE status='OPEN' AND order_id IS NOT NULL;
-            """)),))
+            """)), ("ALTER TABLE tickets ADD COLUMN resolution TEXT",)))
 
     def register(self, owner):
         with closing(self.shop.connect()) as db, db:
@@ -70,6 +70,20 @@ class CustomerCare:
                 (owner,)
             ).fetchall()
 
+    def warranties(self, owner, page):
+        with closing(self.shop.connect()) as db:
+            return db.execute(
+                "SELECT id,order_id,status FROM tickets WHERE owner=? AND order_id IS NOT NULL "
+                "ORDER BY id DESC LIMIT 11 OFFSET ?", (owner, (page - 1) * 10)
+            ).fetchall()
+
+    def ticket(self, owner, ticket):
+        with closing(self.shop.connect()) as db:
+            return db.execute(
+                "SELECT id,body,status,resolution FROM tickets WHERE owner=? AND id=?",
+                (owner, ticket)
+            ).fetchone()
+
 
 def customer_reply(care, owner, args, *, locale="vi"):
     match args:
@@ -94,8 +108,34 @@ def customer_reply(care, owner, args, *, locale="vi"):
             ticket = care.create(owner, " ".join(words))
             return tr(locale, f"Yêu cầu hỗ trợ #{ticket} đang mở.", f"Support ticket #{ticket} is open.")
         case ["Bảo", "hành"] | ["/warranty"]:
-            return tr(locale, "Lấy mã đơn đã giao từ /orders rồi dùng /warranty <mã đơn> <mô tả>.",
-                      "Find a delivered order in /orders, then use /warranty <order ID> <description>.")
+            return tr(locale, "Lấy mã đơn đã giao từ /orders rồi báo lỗi bằng /warranty <mã đơn> <mô tả>.\n"
+                      "Xem lịch sử bằng /warranty_history. BWD hiện chưa hỗ trợ đổi email cho slot.",
+                      "Find a delivered order in /orders, then report a problem with /warranty <order ID> <description>.\n"
+                      "View your warranty requests with /warranty_history. Slot email changes are currently unavailable.")
+        case ["/warranty_history", *params]:
+            if params and (len(params) != 1 or not params[0].isascii() or not params[0].isdigit()
+                           or len(params[0]) > 8 or int(params[0]) == 0):
+                return tr(locale, "Dùng /warranty_history <trang>.", "Use /warranty_history <page>.")
+            page = int(params[0]) if params else 1
+            rows = care.warranties(owner, page)
+            lines = [f"#{r['id']} · {r['order_id']} · {ticket_status(r['status'], locale)}"
+                     for r in rows[:10]]
+            if not lines:
+                return tr(locale, "Trang này chưa có yêu cầu bảo hành.", "There are no warranty requests on this page.")
+            lines.append(tr(locale, "Xem phản hồi bằng /ticket <mã yêu cầu>.", "View a reply with /ticket <ticket ID>."))
+            if len(rows) > 10:
+                lines.append(f"/warranty_history {page + 1}")
+            return "\n".join(lines)
+        case ["/ticket", *params]:
+            if len(params) != 1 or not params[0].isascii() or not params[0].isdigit() or len(params[0]) > 18:
+                return tr(locale, "Dùng /ticket <mã yêu cầu>.", "Use /ticket <ticket ID>.")
+            ticket = care.ticket(owner, int(params[0]))
+            if not ticket:
+                return tr(locale, "Không tìm thấy yêu cầu của bạn.", "Your ticket could not be found.")
+            lines = [f"#{ticket['id']} · {ticket_status(ticket['status'], locale)}", ticket['body']]
+            if ticket['resolution']:
+                lines.append(tr(locale, "Phản hồi", "Reply") + " · " + ticket['resolution'])
+            return "\n".join(lines)
         case ["/warranty", order, *words]:
             ticket = care.create(owner, " ".join(words), order)
             return tr(locale, f"Yêu cầu bảo hành #{ticket} đang mở.", f"Warranty ticket #{ticket} is open.")
@@ -103,12 +143,14 @@ def customer_reply(care, owner, args, *, locale="vi"):
             labels = {
                 "warranty": tr(locale, "Bảo hành", "Warranty"),
                 "support": tr(locale, "Hỗ trợ", "Support"),
-                "OPEN": tr(locale, "Đang mở", "Open"),
-                "CLOSED": tr(locale, "Đã đóng", "Closed"),
             }
             return "\n".join(
-                f"#{t['id']} · {labels['warranty' if t['order_id'] else 'support']} · {labels[t['status']]}"
+                f"#{t['id']} · {labels['warranty' if t['order_id'] else 'support']} · {ticket_status(t['status'], locale)}"
                 for t in care.list(owner)
             ) or tr(locale, "Bạn chưa gửi yêu cầu nào.", "You have not opened any tickets.")
         case _:
             return None
+
+
+def ticket_status(status, locale):
+    return tr(locale, "Đang mở", "Open") if status == "OPEN" else tr(locale, "Đã đóng", "Closed")
