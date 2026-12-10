@@ -1,5 +1,14 @@
 # BWD Auto Shop — trạng thái nhiệm vụ hiện tại
 
+## V9.4 — active
+
+- Ưu tiên hiện tại: luồng reseller HitMeow trên source `main`, giữ nguyên các phase V9.1/V9.2 và mẫu số Feature Matrix.
+- Contract công khai CanBoSo Buyer API 2.3.0 đã xác minh; liên kết credential/số dư với ví HitMeow chưa xác minh. Không gọi API có xác thực hoặc giao dịch thật.
+- Đã triển khai source/mock cho balance owner/API observation, ngưỡng và cảnh báo owner, quote/pre-checkout balance gate, hold/resume có audit, purchase charge/reconciliation, pricing đúng 13% và dashboard lợi nhuận theo dữ liệu cùng tiền tệ.
+- Tự động checkout hiện chỉ bao phủ sản phẩm account VND; promotion/purchaseRequirements, USD, slot/upgrade, payment fees, chi phí bảo hành và net profit còn giới hạn. Không xóa các mục khỏi backlog hoặc mẫu số.
+- Independent review và full regression **354/354** đạt; `py_compile`, `git diff --check` và `docker compose config --quiet` cũng đạt. Push và đối chiếu `origin/main` còn chờ. Xem `reports/v9/CORE_RESELLER_WORKFLOW_READY.md` và `reports/v9/V9.4_PLAN.md`.
+- Không thay credential/config hiện tại, không tạo bot, không mua/nạp tiền thật, không gửi Telegram thật, không sửa Docker Engine hoặc deploy. Giữ nguyên untracked `work/`.
+
 ## V9.2 — complete
 
 - Base: `main` / `445badc32d6df287dbfd3cbcc4f67c8e06c6b001`, equal to fetched `origin/main`; preserve pre-existing untracked `work/`.

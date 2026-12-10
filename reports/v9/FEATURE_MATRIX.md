@@ -1,3 +1,16 @@
+# V9.4 reseller-core priority update
+
+V9.4 moves the HitMeow reseller purchase path to the top of the implementation queue. The pre-existing V9.1 requirement register and feature denominator are unchanged; all scale and extended-feature rows below remain in scope and visible. Source/mock coverage is not live verification. See [`CORE_RESELLER_WORKFLOW_READY.md`](CORE_RESELLER_WORKFLOW_READY.md) for evidence and blockers.
+
+| Priority | Feature group | V9.4 status |
+|---|---|---|
+| P0 | Buyer API contract, catalog/stock, 13% pricing, verified Stars payment, supplier purchase and delivery | Source/mock path implemented for VND account products; ambiguous purchases remain quarantined. Live account identity and provider behavior are unverified. |
+| P0 | Supplier balance and low-balance handling | Owner-triggered balance read for configured CanBoSo buyer key, manual observation, threshold, owner-only alert and safe balance-hold resume are source/mock tested. Wallet linkage remains unverified. |
+| P0 | Actual cost and profit reporting | Supplier response charge is separated from catalog estimate; same-currency pairs report by order/day/month/product. XTR-to-VND/USD gross, gateway fees, warranty costs and net remain unavailable without evidence. |
+| P0 | Owner-controlled support and refunds | Existing V9.2 warranty/support/refund approval remains in force; ordinary refunds still require an owner/admin decision. |
+| P1 | API requirements, promotions, USD products, slot/upgrade purchase flows | Retained as partial parity backlog; the current automatic path is account-only and VND-focused. |
+| P2 | Multi-supplier, PostgreSQL/Redis, reseller API extensions, internal inventory, Mini App and other parity work | Retained in the matrix and fixed V9.1 denominator; prioritized after the core reseller path. |
+
 # V9.2 feature matrix
 
 Statuses refer to BWD source and offline/mock verification, not live verification.
@@ -6,10 +19,10 @@ Statuses refer to BWD source and offline/mock verification, not live verificatio
 |---|---|---|---|
 | Telegram navigation, VI/EN | COMPLETE | shop.main routes TelegramUI, commands, callbacks and locales | Mock routing tests; no new live bot session. |
 | Catalog and CanBoSo snapshot | PARTIAL | supplier.py, catalog_snapshot.py; GET snapshot is runtime-wired | Mock HTTP/schema tests; authenticated supplier behavior UNVERIFIED. |
-| Pricing rules | COMPLETE (source scope) | pricing.py SKU/category/kind/shop precedence; web and Telegram admin | pricing/admin tests; promotions/fixed-price engine not established as a requirement. |
+| Pricing rules | COMPLETE (source scope) | pricing.py SKU/category/kind/shop precedence; default markup is exactly 13% with integer-VND rounding; web and Telegram admin | Pricing/Admin tests; live sell-price performance unverified. |
 | Cart | MOCK_ONLY; coordinated child Stars invoices | `cart.py`, `shop.py`, `telegram_ui.py`; owner-scoped persistent cart, durable order-group/item state, atomic MOCK confirmation, sequential per-child invoices, resume after partial payment, and owner-scoped group history. | Telegram invoices are per child order. A single invoice across independent fulfillment/refund records is not supported. |
 | Telegram Stars ledger | COMPLETE (source scope) | stars.py, refunds.py, stars_sandbox.py wired through polling/background | Mock/update tests; live Telegram payment was not performed. V9 adds stale-send recovery. |
-| Supplier checkout/purchase | PARTIAL / LIVE_UNVERIFIED | supplier_checkout.py, purchase.py, fulfillment.py; CanBoSo account flow | Fake contract tests; supplier POST and idempotency need authorized live evidence. |
+| Supplier checkout/purchase | PARTIAL / LIVE_UNVERIFIED | supplier_checkout.py, purchase.py, fulfillment.py; verified Stars payment, current balance gate, idempotent CanBoSo account purchase, delivery-independent charge record, balance-only hold/resume | Fake contract tests; supplier POST and account linkage need authorized live evidence. |
 | Internal digital-key inventory | MOCK_ONLY (new) | internal_inventory.py, local admin route, payment-time reservation and Shop.fulfill_mock | Encrypted mock keys, no partial reserve, replay/concurrency/quarantine/admin-review tests. No LIVE_PURCHASE integration. |
 | Refunds | COMPLETE (offline source scope) | `refund_approval.py` owns ordinary review/decision; only confirmed admin action invokes existing `refunds.py`; `stars.py` reconciliation updates approval state from a validated `refunded_payment`. | `test_refund_approval.py`, `test_refunds.py`, `test_stars_sandbox.py`, `test_v92_admin_workflows.py`; fake Telegram only. Actual live network result remains unverified. |
 | Internal customer credit | COMPLETE (offline source scope) | `customer_credit.py` has append-only STORE, PROMOTIONAL, COMPENSATION and RESELLER buckets, integer VND credit units, before/after and idempotency audit. No checkout/Stars tender path. | `test_customer_credit.py`, `test_v92_admin_workflows.py` cover concurrency, nonnegative, authorization, replay, persistence and XLSX readback. |
@@ -25,7 +38,8 @@ Statuses refer to BWD source and offline/mock verification, not live verificatio
 | Performance/observability | UNVERIFIED | No baseline benchmark/metrics endpoint | No throughput/latency claim; optional follow-up if SLO exists. |
 | Exact reference-bot backend parity | UNVERIFIED | Only normal user-visible screenshots/history are available | Private logic/unobserved actions remain UNKNOWN. |
 | Customer/admin CSV and XLSX order export | IMPLEMENTED; offline regression passed | `shop.main` customer command and authenticated `admin_web.py` export route; filters, owner boundaries, created_at migration, typed workbook and revenue summary | Full suite reads generated workbook, filters, enforces auth/ownership and covers formula safety. No secret/delivery columns exported. |
-| CanBoSo balance API | IMPLEMENTED adapter; not runtime-wired | `supplier.parse_balance` and `fetch_balance` validate 2.3.0 schema; no admin display/monitor | Fixture contract tests; no live API call. |
+| CanBoSo balance API | IMPLEMENTED; owner-triggered, not live-verified | `supplier.parse_balance` and `fetch_balance` validate Buyer API 2.3.0; Admin can read the configured buyer key on request or record manual balance, set a threshold, and see/send a low-balance owner alert | Fake HTTP and Telegram transports; HitMeow wallet linkage and live read remain unverified. |
+| Profit reporting | PARTIAL / MOCK_TESTED | Admin groups paid revenue and supplier-confirmed charges per order, UTC day/month and product; only same-currency pairs produce gross contribution | Stars XTR is not silently converted; payment fees and warranty costs are not separately sourced; net profit unavailable. |
 | CanBoSo catalog and product-type parity | PARTIAL | Current parser/quote path is VND-focused, does not retain purchaseRequirements; automatic purchase accepts account only. | `API_PARITY.md`; slot/upgrade purchase and USD paths remain unsupported. |
 | Internal inventory import formats/lifecycle | MOCK_ONLY (source slice expanded) | Encrypted atomic MOCK inventory supports TXT/CSV/XLSX import, duplicate protection, batches, expiration, sold/delivered and reserved states, manual available-code revocation, audit, automatic allocation and admin upload | `test_internal_inventory.py`, `test_admin_web.py`; no real fulfillment. Reservation expiry is intentionally not automatic after payment. |
 | Self-service reseller lifecycle | MOCK_ONLY, source implementation added | Application/approval, profile-owned one-time key, scopes, 90-day expiry, rotation/revocation, use audit, Telegram commands and admin approval/suspension | `test_reseller.py`, `test_care.py`, `test_telegram_admin.py`, `test_admin_web.py`; public production payment/API remain out of scope. |

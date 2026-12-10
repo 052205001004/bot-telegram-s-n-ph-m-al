@@ -24,15 +24,15 @@ The current published schema contains no warranty or replacement operation. Slot
 | Step | Current status | Evidence / limitation |
 |---|---|---|
 | HitMeow API contract | **PUBLIC CONTRACT VERIFIED; ACCOUNT LINK UNVERIFIED** | Screenshot points to CanBoSo Swagger; public Buyer API 2.3.0 includes products, balance, orders and purchase. No credential was used. |
-| Product synchronization | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Existing CanBoSo catalog adapter/snapshot path exists. Authenticated supplier synchronization was not run. |
+| Product synchronization | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED; PARTIAL TYPES** | Existing CanBoSo adapter/snapshot supports VND catalog sync. The parser does not retain promotions or `purchaseRequirements`; automated checkout remains account-only. No authenticated synchronization was run. |
 | Stock synchronization | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Public product schema supplies availability; cached snapshot freshness applies. No live stock was checked. |
-| Pricing | **SOURCE PRESENT; V9.4 TEST PENDING** | Existing markup rules exist. Final acceptance must verify 13% default and owner SKU/category overrides, including rounding. |
-| Customer payment | **MOCK TESTED; LIVE UNVERIFIED** | Existing Stars confirmation gates fulfillment. No customer charge was taken. |
-| Supplier balance | **PUBLIC CONTRACT VERIFIED; ACCOUNT BALANCE UNVERIFIED** | API documents buyer balance; implementation must identify key/account scope and represent unknown/stale separately from zero. No balance request was sent. |
-| Supplier purchase | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Existing purchase adapter supports idempotency and ambiguous-result review. No supplier POST was sent. |
+| Pricing | **MOCK TESTED; LIVE UNVERIFIED** | Default is 1,300 basis points, rounded only to an integer VND amount. SKU/category/kind/shop rule precedence remains available. No sales were made. |
+| Customer payment | **MOCK TESTED; LIVE UNVERIFIED** | Stars payment confirmation gates fulfillment. A fresh sufficient supplier-balance observation is required at quote and pre-checkout. No customer charge was taken. |
+| Supplier balance | **PUBLIC CONTRACT + MOCK TESTED; ACCOUNT LINK UNVERIFIED** | Admin can request a read of the configured CanBoSo buyer key or enter an owner-verified manual observation, set a threshold, and see low-balance status. Missing, stale, mismatched-currency and insufficient balances are distinct. An owner-only alert is queued by the background loop and tested with a fake send callback. No authenticated request or live Telegram message was sent. |
+| Supplier purchase | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Supplier purchase remains after verified payment with the BWD order idempotency key; ambiguous results are not retried. Actual charge/balance evidence is recorded separately; pending charges are promoted only after exact order lookup confirms `completed`. Fresh confirmed insufficient balance creates a balance-only hold that an authenticated owner can resume after a fresh sufficient observation. No supplier POST was sent. |
 | Product delivery | **MOCK TESTED; LIVE UNVERIFIED** | Existing successful-response path queues encrypted delivery; no real supplier payload or Telegram delivery was exercised. |
-| Order tracking | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Public order lookup exists. A timeout without a saved supplier order code still requires manual review. |
-| Profit reporting | **PARTIAL; V9.4 TEST PENDING** | Quote/catalog cost is an estimate, not confirmed supplier spend. Net profit requires comparable currencies and recorded payment/support costs. |
+| Order tracking | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Public order lookup matches the saved supplier order code and quantity. It does not return delivery credentials; a timeout without a saved supplier order code remains for owner review. |
+| Profit reporting | **MOCK TESTED; LIVE UNVERIFIED; NET UNAVAILABLE** | Dashboard shows per-order/day/month/product revenue and supplier charges. Gross is calculated only for complete same-currency order pairs; XTR is not silently converted to VND/USD. Payment fees and warranty costs are not separately recorded, so net profit remains unavailable. Catalog quote cost is not treated as actual supplier spend. |
 | Owner support | **SOURCE PRESENT; OWNER CONTROL RETAINED** | V9.2 direct support and warranty review stay owner-managed. Supplier warranty automation is not documented. |
 | Refund management | **MOCK TESTED; OWNER APPROVAL REQUIRED** | V9.2 ordinary refunds require an explicit owner/admin decision; a customer request does not trigger a refund. No real refund was issued. |
 
@@ -41,12 +41,12 @@ The current published schema contains no warranty or replacement operation. Slot
 1. The supplier must confirm through its normal account channel that the buyer key and returned balance belong to the intended HitMeow reseller account. Do not infer this from the shared API hostname.
 2. An owner must configure the correct credential through the existing secret-management procedure; source code and reports must not contain the value.
 3. A separately authorized live verification is needed for product/stock refresh, supplier purchase, order response/delivery, balance deduction and reconciliation. This report does not authorize it.
-4. Supplier warranty/replacement behavior and live payment fees are not available in the public contract reviewed here. Report net profit as unavailable until relevant costs are recorded.
+4. Supplier warranty/replacement behavior and live payment fees are not available in the public contract reviewed here. Product promotions, `purchaseRequirements`, USD pricing, slot and upgrade account purchases are not supported by the current automatic checkout path. Report net profit as unavailable until relevant costs are recorded.
 
 ## Evidence classification
 
 - **Public contract verified:** public Swagger/OpenAPI fields and routes; no authenticated access.
-- **Mock tested:** deterministic local test fixtures and fake transports; not provider behavior.
+- **Mock tested:** deterministic local test fixtures and fake transports; not provider behavior. Full offline regression passed **354/354 tests**.
 - **Live verified:** none for HitMeow account authentication, balance, purchase, delivery, refund or customer payment.
 
 Supplier reference: [CanBoSo Buyer API Swagger](https://canboso.com/api/swagger/).

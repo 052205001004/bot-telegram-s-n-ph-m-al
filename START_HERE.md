@@ -1,5 +1,9 @@
 # BWD Auto Shop — hướng dẫn bắt đầu
 
+V9.4 is the active continuation. The core source now has a fresh supplier-balance gate before payment, owner balance controls/alerts, confirmed charge reconciliation, exact 13% default markup, and currency-safe profit reporting. This remains mock/contract tested; the buyer key's link to the HitMeow wallet and all live behavior are unverified. Automatic checkout is VND/account only. The full offline suite passes **354/354**; final remote shipping verification is pending. See [CORE_RESELLER_WORKFLOW_READY.md](reports/v9/CORE_RESELLER_WORKFLOW_READY.md) and [V9.4_PLAN.md](reports/v9/V9.4_PLAN.md).
+
+Before any authorized live checkout, the owner must confirm the supplier account/key relationship directly with HitMeow, then use the Admin supplier-balance panel to refresh the configured buyer key or enter a manual observation and set a threshold. Checkout requires a fresh sufficient observation. The UI identifies the balance as belonging to the configured CanBoSo buyer key until HitMeow linkage is verified.
+
 V9.2 is complete and pushed to `main`; the final fetched `origin/main` matches. Ordinary refunds require an owner/admin decision; the existing Stars adapter and reconciliation remain in place. The separate typed internal-credit ledger is never usable for digital-goods checkout; owner-configured support, Telegram/Web Admin workflows and wallet XLSX export are connected. **324/324** offline tests pass. See [GOAL.md](GOAL.md), [TASKS.md](TASKS.md) and `reports/v9/V9.2_PLAN.md`.
 
 ## V9.2 operations
