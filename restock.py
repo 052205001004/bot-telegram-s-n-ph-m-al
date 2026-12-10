@@ -2,6 +2,7 @@
 
 from contextlib import closing
 
+from bot_locale import tr
 from shop import Shop
 from schema import migrate, statements
 
@@ -87,7 +88,8 @@ class Restock:
             db.execute(self.sql("UPDATE restock_inbox SET send_state='SENDING' WHERE owner=? AND event=?"),
                        (job["owner"], job["id"]))
         try:
-            send("sendMessage", chat_id=job["owner"], text=self.format_event(job))
+            locale = self.shop.languages.get(job["owner"])
+            send("sendMessage", chat_id=job["owner"], text=self.format_event(job, locale))
         except OSError:
             result = "NEEDS_REVIEW"
         else:
@@ -97,13 +99,9 @@ class Restock:
                        (result, job["owner"], job["id"]))
         return result == "SENT"
 
-    def format_event(self, event):
+    def format_event(self, event, locale="vi"):
         retail = self.shop.pricing.resolve(event["cost"], f"mock:{event['product']}", None)
-        return (
-            f"#{event['id']} · {event['name'][:120]}\n"
-            f"Thêm {event['added']} · Còn {event['stock']} · {retail:,} đ\n"
-            f"{event['occurred_at']} UTC · /buy {event['product']} 1"
-        )
+        return render_event(event, retail, f"/buy {event['product']} 1", locale)
 
     def unread(self, owner: int):
         with closing(self.shop.connect()) as db:
@@ -118,24 +116,36 @@ class Restock:
             ).rowcount == 1
 
 
-def restock_reply(restock: Restock, owner: int, args: list[str]) -> str | None:
+def render_event(event, retail, action, locale):
+    summary = tr(locale, f"Thêm {event['added']} · Còn {event['stock']} · {retail:,} đ",
+                 f"Added {event['added']} · Stock {event['stock']} · {retail:,} VND")
+    return f"#{event['id']} · {event['name'][:120]}\n{summary}\n{event['occurred_at']} UTC · {action}"
+
+
+def restock_reply(restock: Restock, owner: int, args: list[str], *, locale="vi") -> str | None:
     match args:
         case ["Thông", "báo"] | ["/notifications"]:
             events = restock.unread(owner)
             if not events:
-                return ("Chưa có thông báo nhập hàng mới. Dùng /subscribe <mã sản phẩm> "
-                        "để theo dõi hoặc /unsubscribe <mã sản phẩm> để ngừng theo dõi.")
-            messages = [restock.format_event(event) for event in events]
-            return "\n\n".join(messages) + "\n\nĐánh dấu đã đọc: /notification_read <mã>"
+                return tr(
+                    locale,
+                    "Chưa có thông báo nhập hàng mới. Dùng /subscribe <mã sản phẩm> "
+                    "để theo dõi hoặc /unsubscribe <mã sản phẩm> để ngừng theo dõi.",
+                    "No new restock notifications. Use /subscribe <product ID> to follow a product "
+                    "or /unsubscribe <product ID> to stop.",
+                )
+            messages = [restock.format_event(event, locale) for event in events]
+            read_hint = tr(locale, "Đánh dấu đã đọc: /notification_read <mã>", "Mark as read: /notification_read <ID>")
+            return "\n\n".join([*messages, read_hint])
         case ["/subscribe", product]:
             restock.subscribe(owner, int(product))
-            return "Đã theo dõi thông báo nhập hàng của sản phẩm."
+            return tr(locale, "Đã theo dõi thông báo nhập hàng của sản phẩm.", "Restock notifications enabled for this product.")
         case ["/unsubscribe", product]:
             restock.unsubscribe(owner, int(product))
-            return "Đã ngừng theo dõi thông báo nhập hàng của sản phẩm."
+            return tr(locale, "Đã ngừng theo dõi thông báo nhập hàng của sản phẩm.", "Restock notifications disabled for this product.")
         case ["/notification_read", event]:
             if restock.acknowledge(owner, int(event)):
-                return "Đã đánh dấu thông báo là đã đọc."
-            return "Không tìm thấy thông báo của bạn."
+                return tr(locale, "Đã đánh dấu thông báo là đã đọc.", "Notification marked as read.")
+            return tr(locale, "Không tìm thấy thông báo của bạn.", "Your notification could not be found.")
         case _:
             return None

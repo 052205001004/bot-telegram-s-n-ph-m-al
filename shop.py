@@ -6,6 +6,7 @@ from math import ceil
 from uuid import uuid4
 
 from schema import migrate, statements
+from bot_locale import CustomerLanguages, tr
 from pricing import Pricing
 
 
@@ -36,6 +37,7 @@ class Shop:
                 );
             """)),))
         self.pricing = Pricing(self)
+        self.languages = CustomerLanguages(self)
 
     def mock_price(self, item, db=None):
         return self.pricing.resolve(item["cost"], f"mock:{item['id']}", None, db)
@@ -151,6 +153,7 @@ def main():
     from order_export import export_orders, telegram_csv
     from catalog_ui import catalog_request, category_help
     from supplier import render_catalog
+    from bot_locale import command_args, customer_error, customer_invoice, language_reply, main_keyboard
 
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST", "LIVE_PURCHASE"):
@@ -288,94 +291,120 @@ def main():
                         continue
                 message = update.get("message", {})
                 chat = message.get("chat", {})
-                if chat.get("type") != "private" or not message.get("text"):
+                owner = message.get("from", {}).get("id")
+                if chat.get("type") != "private" or type(owner) is not int or chat.get("id") != owner:
                     continue
-                owner = message["from"]["id"]
-                args = message["text"].split()
+                args = command_args(message.get("text", ""))
+                if not args:
+                    continue
+                locale = shop.languages.get(owner)
+                has_notifications = restock is not None
+                selection = language_reply(shop.languages, owner, args, locale,
+                                           notifications=has_notifications)
+                if selection is not None:
+                    answer, menu = selection
+                    call("sendMessage", chat_id=owner, text=answer, reply_markup=menu)
+                    continue
                 try:
                     if args == ["/orders_export"]:
                         call("sendDocument", chat_id=owner, document=export_orders(shop, owner, mode))
                         continue
                     elif len(args) == 2 and args[0] == "/confirm_cart":
                         if mode == "LIVE_READ_ONLY":
-                            answer = "Giao dịch đang khóa."
+                            answer = tr(locale, "Giao dịch đang khóa.", "Purchases are disabled.")
                         else:
                             product = int(args[1])
                             quantity = cart.quantity(owner, product)
                             if sandbox:
-                                call("sendInvoice", **sandbox.create_invoice(owner, product, quantity))
+                                invoice = sandbox.create_invoice(owner, product, quantity)
+                                call("sendInvoice", **customer_invoice(invoice, locale))
                                 continue
-                            answer = mock_reply(shop, owner, ["/buy", str(product), str(quantity)], mode)
+                            answer = mock_reply(shop, owner, ["/buy", str(product), str(quantity)], mode, locale)
                     elif args and args[0] in admin.commands:
                         answer = admin.reply(owner, args)
                     elif mode == "LIVE_READ_ONLY" and args and args[0] in ("/buy", "/pay"):
-                        answer = "Giao dịch đang khóa. Bạn có thể xem danh mục."
+                        answer = tr(locale, "Giao dịch đang khóa. Bạn có thể xem danh mục.",
+                                    "Purchases are disabled. You can browse the catalog.")
                     elif args == ["/categories"]:
-                        answer = category_help()
+                        answer = category_help(locale)
                     elif (navigation := catalog_request(args)) is not None:
                         page, query, kind = navigation
                         if live_catalog is not None:
                             answer = live_catalog.show(None, price, page, query,
-                                                       checkout=live_sales, kind=kind)
+                                                       checkout=live_sales, kind=kind, locale=locale)
                         else:
                             products = [
                                 (f"{row['id']}. {row['name']}", shop.mock_price(row), row["stock"])
                                 for row in shop.catalog() if kind in (None, "account")
                             ]
-                            answer = render_catalog(products, lambda value: value, page, query)
-                            answer = answer.replace(
-                                "Danh mục chỉ xem.", "Xem /product <mã> hoặc đặt /buy <mã> <số lượng>."
+                            answer = render_catalog(
+                                products, lambda value: value, page, query, locale=locale, action=tr(
+                                    locale, "Xem /product <mã> hoặc đặt /buy <mã> <số lượng>.",
+                                    "Use /product <ID> to view or /buy <ID> <quantity> to order.",
+                                ),
                             )
-                        answer += "\nXem nhóm bằng /categories."
+                        answer += tr(locale, "\nXem nhóm bằng /categories.", "\nBrowse categories with /categories.")
                     else:
                         if args == ["/start"]:
                             care.register(owner)
-                        answer = wallet_reply(shop, owner, args, mode)
+                        answer = wallet_reply(shop, owner, args, mode, locale=locale)
                         if answer is None:
-                            answer = cart.reply(owner, args, checkout=mode != "LIVE_READ_ONLY")
+                            answer = cart.reply(owner, args, checkout=mode != "LIVE_READ_ONLY", locale=locale)
                         if answer is None:
-                            answer = customer_reply(care, owner, args)
+                            answer = customer_reply(care, owner, args, locale=locale)
                         if answer is None and restock is not None:
-                            answer = restock_reply(restock, owner, args)
+                            answer = restock_reply(restock, owner, args, locale=locale)
                         if answer is None:
-                            answer = mock_reply(shop, owner, args, mode)
+                            answer = mock_reply(shop, owner, args, mode, locale)
                 except (ValueError, CatalogError) as error:
-                    answer = str(error)
+                    answer = str(error) if args[0] in admin.commands else customer_error(error, locale)
                 call(
-                    "sendMessage", chat_id=chat["id"], text=answer,
-                    reply_markup={"keyboard": [
-                        [{"text": "Danh mục"}, {"text": "Đơn của tôi"}],
-                        [{"text": "Hỗ trợ"}, {"text": "Bảo hành"}, {"text": "Giỏ hàng"}],
-                        [{"text": "Tài khoản"}, {"text": "Ví"}, {"text": "API"}] + ([{"text": "Thông báo"}] if restock else [])
-                    ],
-                                  "resize_keyboard": True}
+                    "sendMessage", chat_id=owner, text=answer,
+                    reply_markup=main_keyboard(locale, notifications=has_notifications),
                 )
 
 
-def mock_reply(shop, owner, args, mode):
+def mock_reply(shop, owner, args, mode, locale="vi"):
     match args:
         case ["/catalog"] | ["Danh", "mục"]:
+            stock = tr(locale, "còn", "in stock")
             answer = "\n".join(
-                f'{p["id"]}. {p["name"]} · {shop.mock_price(p):,} đ · còn {p["stock"]}'
+                f'{p["id"]}. {p["name"]} · {shop.mock_price(p):,} đ · {stock} {p["stock"]}'
                 for p in shop.catalog()
-            ) + "\nĐặt thử bằng /buy <mã> <số lượng>"
+            ) + tr(locale, "\nĐặt thử bằng /buy <mã> <số lượng>", "\nOrder with /buy <ID> <quantity>.")
         case ["/buy", product, qty]:
             order, total = shop.checkout(owner, int(product), int(qty))
-            answer = f"Đơn thử {total:,} đ\nXác nhận giả lập bằng /pay {order}"
+            answer = tr(locale, f"Đơn thử {total:,} đ\nXác nhận giả lập bằng /pay {order}",
+                        f"Test order {total:,} VND\nConfirm the simulated payment with /pay {order}")
         case ["/pay", order]:
             answer = shop.pay_mock(owner, order)
+            if locale == "en" and answer.startswith("Mã mô phỏng "):
+                answer = "Test code " + answer.removeprefix("Mã mô phỏng ")
         case ["/orders", *_] | ["Đơn", "của", "tôi"]:
             if args[0] == "/orders" and len(args) > 2:
                 raise ValueError("Dùng /orders <trang>.")
             page = int(args[1]) if args[0] == "/orders" and len(args) == 2 else 1
+            currency = tr(locale, "đ", "VND")
             answer = "\n".join(
-                f'{o["id"]} · {o["total"]:,} đ · ' +
-                ("Đã giao thử" if o["delivery"] else "Chờ xác nhận")
+                f'{o["id"]} · {o["total"]:,} {currency} · ' +
+                (tr(locale, "Đã giao thử", "Test delivery complete") if o["delivery"]
+                 else tr(locale, "Chờ xác nhận", "Awaiting confirmation"))
                 for o in shop.orders(owner, page)
-            ) or "Không có đơn hàng ở trang này."
-            answer += f"\nTrang {page} · /orders {page + 1} · /orders_export"
+            ) or tr(locale, "Không có đơn hàng ở trang này.", "There are no orders on this page.")
+            answer += f"\n{tr(locale, 'Trang', 'Page')} {page} · /orders {page + 1}"
+            if mode != "LIVE_READ_ONLY":
+                answer += " · /orders_export"
         case _:
-            answer = ("BWD Auto Shop · Chế độ chỉ xem" if mode == "LIVE_READ_ONLY" else "BWD Auto Shop · Cửa hàng thử nghiệm") + "\nChọn Danh mục để bắt đầu."
+            labels = {
+                "LIVE_READ_ONLY": ("Chế độ chỉ xem", "Read-only mode"),
+                "STARS_TEST": ("Thử nghiệm Stars", "Stars test shop"),
+                "MOCK": ("Cửa hàng thử nghiệm", "Test shop"),
+            }
+            heading = tr(locale, *labels[mode]) if mode in labels else ""
+            shop_name = f"BWD Auto Shop · {heading}" if heading else "BWD Auto Shop"
+            answer = f"{shop_name}\n" + tr(
+                locale, "Chọn Danh mục để bắt đầu.", "Choose Catalog to get started.",
+            )
     return answer
 
 

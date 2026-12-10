@@ -1,5 +1,6 @@
 from contextlib import closing
 from schema import migrate, statements
+from bot_locale import tr
 
 
 class CustomerCare:
@@ -70,30 +71,44 @@ class CustomerCare:
             ).fetchall()
 
 
-def customer_reply(care, owner, args):
+def customer_reply(care, owner, args, *, locale="vi"):
     match args:
         case ["API"] | ["/api"]:
-            return ("API đại lý BWD · Liên hệ qua /support để yêu cầu cấp khóa.\n"
-                    "Hợp đồng API: https://github.com/052205001004/bot-telegram-s-n-ph-m-al/blob/main/docs/reseller-openapi.yaml")
+            return tr(
+                locale, "API đại lý BWD · Liên hệ qua /support để yêu cầu cấp khóa.\nHợp đồng API",
+                "BWD reseller API · Request an API key with /support.\nAPI contract",
+            ) + ": https://github.com/052205001004/bot-telegram-s-n-ph-m-al/blob/main/docs/reseller-openapi.yaml"
         case ["/account"] | ["Tài", "khoản"]:
             joined = care.register(owner)
             with closing(care.shop.connect()) as db:
                 count = db.execute("SELECT COUNT(*) FROM orders WHERE owner=?", (owner,)).fetchone()[0]
-            return (f"Tài khoản BWD #{owner}\nNgày đăng ký (UTC): {joined}\n"
-                    f"Số đơn đã tạo: {count}\nXem /orders hoặc /wallet.")
+            return tr(
+                locale,
+                f"Tài khoản BWD #{owner}\nNgày đăng ký (UTC): {joined}\nSố đơn đã tạo: {count}\nXem /orders hoặc /wallet.",
+                f"BWD account #{owner}\nJoined (UTC): {joined}\nOrders placed: {count}\nSee /orders or /wallet.",
+            )
         case ["Hỗ", "trợ"] | ["/support"]:
-            return "Gửi yêu cầu bằng /support <mô tả>. Xem trạng thái bằng /tickets."
+            return tr(locale, "Gửi yêu cầu bằng /support <mô tả>. Xem trạng thái bằng /tickets.",
+                      "Open a ticket with /support <description>. Check its status with /tickets.")
         case ["/support", *words]:
-            return f"Yêu cầu hỗ trợ #{care.create(owner, ' '.join(words))} đang mở."
+            ticket = care.create(owner, " ".join(words))
+            return tr(locale, f"Yêu cầu hỗ trợ #{ticket} đang mở.", f"Support ticket #{ticket} is open.")
         case ["Bảo", "hành"] | ["/warranty"]:
-            return "Lấy mã đơn đã giao từ /orders rồi dùng /warranty <mã đơn> <mô tả>."
+            return tr(locale, "Lấy mã đơn đã giao từ /orders rồi dùng /warranty <mã đơn> <mô tả>.",
+                      "Find a delivered order in /orders, then use /warranty <order ID> <description>.")
         case ["/warranty", order, *words]:
-            return f"Yêu cầu bảo hành #{care.create(owner, ' '.join(words), order)} đang mở."
+            ticket = care.create(owner, " ".join(words), order)
+            return tr(locale, f"Yêu cầu bảo hành #{ticket} đang mở.", f"Warranty ticket #{ticket} is open.")
         case ["/tickets"]:
+            labels = {
+                "warranty": tr(locale, "Bảo hành", "Warranty"),
+                "support": tr(locale, "Hỗ trợ", "Support"),
+                "OPEN": tr(locale, "Đang mở", "Open"),
+                "CLOSED": tr(locale, "Đã đóng", "Closed"),
+            }
             return "\n".join(
-                f"#{t['id']} · {'Bảo hành' if t['order_id'] else 'Hỗ trợ'} · "
-                + ("Đang mở" if t["status"] == "OPEN" else "Đã đóng")
+                f"#{t['id']} · {labels['warranty' if t['order_id'] else 'support']} · {labels[t['status']]}"
                 for t in care.list(owner)
-            ) or "Bạn chưa gửi yêu cầu nào."
+            ) or tr(locale, "Bạn chưa gửi yêu cầu nào.", "You have not opened any tickets.")
         case _:
             return None

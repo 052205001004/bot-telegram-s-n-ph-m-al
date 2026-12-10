@@ -7,6 +7,9 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, build_opener
 
 
+from bot_locale import tr
+
+
 class CatalogError(Exception):
     pass
 
@@ -72,16 +75,20 @@ def fetch_catalog(key):
     return [(p.name, p.cost, p.stock) for p in fetch_products(key)]
 
 
-def render_catalog(products, price, page=1, query=""):
+def render_catalog(products, price, page=1, query="", *, locale="vi", action=None):
     filtered = [item for item in products if query.casefold() in item[0].casefold()]
     pages = max(1, (len(filtered) + 7) // 8)
     if not 1 <= page <= pages:
-        return f"Chọn trang từ 1 đến {pages}."
-    lines = [f"Danh mục BWD · Trang {page}/{pages}"]
+        return tr(locale, f"Chọn trang từ 1 đến {pages}.", f"Choose a page from 1 to {pages}.")
+    lines = [tr(locale, f"Danh mục BWD · Trang {page}/{pages}", f"BWD catalog · Page {page}/{pages}")]
+    currency = tr(locale, "đ", "VND")
+    stock_label = tr(locale, "Tồn kho", "Stock")
     for name, cost, stock in filtered[(page - 1) * 8:page * 8]:
-        stock_text = "Chưa rõ" if stock is None else str(stock)
-        lines.append(f"{name[:160]} · {price(cost):,} đ · Tồn kho {stock_text}")
+        stock_text = tr(locale, "Chưa rõ", "Unknown") if stock is None else str(stock)
+        lines.append(f"{name[:160]} · {price(cost):,} {currency} · {stock_label} {stock_text}")
     if not filtered:
-        lines.append("Không tìm thấy sản phẩm.")
-    lines.append("Dùng /catalog <trang> hoặc /search <tên>. Danh mục chỉ xem.")
+        lines.append(tr(locale, "Không tìm thấy sản phẩm.", "No products found."))
+    navigation = tr(locale, "Dùng /catalog <trang> hoặc /search <tên>.", "Use /catalog <page> or /search <name>.")
+    action = action or tr(locale, "Danh mục chỉ xem.", "This catalog is read-only.")
+    lines.append(f"{navigation} {action}")
     return "\n".join(lines)

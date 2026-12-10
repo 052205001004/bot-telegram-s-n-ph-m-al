@@ -1,0 +1,194 @@
+import io
+import json
+import os
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from catalog_snapshot import CatalogSnapshot
+from restock import Restock
+from shop import Shop, main
+from stars_sandbox import StarsSandbox
+from supplier import SupplierProduct
+from supplier_restock import SupplierRestock
+
+
+class PollingFinished(Exception):
+    pass
+
+
+def message(update_id, owner, text, *, private=True):
+    return {
+        "update_id": update_id,
+        "message": {
+            "chat": {"id": owner if private else -100, "type": "private" if private else "group"},
+            "from": {"id": owner},
+            "text": text,
+        },
+    }
+
+
+def poll(db, updates):
+    sent = []
+    batches = iter([updates])
+
+    def telegram(request, **kwargs):
+        method = request.full_url.rsplit("/", 1)[-1]
+        if method == "getUpdates":
+            result = next(batches, None)
+            if result is None:
+                raise PollingFinished
+        else:
+            sent.append((method, json.loads(request.data)))
+            result = {}
+        return io.BytesIO(json.dumps({"ok": True, "result": result}).encode())
+
+    with patch.dict(os.environ, {"SHOP_MODE": "MOCK", "SHOP_DB": str(db), "BOT_TOKEN": "unit-fixture"}, clear=True):
+        with patch("urllib.request.urlopen", side_effect=telegram):
+            try:
+                main()
+            except PollingFinished:
+                pass
+    return sent
+
+
+def labels(reply):
+    return {button["text"] for row in reply["reply_markup"]["keyboard"] for button in row}
+
+
+class CustomerLanguageTests(unittest.TestCase):
+    def test_default_selection_and_language_buttons_after_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "shop.sqlite"
+            replies = [payload for _, payload in poll(db, [
+                message(1, 12, "/start"),
+                message(2, 12, "Ngôn ngữ"),
+                message(3, 12, "English", private=False),
+                message(4, 12, "English"),
+                message(5, 12, "/language fr"),
+                message(6, 13, "/start"),
+            ])]
+            self.assertEqual(len(replies), 5)
+            self.assertIn("Danh mục", labels(replies[0]))
+            self.assertEqual(labels(replies[1]), {"Tiếng Việt", "English", "Menu chính"})
+            self.assertEqual(replies[2]["text"], "English selected.")
+            self.assertIn("Catalog", labels(replies[2]))
+            self.assertEqual(replies[3]["text"], "Use /language vi or /language en.")
+            self.assertIn("Danh mục", labels(replies[4]))
+            self.assertEqual(Shop(db).languages.get(12), "en")
+            self.assertEqual(Shop(db).languages.get(13), "vi")
+
+            replies = [payload for _, payload in poll(db, [
+                message(7, 12, "Danh mục"),
+                message(8, 12, "Language"),
+                message(9, 12, "Main menu"),
+                message(10, 12, "/language vi"),
+                message(11, 12, "Catalog"),
+            ])]
+            self.assertIn("BWD catalog", replies[0]["text"])
+            self.assertEqual(labels(replies[1]), {"Tiếng Việt", "English", "Main menu"})
+            self.assertIn("Choose Catalog", replies[2]["text"])
+            self.assertEqual(replies[3]["text"], "Đã chọn Tiếng Việt.")
+            self.assertIn("Danh mục BWD", replies[4]["text"])
+            self.assertEqual(Shop(db).languages.get(12), "vi")
+
+    def test_customer_screens_and_commands_use_selected_locale(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "shop.sqlite"
+            commands = [
+                ("/language en", "English selected."),
+                ("Catalog", "BWD catalog"),
+                ("/categories", "Product categories"),
+                ("/search absent", "No products found."),
+                ("/product 1", "Estimated price"),
+                ("/cart_set 1 1", "Cart updated."),
+                ("Cart", "Order an item with"),
+                ("Account", "Orders placed: 0"),
+                ("My orders", "There are no orders"),
+                ("Wallet", "No transactions yet."),
+                ("Notifications", "No new restock notifications."),
+                ("Support", "Open a ticket"),
+                ("/support Please help", "Support ticket #1 is open."),
+                ("Warranty", "Find a delivered order"),
+                ("/warranty missing help", "Your delivered order could not be found."),
+                ("/tickets", "#1 · Support · Open"),
+                ("API", "Request an API key"),
+                ("/buy 1 100", "Quantity must be between 1 and 99."),
+                ("/buy 1 1", "Test order 180,000 VND"),
+                ("My orders", "Awaiting confirmation"),
+            ]
+            replies = poll(db, [message(index, 12, command)
+                                for index, (command, _) in enumerate(commands, start=1)])
+            self.assertEqual(len(replies), len(commands))
+            for (method, payload), (_, expected) in zip(replies, commands):
+                with self.subTest(expected=expected):
+                    self.assertEqual(method, "sendMessage")
+                    self.assertIn(expected, payload["text"])
+
+    def test_stars_invoice_and_history_use_selected_locale(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "stars.sqlite")
+            shop.seed()
+            shop.languages.set(12, "en")
+            service = StarsSandbox(shop, b"K" * 32, 20)
+            telegram = Mock()
+
+            self.assertTrue(service.handle(message(1, 12, "/buy 1 2"), telegram))
+            method, = telegram.call_args.args
+            invoice = telegram.call_args.kwargs
+            self.assertEqual(method, "sendInvoice")
+            self.assertEqual(invoice["title"], "BWD order")
+            self.assertEqual(invoice["prices"], [{"label": "Order", "amount": 40}])
+            self.assertEqual(invoice["currency"], "XTR")
+            self.assertTrue(service.handle(message(2, 12, "My orders"), telegram))
+            self.assertIn("40 XTR · Awaiting payment", telegram.call_args.kwargs["text"])
+            self.assertTrue(service.handle(message(3, 13, "Đơn của tôi"), telegram))
+            self.assertIn("Không có đơn Stars", telegram.call_args.kwargs["text"])
+
+    def test_supplier_catalog_keeps_product_names_and_translates_screen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "catalog.sqlite")
+            snapshot = CatalogSnapshot(shop)
+            snapshot.store([SupplierProduct("sku", "Tên gói", 159000, None, "account")], 100)
+            result = snapshot.show(None, None, 1, "", clock=lambda: 101, locale="en")
+            self.assertIn("BWD catalog · Page 1/1", result)
+            self.assertIn("Tên gói · 180,000 VND · Stock Unknown", result)
+            self.assertIn("This catalog is read-only.", result)
+
+
+
+    def test_restock_inbox_and_push_use_current_language(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "shop.sqlite"
+            shop = Shop(db)
+            shop.seed()
+            notifications = Restock(shop)
+            notifications.subscribe(12, 1)
+            with closing(shop.connect()) as connection, connection:
+                connection.execute("UPDATE products SET stock=21 WHERE id=1")
+
+            replies = poll(db, [message(1, 12, "/language en"), message(2, 12, "Notifications")])
+            self.assertIn("Added 1 · Stock 21 · 180,000 VND", replies[1][1]["text"])
+            self.assertIn("/buy 1 1", replies[1][1]["text"])
+            telegram = Mock()
+            self.assertTrue(notifications.deliver_one(telegram))
+            self.assertEqual(telegram.call_args.kwargs["chat_id"], 12)
+            self.assertIn("Added 1 · Stock 21 · 180,000 VND", telegram.call_args.kwargs["text"])
+
+    def test_supplier_restock_push_preserves_read_only_action(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "catalog.sqlite")
+            snapshot = CatalogSnapshot(shop)
+            snapshot.store([SupplierProduct("sku", "Gói số", 159000, 1, "account")], 100)
+            notifications = SupplierRestock(shop, checkout=False)
+            notifications.subscribe(12, 1)
+
+            snapshot.store([SupplierProduct("sku", "Gói số", 159000, 2, "account")], 101)
+            shop.languages.set(12, "en")
+            telegram = Mock()
+            self.assertTrue(notifications.deliver_one(telegram))
+            self.assertEqual(telegram.call_args.kwargs["chat_id"], 12)
+            self.assertIn("Added 1 · Stock 2 · 180,000 VND", telegram.call_args.kwargs["text"])
+            self.assertTrue(telegram.call_args.kwargs["text"].endswith("UTC · /catalog"))

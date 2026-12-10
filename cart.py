@@ -2,6 +2,7 @@
 from contextlib import closing
 from dataclasses import dataclass
 
+from bot_locale import tr
 from schema import migrate
 
 
@@ -62,7 +63,7 @@ class Cart:
             raise ValueError("Sản phẩm không có trong giỏ của bạn.")
         return row[0]
 
-    def reply(self, owner, args, checkout=True):
+    def reply(self, owner, args, checkout=True, *, locale="vi"):
         match args:
             case ["/product", product]:
                 ident = int(product)
@@ -70,13 +71,15 @@ class Cart:
                     raise ValueError("Mã sản phẩm không hợp lệ.")
                 item = self.product(ident)
                 if item is None:
-                    return "Không tìm thấy sản phẩm."
-                stock = item.stock if item.stock is not None else "chưa rõ"
-                return (f"#{ident} · {item.name[:160]}\nGiá tham khảo {item.price:,} đ · Tồn {stock}"
-                        f"\nThêm vào giỏ: /cart_set {ident} 1")
+                    return tr(locale, "Không tìm thấy sản phẩm.", "Product not found.")
+                stock = item.stock if item.stock is not None else tr(locale, "chưa rõ", "unknown")
+                details = tr(locale, f"Giá tham khảo {item.price:,} đ · Tồn {stock}",
+                             f"Estimated price {item.price:,} VND · Stock {stock}")
+                add = tr(locale, "Thêm vào giỏ", "Add to cart")
+                return f"#{ident} · {item.name[:160]}\n{details}\n{add}: /cart_set {ident} 1"
             case ["/cart_set", product, quantity]:
                 self.set(owner, int(product), int(quantity))
-                return "Đã cập nhật giỏ hàng. Xem bằng /cart."
+                return tr(locale, "Đã cập nhật giỏ hàng. Xem bằng /cart.", "Cart updated. View it with /cart.")
             case ["/cart"] | ["Giỏ", "hàng"]:
                 with closing(self.shop.connect()) as db:
                     rows = db.execute(
@@ -84,15 +87,18 @@ class Cart:
                         (self.namespace, owner),
                     ).fetchall()
                 lines = []
+                currency = tr(locale, "đ", "VND")
+                unavailable = tr(locale, "Không còn trong danh mục", "Removed from catalog")
                 for ident, count in rows:
                     item = self.product(ident)
-                    label = item.name[:120] if item else "Không còn trong danh mục"
-                    amount = f" · {item.price * count:,} đ" if item else ""
+                    label = item.name[:120] if item else unavailable
+                    amount = f" · {item.price * count:,} {currency}" if item else ""
                     lines.append(f"#{ident} · {label} × {count}{amount}")
                 if not lines:
-                    return "Giỏ hàng trống."
-                hint = ("\nĐặt từng sản phẩm: /confirm_cart <mã>."
-                        if checkout else "\nDanh mục đang ở chế độ chỉ xem.")
-                return "\n".join(lines) + hint + "\nXóa: /cart_set <mã> 0"
+                    return tr(locale, "Giỏ hàng trống.", "Your cart is empty.")
+                hint = (tr(locale, "Đặt từng sản phẩm: /confirm_cart <mã>.", "Order an item with /confirm_cart <ID>.")
+                        if checkout else tr(locale, "Danh mục đang ở chế độ chỉ xem.", "This catalog is read-only."))
+                remove = tr(locale, "Xóa: /cart_set <mã> 0", "Remove an item with /cart_set <ID> 0")
+                return "\n".join([*lines, hint, remove])
             case _:
                 return None

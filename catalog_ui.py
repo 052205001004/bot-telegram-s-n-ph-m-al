@@ -1,9 +1,12 @@
 """Parse customer catalog navigation shared across catalog sources."""
 
+from bot_locale import tr
+
+
 TYPE_LABELS = {
-    "account": "Tài khoản",
-    "slot": "Gói theo slot",
-    "upgrade_account": "Nâng cấp tài khoản",
+    "account": ("Tài khoản", "Accounts"),
+    "slot": ("Gói theo slot", "Slots"),
+    "upgrade_account": ("Nâng cấp tài khoản", "Account upgrades"),
 }
 
 
@@ -23,7 +26,7 @@ def catalog_request(args):
     raise ValueError("Dùng /catalog <trang>, /search <tên> hoặc /category <nhóm> <trang>.")
 
 
-def category_help():
-    return "Nhóm sản phẩm\n" + "\n".join(
-        f"{label} · /category {kind}" for kind, label in TYPE_LABELS.items()
+def category_help(locale="vi"):
+    return tr(locale, "Nhóm sản phẩm", "Product categories") + "\n" + "\n".join(
+        f"{tr(locale, *labels)} · /category {kind}" for kind, labels in TYPE_LABELS.items()
     )

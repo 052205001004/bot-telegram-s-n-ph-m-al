@@ -2,6 +2,7 @@
 from contextlib import closing
 from time import time
 
+from bot_locale import tr
 from schema import migrate
 from pricing import Pricing
 from supplier import CatalogError, render_catalog
@@ -54,7 +55,7 @@ class CatalogSnapshot:
             ).fetchall()
             return (row[0] if row else None), items
 
-    def show(self, fetch, price, page, query, clock=time, *, checkout=False, kind=None):
+    def show(self, fetch, price, page, query, clock=time, *, checkout=False, kind=None, locale="vi"):
         fetched_at, items = self.read()
         now = clock()
         stale = False
@@ -73,9 +74,11 @@ class CatalogSnapshot:
         products = [(f"{row['id']}. {row['name']}" ,
                      self.pricing.resolve(row["cost"], row["sku"], row["kind"]), row["stock"])
                     for row in items if kind is None or row["kind"] == kind]
-        result = render_catalog(products, lambda retail: retail, page, query)
+        action = None
         if checkout and not stale:
-            result = result.replace("Danh mục chỉ xem.", "Đặt bằng /buy <mã> <số lượng>.")
+            action = tr(locale, "Đặt bằng /buy <mã> <số lượng>.", "Order with /buy <ID> <quantity>.")
+        result = render_catalog(products, lambda retail: retail, page, query, locale=locale, action=action)
         if stale:
-            result = "Đang xem dữ liệu cũ do CanBoSo chưa phản hồi.\n" + result
+            result = tr(locale, "Đang xem dữ liệu cũ do CanBoSo chưa phản hồi.\n",
+                        "Showing an older catalog because CanBoSo has not responded.\n") + result
         return result

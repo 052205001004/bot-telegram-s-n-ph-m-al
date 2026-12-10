@@ -2,7 +2,7 @@
 import re
 from contextlib import closing
 
-from restock import Restock
+from restock import Restock, render_event
 
 
 class SupplierRestock(Restock):
@@ -18,15 +18,11 @@ class SupplierRestock(Restock):
             "WHEN NEW.stock > OLD.stock", "WHEN NEW.active=1 AND NEW.stock > OLD.stock"
         )
 
-    def format_event(self, event):
+    def format_event(self, event, locale="vi"):
         with closing(self.shop.connect()) as db:
             product = db.execute(
                 "SELECT sku, kind FROM canboso_products WHERE id=?", (event["product"],)
             ).fetchone()
         retail = self.shop.pricing.resolve(event["cost"], product["sku"], product["kind"])
         action = f"/buy {event['product']} 1" if self.checkout else "/catalog"
-        return (
-            f"#{event['id']} · {event['name'][:120]}\n"
-            f"Thêm {event['added']} · Còn {event['stock']} · {retail:,} đ\n"
-            f"{event['occurred_at']} UTC · {action}"
-        )
+        return render_event(event, retail, action, locale)

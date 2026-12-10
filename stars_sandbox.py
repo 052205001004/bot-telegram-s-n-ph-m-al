@@ -1,4 +1,5 @@
 """Telegram Stars checkout in the isolated Telegram test environment."""
+from bot_locale import PAYMENT_STATES, command_args, customer_error, customer_invoice, tr
 from purchase import PurchaseResult
 from fulfillment import Fulfillment
 from stars import Stars
@@ -27,8 +28,8 @@ class StarsSandbox:
                 raise ValueError("Sự kiện hoàn tiền không thuộc chat riêng.")
             self.refunds.reconcile_event(chat["id"], refund)
             return True
-        args = message.get("text", "").split()
-        if not args or args[0] not in ("/buy", "/pay", "/orders", "Đơn", "/refund"):
+        args = command_args(message.get("text"))
+        if not args or args[0] not in ("/buy", "/pay", "/orders", "/refund"):
             return False
         chat = message.get("chat", {})
         if chat.get("type") != "private" or chat.get("id") != message.get("from", {}).get("id"):
@@ -46,34 +47,33 @@ class StarsSandbox:
                         answer = str(error)
             call("sendMessage", chat_id=owner, text=answer)
             return True
-        if args[0] == "/orders" or args == ["Đơn", "của", "tôi"]:
-            if args[0] == "/orders" and len(args) > 2:
-                raise ValueError("Dùng /orders <trang>.")
-            page = int(args[1]) if args[0] == "/orders" and len(args) == 2 else 1
-            labels = {
-                "WAITING_PAYMENT": "Chờ thanh toán", "QUEUED": "Đã thanh toán",
-                "READY": "Chờ gửi", "SENDING": "Đang gửi", "SENT": "Đã gửi",
-                "NEEDS_REVIEW": "Chờ đối soát", "REFUND_REQUESTING": "Đang hoàn tiền",
-                "REFUND_REFUNDED": "Đã hoàn tiền", "REFUND_NEEDS_REVIEW": "Chờ đối soát hoàn tiền",
-            }
-            lines = [
-                f"{row['order_id']} · {row['amount']} XTR · {labels[row['state']]}"
-                for row in self.stars.history(owner, page)
-            ]
-            call("sendMessage", chat_id=owner, text=("\n".join(lines) or "Không có đơn Stars ở trang này.") +
-                 f"\nTrang {page} · /orders {page + 1} · /orders_export")
+        locale = self.stars.shop.languages.get(owner)
+        if args[0] == "/orders":
+            try:
+                if len(args) > 2:
+                    raise ValueError("Dùng /orders <trang>.")
+                page = int(args[1]) if len(args) == 2 else 1
+                lines = [
+                    f"{row['order_id']} · {row['amount']} XTR · {tr(locale, *PAYMENT_STATES[row['state']])}"
+                    for row in self.stars.history(owner, page)
+                ]
+                answer = "\n".join(lines) or tr(
+                    locale, "Không có đơn Stars ở trang này.", "There are no Stars orders on this page.",
+                )
+                answer += f"\n{tr(locale, 'Trang', 'Page')} {page} · /orders {page + 1} · /orders_export"
+            except ValueError as error:
+                answer = customer_error(error, locale)
+            call("sendMessage", chat_id=owner, text=answer)
             return True
-        if args[0] == "Đơn":
-            return False
         try:
             if args[0] == "/pay" or len(args) != 3:
                 raise ValueError("Dùng /buy <mã> <số lượng> để tạo hóa đơn Stars.")
             product, quantity = map(int, args[1:])
             invoice = self.create_invoice(owner, product, quantity)
         except ValueError as error:
-            call("sendMessage", chat_id=owner, text=str(error))
+            call("sendMessage", chat_id=owner, text=customer_error(error, locale))
         else:
-            call("sendInvoice", **invoice)
+            call("sendInvoice", **customer_invoice(invoice, locale))
         return True
 
     def payment_update(self, update, call):
