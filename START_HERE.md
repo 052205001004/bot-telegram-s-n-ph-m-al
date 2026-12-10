@@ -50,3 +50,5 @@ Danh mục CanBoSo có ID sản phẩm để dùng với /subscribe. Inbox nhậ
 Dùng `/product <mã>`, `/cart_set <mã> <số lượng>` và `/cart`. `/confirm_cart <mã>` đặt từng sản phẩm bằng số lượng đã lưu và kiểm tra lại tồn kho. LIVE_READ_ONLY chỉ xem. Giỏ mock, sandbox và CanBoSo có vùng dữ liệu riêng.
 
 Đại lý có thể xác nhận đơn mock qua `POST /api/v1/orders/<mã>/mock-confirm` với Bearer key, gửi JSON có `total_vnd` đúng số tiền của đơn. Phản hồi chứa `mock_delivery`. Gọi lại cùng đơn không trừ kho lần nữa. Lệnh này chỉ dùng với API mock.
+
+Dashboard local trong MOCK có mục Sản phẩm giả lập. ID 0 tạo mới; nhập ID hiện có để chỉnh tên, giá vốn và tồn. Tăng tồn tạo thông báo cho khách đã đăng ký. Đơn trước khi chỉnh giá giữ tổng tiền cũ.

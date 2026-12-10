@@ -55,6 +55,15 @@ class AdminTests(unittest.TestCase):
                             response = conn.getresponse()
                             self.assertEqual(response.status, status)
                             response.read()
+                        for token, status in (("wrong", 403), (csrf, 303)):
+                            conn.request("POST", "/products",
+                                         urlencode({"id": 0, "name": "Sản phẩm mẫu", "cost": 20000,
+                                                    "stock": 5, "csrf": token}), headers=auth)
+                            response = conn.getresponse()
+                            self.assertEqual(response.status, status)
+                            response.read()
+                        self.assertEqual(len(shop.catalog()), 2)
+                        self.assertEqual(shop.catalog()[1]["stock"], 5)
                         _, updated = shop.checkout(9, 1, 1)
                         self.assertEqual(updated, 199000)
                         self.assertEqual(shop.orders(9)[1]["total"], 180000)
@@ -93,3 +102,20 @@ class AdminTests(unittest.TestCase):
             self.assertIn("25 XTR", html)
             self.assertIn("Nhà cung cấp: NEEDS_REVIEW", html)
             self.assertNotIn("payment-fixture", html)
+
+    def test_inventory_update_triggers_restock_and_preserves_placed_order_price(self):
+        from product_admin import ProductAdmin
+        from restock import Restock
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "shop.sqlite")
+            shop.seed()
+            order, total = shop.checkout(5, 1, 1)
+            admin = ProductAdmin(shop)
+            feed = Restock(shop)
+            feed.subscribe(5, 1)
+            self.assertEqual(admin.save(1, "Mẫu mới", 299000, 25), 1)
+            self.assertEqual(shop.orders(5)[0]["id"], order)
+            self.assertEqual(shop.orders(5)[0]["total"], total)
+            self.assertEqual(feed.unread(5)[0]["added"], 5)
+            self.assertIsNone(admin.save(99, "Thiếu", 100, 0))

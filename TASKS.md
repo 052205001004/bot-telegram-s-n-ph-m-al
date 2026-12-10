@@ -85,3 +85,5 @@
 - Dashboard hiển thị 50 đơn mới, tách giá trị XTR và VND, cho biết tình trạng mua/giao/hoàn. Không render mã charge hoặc nội dung giao. Chưa có thao tác quản trị nhà cung cấp từ dashboard.
 
 - Migration: bảng khách/ticket, đại lý, schema thông báo và nhật ký update đã chuyển sang runner có phiên bản. Fixture DB cũ xác nhận giữ nguyên đăng ký, inbox và trigger nhập hàng.
+
+- Dashboard local tạo/cập nhật sản phẩm mock có xác thực, CSRF và nhật ký. Tăng kho dùng trigger thông báo hiện có. Ở chế độ live không cho sửa dữ liệu nhà cung cấp qua form này.

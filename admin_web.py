@@ -10,6 +10,8 @@ from urllib.parse import parse_qs
 
 from care import CustomerCare
 from shop import Shop
+from product_admin import ProductAdmin
+from restock import Restock
 
 
 def ticket_rows(shop):
@@ -72,7 +74,24 @@ def order_overview(db):
     return "".join(result)
 
 
-def dashboard(shop, csrf):
+def inventory_section(shop, csrf):
+    products = shop.catalog()[:50]
+    rows = "".join(
+        f"<li>#{p['id']} · {escape(p['name'])} · tồn {p['stock']} · "
+        f"vốn {p['cost']:,} đ · bán {shop.mock_price(p):,} đ</li>"
+        for p in products
+    )
+    return f"""<h2>Sản phẩm giả lập</h2><ul>{rows}</ul>
+<form method="post" action="/products">
+<input type="hidden" name="csrf" value="{csrf}">
+<label>ID (0 để tạo mới) <input name="id" type="number" min="0" value="0" required></label>
+<label>Tên <input name="name" maxlength="120" required></label>
+<label>Giá vốn <input name="cost" type="number" min="0" required></label>
+<label>Tồn kho <input name="stock" type="number" min="0" required></label>
+<button>Lưu sản phẩm</button></form>"""
+
+
+def dashboard(shop, csrf, *, mock_products=False):
     with closing(shop.connect()) as db:
         stats = [
             ("Khách hàng", db.execute("SELECT COUNT(*) FROM customers").fetchone()[0]),
@@ -120,6 +139,7 @@ button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}
 <h2>Đơn hàng gần đây</h2>
 <table><thead><tr><th>Mã đơn</th><th>Sản phẩm</th><th>Số lượng</th><th>Giá trị</th>
 <th>Trạng thái</th></tr></thead><tbody>{order_rows}</tbody></table>
+{inventory_section(shop, csrf) if mock_products else ""}
 <h2>Quy tắc giá</h2>
 <form method="post" action="/pricing">
 <input type="hidden" name="csrf" value="{csrf}">
@@ -133,10 +153,13 @@ button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}
 </main></html>"""
 
 
-def handler_for(shop, password):
+def handler_for(shop, password, *, mode="MOCK"):
     if not password:
         raise ValueError("Cần cấu hình ADMIN_PASSWORD.")
     CustomerCare(shop)
+    products = ProductAdmin(shop) if mode == "MOCK" else None
+    if products is not None:
+        Restock(shop)
     expected = b"Basic " + base64.b64encode(("admin:" + password).encode())
     csrf = secrets.token_urlsafe(32)
 
@@ -165,21 +188,21 @@ def handler_for(shop, password):
         def do_GET(self):
             if self.authorized():
                 if self.path == "/":
-                    self.respond(200, dashboard(shop, csrf))
+                    self.respond(200, dashboard(shop, csrf, mock_products=products is not None))
                 else:
                     self.respond(404)
 
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in ("/tickets/close", "/pricing"):
+            if self.path not in ("/tickets/close", "/pricing", "/products"):
                 self.respond(404)
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 1024:
                     raise ValueError
-                form = parse_qs(self.rfile.read(size).decode(), max_num_fields=4)
+                form = parse_qs(self.rfile.read(size).decode(), max_num_fields=5)
                 token, = form["csrf"]
             except (KeyError, ValueError):
                 self.respond(400)
@@ -188,7 +211,18 @@ def handler_for(shop, password):
                 self.respond(403)
                 return
             try:
-                if self.path == "/pricing":
+                if self.path == "/products":
+                    if products is None:
+                        self.respond(403)
+                        return
+                    identifier, = form["id"]
+                    name, = form["name"]
+                    cost, = form["cost"]
+                    stock, = form["stock"]
+                    if products.save(int(identifier), name, int(cost), int(stock)) is None:
+                        self.respond(404)
+                        return
+                elif self.path == "/pricing":
                     scope, = form["scope"]
                     target, = form["target"]
                     points, = form["points"]

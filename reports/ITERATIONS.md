@@ -28,3 +28,4 @@
 - 2026-12-10 (Asia/Bangkok). Nối đơn đại lý vào xác nhận và giao mock, cập nhật OpenAPI. 54/54 đạt. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Thêm bảng đơn/trạng thái và rà soát các nhóm tiêu chí GOAL.md. 55/55 bài đạt. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Đưa schema cũ vào versioned migration. Kiểm thử nâng cấp và bảo toàn inbox. 56/56 bài đạt. SOURCE_CODE_COMPLETE = FALSE.
+- 2026-12-10 (Asia/Bangkok). Thêm quản lý sản phẩm mock bằng dashboard, kiểm thử HTTP, trigger nhập kho và giữ giá đơn cũ. 57/57 đạt. SOURCE_CODE_COMPLETE = FALSE.
