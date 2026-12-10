@@ -5,6 +5,17 @@ from bot_locale import tr
 
 
 class CustomerCare:
+    WARRANTY_TRANSITIONS = {
+        "OPEN": {"IN_REVIEW", "WAITING_CUSTOMER", "WAITING_SUPPLIER", "REJECTED"},
+        "IN_REVIEW": {"WAITING_CUSTOMER", "WAITING_SUPPLIER", "APPROVED", "REJECTED"},
+        "WAITING_CUSTOMER": {"IN_REVIEW", "WAITING_SUPPLIER", "REJECTED"},
+        "WAITING_SUPPLIER": {"IN_REVIEW", "APPROVED", "REJECTED"},
+        "APPROVED": {"REPLACEMENT_PENDING", "REFUND_PENDING", "RESOLVED", "CLOSED"},
+        "REPLACEMENT_PENDING": {"IN_REVIEW", "RESOLVED", "CLOSED"},
+        "REFUND_PENDING": {"IN_REVIEW", "RESOLVED", "CLOSED"},
+        "REJECTED": {"OPEN"}, "RESOLVED": {"OPEN"}, "CLOSED": {"OPEN"},
+    }
+
     def __init__(self, shop):
         self.shop = shop
         migrate(shop.path, "customer_care", (tuple(statements("""
@@ -38,6 +49,53 @@ class CustomerCare:
                     request_hash TEXT NOT NULL CHECK(length(request_hash)=64),
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY(ticket_id,request_hash)
+                )""",
+            ), (
+                """CREATE TABLE IF NOT EXISTS warranty_cases (
+                    ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
+                    owner INTEGER NOT NULL REFERENCES customers(id),
+                    order_id TEXT NOT NULL REFERENCES orders(id),
+                    status TEXT NOT NULL CHECK(status IN ('OPEN','IN_REVIEW','WAITING_CUSTOMER','WAITING_SUPPLIER','APPROVED','REJECTED','REPLACEMENT_PENDING','REFUND_PENDING','RESOLVED','CLOSED')),
+                    eligibility TEXT NOT NULL CHECK(eligibility IN ('UNKNOWN','ELIGIBLE','EXPIRED')) DEFAULT 'UNKNOWN',
+                    expires_at TEXT,
+                    assigned_admin INTEGER,
+                    supplier_reference TEXT,
+                    resolution TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )""",
+                """INSERT OR IGNORE INTO warranty_cases(ticket_id,owner,order_id,status)
+                   SELECT id,owner,order_id,status FROM tickets WHERE order_id IS NOT NULL""",
+                """CREATE TABLE IF NOT EXISTS warranty_events (
+                    id INTEGER PRIMARY KEY,
+                    ticket_id INTEGER NOT NULL REFERENCES warranty_cases(ticket_id) ON DELETE CASCADE,
+                    actor INTEGER NOT NULL,
+                    event TEXT NOT NULL,
+                    old_state TEXT,
+                    new_state TEXT,
+                    reason TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )""",
+                """CREATE TABLE IF NOT EXISTS warranty_notifications (
+                    id INTEGER PRIMARY KEY,
+                    ticket_id INTEGER NOT NULL REFERENCES warranty_cases(ticket_id) ON DELETE CASCADE,
+                    owner INTEGER NOT NULL,
+                    text TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('PENDING','SENDING','SENT','NEEDS_REVIEW')) DEFAULT 'PENDING',
+                    sending_at TEXT,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )""",
+                "CREATE INDEX IF NOT EXISTS warranty_events_ticket ON warranty_events(ticket_id,id)",
+                "CREATE INDEX IF NOT EXISTS warranty_notifications_state ON warranty_notifications(state,id)",
+            ), (
+                """CREATE TABLE IF NOT EXISTS warranty_notification_reviews (
+                    id INTEGER PRIMARY KEY,
+                    notification_id INTEGER NOT NULL REFERENCES warranty_notifications(id),
+                    actor INTEGER NOT NULL,
+                    decision TEXT NOT NULL CHECK(decision IN ('confirm_sent','retry')),
+                    evidence TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )""",
             )))
 
@@ -112,10 +170,25 @@ class CustomerCare:
                             )
                         """, (existing["id"], body, existing["id"], body))
                     return existing["id"]
-            return db.execute(
+            ticket = db.execute(
                 "INSERT INTO tickets(owner, order_id, body) VALUES (?, ?, ?)",
                 (owner, order_id, body)
             ).lastrowid
+            if order_id is not None:
+                self._create_warranty_case(db, ticket, owner, order_id)
+            return ticket
+
+    @staticmethod
+    def _create_warranty_case(db, ticket, owner, order_id):
+        inserted = db.execute(
+            "INSERT OR IGNORE INTO warranty_cases(ticket_id,owner,order_id,status) "
+            "VALUES (?,?,?,'OPEN')", (ticket, owner, order_id),
+        ).rowcount
+        if inserted:
+            db.execute(
+                "INSERT INTO warranty_events(ticket_id,actor,event,new_state,reason) "
+                "VALUES (?,?,'CREATED','OPEN','Customer warranty request')", (ticket, owner),
+            )
 
     def create_slot_email_change(self, owner, order_id, email, *, locale="vi"):
         email = email.strip() if isinstance(email, str) else ""
@@ -155,6 +228,7 @@ class CustomerCare:
                     "INSERT INTO tickets(owner,order_id,body) VALUES (?,?,?)",
                     (owner, order_id, body),
                 ).lastrowid
+                self._create_warranty_case(db, ticket, owner, order_id)
                 db.execute(
                     "INSERT INTO warranty_slot_email_requests(ticket_id,request_hash) VALUES (?,?)",
                     (ticket, request_hash),
@@ -175,6 +249,205 @@ class CustomerCare:
             )
             return ticket
 
+    def warranty_case(self, owner, ticket):
+        with closing(self.shop.connect()) as db:
+            return db.execute(
+                "SELECT ticket_id,owner,order_id,status,eligibility,expires_at,assigned_admin,"
+                "supplier_reference,resolution,created_at,changed_at FROM warranty_cases "
+                "WHERE owner=? AND ticket_id=?", (owner, ticket),
+            ).fetchone()
+
+    def transition_warranty(self, ticket, new_state, actor, reason, *, locale="vi"):
+        if (not isinstance(new_state, str) or not isinstance(reason, str)
+                or not 1 <= len(reason.strip()) <= 300 or type(actor) is not int):
+            raise ValueError("Trạng thái hoặc lý do cập nhật bảo hành không hợp lệ.")
+        terminal = new_state in ("REJECTED", "RESOLVED", "CLOSED")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            case = db.execute("SELECT * FROM warranty_cases WHERE ticket_id=?", (ticket,)).fetchone()
+            if case is None:
+                raise ValueError("Không tìm thấy hồ sơ bảo hành.")
+            old = case["status"]
+            if new_state not in self.WARRANTY_TRANSITIONS.get(old, set()):
+                raise ValueError("Chuyển trạng thái bảo hành không được phép.")
+            if case["eligibility"] == "ELIGIBLE" and case["expires_at"]:
+                from datetime import datetime, timezone
+                try:
+                    expiry = datetime.fromisoformat(case["expires_at"].replace("Z", "+00:00"))
+                    if expiry.tzinfo is None:
+                        expiry = expiry.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    expiry = None
+                if expiry is not None and expiry <= datetime.now(timezone.utc):
+                    db.execute("UPDATE warranty_cases SET eligibility='EXPIRED',changed_at=CURRENT_TIMESTAMP "
+                               "WHERE ticket_id=?", (ticket,))
+                    db.execute(
+                        "INSERT INTO warranty_events(ticket_id,actor,event,old_state,new_state,reason) "
+                        "VALUES (?,?,'ELIGIBILITY','ELIGIBLE','EXPIRED','Recorded warranty expiry elapsed')",
+                        (ticket, actor),
+                    )
+                    case = db.execute("SELECT * FROM warranty_cases WHERE ticket_id=?", (ticket,)).fetchone()
+            if old in ("REJECTED", "RESOLVED", "CLOSED") and new_state == "OPEN":
+                other_open = db.execute(
+                    "SELECT 1 FROM tickets WHERE order_id=? AND status='OPEN' AND id<>?",
+                    (case["order_id"], ticket),
+                ).fetchone()
+                if other_open:
+                    raise ValueError("Đơn hàng đã có một yêu cầu bảo hành đang mở.")
+            if new_state in ("APPROVED", "REPLACEMENT_PENDING", "REFUND_PENDING") and case["eligibility"] == "EXPIRED":
+                # Preserve the elapsed-expiry event even though approval is rejected.
+                db.commit()
+                raise ValueError("Đơn đã hết hạn bảo hành theo chính sách đã ghi.")
+            closed = "CLOSED" if terminal else "OPEN"
+            db.execute(
+                "UPDATE warranty_cases SET status=?,resolution=?,changed_at=CURRENT_TIMESTAMP WHERE ticket_id=?",
+                (new_state, reason.strip() if terminal else case["resolution"], ticket),
+            )
+            db.execute(
+                "UPDATE tickets SET status=?,resolution=? WHERE id=?",
+                (closed, reason.strip() if terminal else None, ticket),
+            )
+            db.execute(
+                "INSERT INTO warranty_events(ticket_id,actor,event,old_state,new_state,reason) "
+                "VALUES (?,?,'STATUS',?,?,?)", (ticket, actor, old, new_state, reason.strip()),
+            )
+            notification = tr(
+                locale,
+                f"Cập nhật bảo hành #{ticket}: {new_state}.",
+                f"Warranty case #{ticket} updated: {new_state}.",
+            )
+            db.execute(
+                "INSERT INTO warranty_notifications(ticket_id,owner,text) VALUES (?,?,?)",
+                (ticket, case["owner"], notification),
+            )
+            return new_state
+
+    def assign_warranty(self, ticket, admin_id, actor, reason):
+        if (type(admin_id) is not int or not 0 < admin_id < 2**63
+                or type(actor) is not int or not isinstance(reason, str)
+                or not 1 <= len(reason.strip()) <= 200):
+            raise ValueError("Người phụ trách hoặc ghi chú không hợp lệ.")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            case = db.execute("SELECT assigned_admin FROM warranty_cases WHERE ticket_id=?", (ticket,)).fetchone()
+            if case is None:
+                raise ValueError("Không tìm thấy hồ sơ bảo hành.")
+            db.execute("UPDATE warranty_cases SET assigned_admin=?,changed_at=CURRENT_TIMESTAMP WHERE ticket_id=?",
+                       (admin_id, ticket))
+            db.execute(
+                "INSERT INTO warranty_events(ticket_id,actor,event,reason) VALUES (?,?,'ASSIGN',?)",
+                (ticket, actor, reason.strip()),
+            )
+            return admin_id
+
+    def set_warranty_expiry(self, ticket, expires_at, actor, reason):
+        if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 200:
+            raise ValueError("Ghi chú chính sách hết hạn là bắt buộc.")
+        normalized = None
+        eligibility = "UNKNOWN"
+        if expires_at:
+            from datetime import datetime, timezone
+            if not isinstance(expires_at, str):
+                raise ValueError("Hạn bảo hành phải là ISO-8601 có múi giờ.")
+            try:
+                value = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+                if value.tzinfo is None:
+                    raise ValueError
+                value = value.astimezone(timezone.utc)
+                normalized = value.isoformat(timespec="seconds")
+                eligibility = "EXPIRED" if value <= datetime.now(timezone.utc) else "ELIGIBLE"
+            except ValueError:
+                raise ValueError("Hạn bảo hành phải là ISO-8601 có múi giờ.") from None
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            case = db.execute("SELECT expires_at,eligibility FROM warranty_cases WHERE ticket_id=?", (ticket,)).fetchone()
+            if case is None:
+                raise ValueError("Không tìm thấy hồ sơ bảo hành.")
+            db.execute(
+                "UPDATE warranty_cases SET expires_at=?,eligibility=?,changed_at=CURRENT_TIMESTAMP WHERE ticket_id=?",
+                (normalized, eligibility, ticket),
+            )
+            db.execute(
+                "INSERT INTO warranty_events(ticket_id,actor,event,old_state,new_state,reason) "
+                "VALUES (?,?,'ELIGIBILITY',?,?,?)",
+                (ticket, actor, case["eligibility"], eligibility, reason.strip()),
+            )
+            return eligibility
+
+    def warranty_history(self, owner, ticket, *, limit=50, include_reasons=False):
+        with closing(self.shop.connect()) as db:
+            return db.execute(
+                "SELECT e.event,e.old_state,e.new_state,"
+                "CASE WHEN ? THEN e.reason ELSE '' END AS reason,e.created_at FROM warranty_events e "
+                "JOIN warranty_cases w ON w.ticket_id=e.ticket_id WHERE w.owner=? AND w.ticket_id=? "
+                "ORDER BY e.id DESC LIMIT ?",
+                (int(include_reasons), owner, ticket, min(max(int(limit), 1), 100)),
+            ).fetchall()
+
+    def deliver_warranty_notification(self, call):
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "UPDATE warranty_notifications SET state='NEEDS_REVIEW' WHERE state='SENDING' "
+                "AND datetime(sending_at)<=datetime('now','-120 seconds')"
+            )
+            row = db.execute(
+                "SELECT id,owner,text FROM warranty_notifications WHERE state='PENDING' ORDER BY id LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return False
+            changed = db.execute(
+                "UPDATE warranty_notifications SET state='SENDING',sending_at=CURRENT_TIMESTAMP,attempts=attempts+1 "
+                "WHERE id=? AND state='PENDING'", (row["id"],),
+            ).rowcount
+            if changed != 1:
+                return False
+            notification = dict(row)
+        try:
+            call("sendMessage", chat_id=notification["owner"], text=notification["text"], protect_content=True)
+        except Exception:
+            with closing(self.shop.connect()) as db, db:
+                db.execute(
+                    "UPDATE warranty_notifications SET state='NEEDS_REVIEW' WHERE id=? AND state='SENDING'",
+                    (notification["id"],),
+                )
+            return False
+        with closing(self.shop.connect()) as db, db:
+            db.execute(
+                "UPDATE warranty_notifications SET state='SENT',sending_at=NULL WHERE id=? AND state='SENDING'",
+                (notification["id"],),
+            )
+        return True
+
+    def review_warranty_notification(self, notification_id, decision, evidence, actor):
+        if (type(notification_id) is not int or notification_id <= 0
+                or decision not in ("confirm_sent", "retry") or not isinstance(evidence, str)
+                or not 1 <= len(evidence.strip()) <= 200 or type(actor) is not int):
+            raise ValueError("Đối soát thông báo không hợp lệ.")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT state FROM warranty_notifications WHERE id=?", (notification_id,)).fetchone()
+            if row is None or row["state"] != "NEEDS_REVIEW":
+                raise ValueError("Thông báo không ở trạng thái cần đối soát.")
+            state = "SENT" if decision == "confirm_sent" else "PENDING"
+            db.execute(
+                "UPDATE warranty_notifications SET state=?,sending_at=NULL WHERE id=? AND state='NEEDS_REVIEW'",
+                (state, notification_id),
+            )
+            db.execute(
+                "INSERT INTO warranty_notification_reviews(notification_id,actor,decision,evidence) VALUES (?,?,?,?)",
+                (notification_id, actor, decision, evidence.strip()),
+            )
+            return state
+
+    def warranty_notification_queue(self, limit=50):
+        with closing(self.shop.connect()) as db:
+            return db.execute(
+                "SELECT n.id,n.ticket_id,n.owner,n.state,n.attempts,n.created_at "
+                "FROM warranty_notifications n ORDER BY n.id DESC LIMIT ?",
+                (min(max(int(limit), 1), 100),),
+            ).fetchall()
+
     def list(self, owner):
         with closing(self.shop.connect()) as db:
             return db.execute(
@@ -185,8 +458,9 @@ class CustomerCare:
     def warranties(self, owner, page):
         with closing(self.shop.connect()) as db:
             return db.execute(
-                "SELECT id,order_id,status FROM tickets WHERE owner=? AND order_id IS NOT NULL "
-                "ORDER BY id DESC LIMIT 11 OFFSET ?", (owner, (page - 1) * 10)
+                "SELECT t.id,t.order_id,t.status,w.status AS warranty_status,w.eligibility,w.expires_at "
+                "FROM tickets t JOIN warranty_cases w ON w.ticket_id=t.id WHERE t.owner=? "
+                "ORDER BY t.id DESC LIMIT 11 OFFSET ?", (owner, (page - 1) * 10)
             ).fetchall()
 
     def ticket(self, owner, ticket):
@@ -281,9 +555,49 @@ def customer_reply(care, owner, args, *, locale="vi"):
     match args:
         case ["API"] | ["/api"]:
             return tr(
-                locale, "API đại lý BWD · Liên hệ qua /support để yêu cầu cấp khóa.\nHợp đồng API",
-                "BWD reseller API · Request an API key with /support.\nAPI contract",
+                locale,
+                "API đại lý BWD (MOCK)\n/api_register <tên đại lý> đăng ký. Sau khi được duyệt: /api_key tạo khóa; /api_key_rotate xoay khóa; /api_key_revoke thu hồi. Khóa chỉ hiện một lần, hết hạn sau 90 ngày.\nTài liệu API",
+                "BWD reseller API (MOCK)\nUse /api_register <reseller name> to apply. After approval: /api_key creates a key; /api_key_rotate rotates it; /api_key_revoke revokes it. The key is shown once and expires after 90 days.\nAPI documentation",
             ) + ": https://github.com/052205001004/bot-telegram-s-n-ph-m-al/blob/main/docs/reseller-openapi.yaml"
+        case ["/api_register", *words]:
+            if not words:
+                return tr(locale, "Dùng /api_register <tên đại lý>.", "Use /api_register <reseller name>.")
+            from reseller import Resellers
+            status = Resellers(care.shop).apply(owner, " ".join(words))
+            return tr(
+                locale,
+                "Hồ sơ đại lý đang chờ quản trị viên duyệt." if status == "PENDING"
+                else "Hồ sơ đại lý của bạn đã được duyệt." if status == "APPROVED"
+                else "Hồ sơ đại lý đang tạm dừng.",
+                "Your reseller application is awaiting admin approval." if status == "PENDING"
+                else "Your reseller profile is approved." if status == "APPROVED"
+                else "Your reseller profile is suspended.",
+            )
+        case ["/api_key"]:
+            from reseller import Resellers
+            try:
+                token = Resellers(care.shop).create_profile_key(owner)
+            except ValueError as error:
+                return str(error) if locale != "en" else {
+                    "Hồ sơ đại lý chưa được duyệt hoặc đang tạm dừng.": "Your reseller profile is not approved or is suspended.",
+                    "Đại lý đã có khóa đang hoạt động; dùng /api_key_rotate.": "You already have an active key; use /api_key_rotate.",
+                }.get(str(error), "Could not create an API key.")
+            return tr(locale, f"Khóa API mới (chỉ hiển thị lần này):\n{token}",
+                      f"New API key (shown only once):\n{token}")
+        case ["/api_key_rotate"]:
+            from reseller import Resellers
+            try:
+                token = Resellers(care.shop).rotate_profile_key(owner)
+            except ValueError:
+                return tr(locale, "Không thể xoay khóa; kiểm tra trạng thái hồ sơ và khóa hiện tại.",
+                          "Cannot rotate the key; check profile approval and active key status.")
+            return tr(locale, f"Khóa API đã xoay (chỉ hiển thị lần này):\n{token}",
+                      f"API key rotated (shown only once):\n{token}")
+        case ["/api_key_revoke"]:
+            from reseller import Resellers
+            revoked = Resellers(care.shop).revoke_profile_key(owner)
+            return tr(locale, "Đã thu hồi khóa API." if revoked else "Không có khóa đang hoạt động.",
+                      "API key revoked." if revoked else "No active API key.")
         case ["/account"] | ["Tài", "khoản"]:
             joined = care.register(owner)
             with closing(care.shop.connect()) as db:
@@ -329,14 +643,14 @@ def customer_reply(care, owner, args, *, locale="vi"):
                 "• MOCK không thu tiền thật. Hóa đơn Stars chỉ hoạt động trong chế độ Stars được cấu hình.\n"
                 "• Báo lỗi đơn đã giao của bạn: /warranty <mã đơn> <mô tả>.\n"
                 "• Hỗ trợ: /support <mô tả>; xem ticket: /ticket <mã>; phản hồi: /ticket_reply <mã> <nội dung>.\n"
-                "• Xuất CSV có từ 11 đơn: /orders_export.",
+                "• Xuất CSV/XLSX có từ 11 đơn: /orders_export [csv|xlsx].",
                 "BWD FAQ\n"
                 "• Shop: open /catalog, choose a product, then use its buy button or /cart.\n"
                 "• Orders: /orders; view one order: /order <ID>.\n"
                 "• MOCK never charges real money. Stars invoices run only in a configured Stars mode.\n"
                 "• Report an issue with your delivered order: /warranty <order ID> <description>.\n"
                 "• Support: /support <description>; view a ticket: /ticket <ID>; reply: /ticket_reply <ID> <message>.\n"
-                "• Export CSV after 11 orders: /orders_export.",
+                "• Export CSV/XLSX after 11 orders: /orders_export [csv|xlsx].",
             )
         case ["/support", *words]:
             ticket = care.create(owner, " ".join(words))
@@ -368,7 +682,8 @@ def customer_reply(care, owner, args, *, locale="vi"):
                 return tr(locale, "Dùng /warranty_history <trang>.", "Use /warranty_history <page>.")
             page = int(params[0]) if params else 1
             rows = care.warranties(owner, page)
-            lines = [f"#{r['id']} · {r['order_id']} · {ticket_status(r['status'], locale)}"
+            lines = [f"#{r['id']} · {r['order_id']} · {warranty_state_label(r['warranty_status'], locale)} · "
+                     f"{warranty_eligibility_label(r['eligibility'], locale)}"
                      for r in rows[:10]]
             if not lines:
                 return tr(locale, "Trang này chưa có yêu cầu bảo hành.", "There are no warranty requests on this page.")
@@ -383,6 +698,17 @@ def customer_reply(care, owner, args, *, locale="vi"):
             if not ticket:
                 return tr(locale, "Không tìm thấy yêu cầu của bạn.", "Your ticket could not be found.")
             lines = [f"#{ticket['id']} · {ticket_status(ticket['status'], locale)}", ticket['body']]
+            case = care.warranty_case(owner, int(params[0]))
+            if case:
+                lines.append(tr(locale, "Bảo hành", "Warranty") + f" · {warranty_state_label(case['status'], locale)} · "
+                             f"{warranty_eligibility_label(case['eligibility'], locale)}")
+                if case["expires_at"]:
+                    lines.append(tr(locale, "Hết hạn", "Expires") + f" · {case['expires_at']}")
+                events = care.warranty_history(owner, int(params[0]), limit=10)
+                lines.extend(
+                    f"{event['created_at']} · {warranty_state_label(event['new_state'], locale)}"
+                    for event in reversed(events) if event["new_state"]
+                )
             if ticket['resolution']:
                 lines.append(tr(locale, "Phản hồi", "Reply") + " · " + ticket['resolution'])
             messages = care.messages(ticket['id'], limit=6)
@@ -436,3 +762,22 @@ def customer_reply(care, owner, args, *, locale="vi"):
 
 def ticket_status(status, locale):
     return tr(locale, "Đang mở", "Open") if status == "OPEN" else tr(locale, "Đã đóng", "Closed")
+
+
+def warranty_state_label(status, locale):
+    labels = {
+        "OPEN": ("Mới mở", "Open"), "IN_REVIEW": ("Đang xem xét", "In review"),
+        "WAITING_CUSTOMER": ("Chờ khách hàng", "Waiting for customer"),
+        "WAITING_SUPPLIER": ("Chờ nhà cung cấp", "Waiting for supplier"),
+        "APPROVED": ("Được chấp thuận", "Approved"), "REJECTED": ("Từ chối", "Rejected"),
+        "REPLACEMENT_PENDING": ("Chờ thay thế thủ công", "Manual replacement pending"),
+        "REFUND_PENDING": ("Chờ hoàn tiền thủ công", "Manual refund pending"),
+        "RESOLVED": ("Đã xử lý", "Resolved"), "CLOSED": ("Đã đóng", "Closed"),
+    }
+    return tr(locale, *labels.get(status, ("Chưa rõ", "Unknown")))
+
+
+def warranty_eligibility_label(status, locale):
+    labels = {"UNKNOWN": ("Chưa xác định", "Unknown"), "ELIGIBLE": ("Còn hạn", "Eligible"),
+              "EXPIRED": ("Hết hạn", "Expired")}
+    return tr(locale, *labels.get(status, ("Chưa xác định", "Unknown")))

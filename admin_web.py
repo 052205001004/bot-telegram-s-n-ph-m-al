@@ -5,10 +5,13 @@ import os
 import secrets
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from email import policy
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from email.parser import BytesParser
 from time import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
+from urllib.parse import urlencode
 
 from admin_directory import AdminDirectory
 from admin_settings import runtime_settings_snapshot
@@ -21,12 +24,16 @@ from restock import Restock
 from reseller import Resellers
 from telegram_admin import TelegramAdmin
 from supplier_health import SupplierHealth
+from order_export import export_admin_orders, export_filters, query_export_rows
 
 
 def ticket_rows(shop):
     with closing(shop.connect()) as db:
         return db.execute(
-            "SELECT id, order_id, body, status FROM tickets ORDER BY id DESC LIMIT 100"
+            "SELECT t.id,t.owner,t.order_id,t.body,t.status,w.status AS warranty_status,"
+            "w.eligibility,w.expires_at,w.assigned_admin,w.supplier_reference "
+            "FROM tickets t LEFT JOIN warranty_cases w ON w.ticket_id=t.id "
+            "ORDER BY t.id DESC LIMIT 100"
         ).fetchall()
 
 
@@ -35,6 +42,30 @@ def close_ticket(shop, ticket_id):
         return bool(db.execute(
             "UPDATE tickets SET status='CLOSED' WHERE id=?", (ticket_id,)
         ).rowcount)
+
+
+def parse_inventory_upload(content_type, body):
+    message = BytesParser(policy=policy.default).parsebytes(
+        f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("ascii") + body
+    )
+    if not message.is_multipart():
+        raise ValueError("Form tải tệp không hợp lệ.")
+    fields, upload = {}, None
+    for part in message.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        payload = part.get_payload(decode=True) or b""
+        if name == "file":
+            if upload is not None:
+                raise ValueError("Chỉ tải lên một tệp mỗi lần.")
+            upload = (part.get_filename() or "", payload)
+        elif name in ("csrf", "product", "codes", "expires_at") and name not in fields:
+            if name == "codes":
+                fields[name] = [payload.decode("utf-8")]
+            else:
+                fields[name] = [payload.decode("utf-8")]
+        else:
+            raise ValueError("Form tải tệp chứa trường không hợp lệ.")
+    return fields, upload
 
 
 def order_overview(db, tables, *, limit=50, offset=0):
@@ -127,29 +158,75 @@ def order_detail_page(shop, order_id):
     return admin_page("Đơn hàng", details + f'<p><a href="/orders">Danh sách đơn</a></p>')
 
 
-def orders_page(shop, page=1, *, page_size=50):
+def orders_page(shop, page=1, *, page_size=50, filters=None):
     page = max(1, min(int(page), 10**9))
-    with closing(shop.connect()) as db:
-        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        total = db.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
-        pages = max(1, (total + page_size - 1) // page_size)
-        page = min(page, pages)
-        rows = order_overview(db, tables, limit=page_size, offset=(page - 1) * page_size)
+    rows = query_export_rows(shop, mode="ALL", filters=filters)
+    total = len(rows)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+    page_rows = rows[(page - 1) * page_size:page * page_size]
+    labels = {
+        "PENDING": "Chờ thanh toán", "PAID": "Đã thanh toán", "DELIVERED": "Đã giao",
+        "NEEDS_REVIEW": "Chờ đối soát", "REFUND_PENDING": "Đang hoàn tiền",
+        "REFUND_REVIEW": "Hoàn tiền chờ đối soát", "REFUNDED": "Đã hoàn tiền",
+    }
+    body_rows = "".join(
+        f"<tr><td><a href='/orders/{quote(row[0], safe='')}'>{escape(row[0])}</a></td>"
+        f"<td>{escape(row[3])}</td><td>{row[4]}</td><td>{row[5]:,} {row[6]}</td>"
+        f"<td>{labels.get(row[7], escape(row[7]))}</td><td>{escape(row[8] or '')}</td></tr>"
+        for row in page_rows
+    )
+    filters = filters or export_filters()
+    query_values = {key: value for key, value in (
+        ("date_from", filters.date_from), ("date_to", filters.date_to),
+        ("status", filters.status), ("product_id", filters.product_id),
+    ) if value}
+    query_string = urlencode(query_values)
+    query_suffix = "&" + query_string if query_string else ""
+    export_links = " ".join(
+        f'<a href="/orders/export?format={format_name}{query_suffix}">{format_name.upper()}</a>'
+        for format_name in ("csv", "xlsx")
+    )
+    form = f"""<form method="get" action="/orders">
+<label>Từ ngày <input type="date" name="date_from" value="{escape(filters.date_from or '', quote=True)}"></label>
+<label>Đến ngày <input type="date" name="date_to" value="{escape(filters.date_to or '', quote=True)}"></label>
+<label>Trạng thái <select name="status"><option value="">Tất cả</option>"""
+    for status, label in labels.items():
+        selected = " selected" if filters.status == status else ""
+        form += f'<option value="{status}"{selected}>{label}</option>'
+    form += (f"""</select></label><label>Mã sản phẩm <input name="product_id" maxlength="128"
+value="{escape(filters.product_id or '', quote=True)}"></label><button>Lọc</button></form>
+<p>Xuất kết quả: {export_links}</p>""")
     links = []
     if page > 1:
-        links.append(f'<a href="/orders?page={page - 1}">Trang trước</a>')
+        links.append(f'<a href="/orders?page={page - 1}{query_suffix}">Trang trước</a>')
     if page < pages:
-        links.append(f'<a href="/orders?page={page + 1}">Trang sau</a>')
+        links.append(f'<a href="/orders?page={page + 1}{query_suffix}">Trang sau</a>')
     contents = ("<p>Chi tiết chỉ có trạng thái; nội dung giao và mã thanh toán không hiển thị.</p>"
+                + form +
                 "<table><thead><tr><th>Mã đơn</th><th>Sản phẩm</th><th>SL</th><th>Giá trị</th>"
-                f"<th>Trạng thái</th></tr></thead><tbody>{rows}</tbody></table>"
+                f"<th>Trạng thái</th><th>Tạo lúc (UTC)</th></tr></thead><tbody>{body_rows}</tbody></table>"
                 f"<p>Trang {page}/{pages} · {total} đơn {' · '.join(links)}</p>")
     return admin_page("Đơn hàng", contents)
 
 
-def payments_page(shop, page=1, *, page_size=50):
+def payments_page(shop, page=1, *, page_size=50, filters=None):
     page = max(1, min(int(page), 10**9))
     page_size = max(1, min(int(page_size), 100))
+    filters = filters if isinstance(filters, dict) else {}
+    date_from = str(filters.get("date_from", ""))[:10]
+    date_to = str(filters.get("date_to", ""))[:10]
+    if date_from:
+        datetime.strptime(date_from, "%Y-%m-%d")
+    if date_to:
+        datetime.strptime(date_to, "%Y-%m-%d")
+    if date_from and date_to and date_from > date_to:
+        raise ValueError("Ngày bắt đầu phải không muộn hơn ngày kết thúc.")
+    owner = str(filters.get("owner", ""))[:20]
+    if owner and not (owner.lstrip("-").isdigit() and len(owner.lstrip("-")) <= 19):
+        raise ValueError("Mã khách phải là số.")
+    search = str(filters.get("search", ""))[:100].strip()
+    status = str(filters.get("status", ""))[:64]
     with closing(shop.connect()) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         db.execute("BEGIN")
@@ -176,25 +253,56 @@ def payments_page(shop, page=1, *, page_size=50):
                 JOIN products p ON p.id=o.product {refund_join}
             """)
         union = " UNION ALL ".join(sources)
-        total = db.execute(
-            f"SELECT COUNT(*) FROM ({union}) AS payment_rows" if union else "SELECT 0"
-        ).fetchone()[0]
+        clauses, parameters = [], []
+        if date_from:
+            clauses.append("substr(occurred,1,10)>=?")
+            parameters.append(date_from)
+        if date_to:
+            clauses.append("substr(occurred,1,10)<=?")
+            parameters.append(date_to)
+        if owner:
+            clauses.append("CAST(owner AS TEXT)=?")
+            parameters.append(owner)
+        if status:
+            clauses.append("status=?")
+            parameters.append(status)
+        if search:
+            clauses.append("(CAST(order_id AS TEXT) LIKE ? OR product LIKE ?)")
+            parameters.extend((f"%{search}%", f"%{search}%"))
+        filter_sql = " WHERE " + " AND ".join(clauses) if clauses else ""
+        total = (db.execute(f"SELECT COUNT(*) FROM ({union}) AS payment_rows{filter_sql}", parameters).fetchone()[0]
+                 if union else 0)
         pages = max(1, (total + page_size - 1) // page_size)
         page = min(page, pages)
         if union:
             items = db.execute(f"""
                 SELECT occurred,order_id,owner,product,amount,currency,status
-                FROM ({union}) AS payment_rows
+                FROM ({union}) AS payment_rows {filter_sql}
                 ORDER BY occurred IS NULL,occurred DESC,order_id DESC,currency ASC
                 LIMIT ? OFFSET ?
-            """, (page_size, (page - 1) * page_size)).fetchall()
+            """, (*parameters, page_size, (page - 1) * page_size)).fetchall()
         else:
             items = []
+    statuses = ("Đã xác nhận giả lập", "Đã hoàn", "Hoàn cần đối soát", "Đang hoàn tiền",
+                "Đã thanh toán", "Chờ thanh toán")
+    form = (f'<form method="get" action="/payments"><label>Từ ngày <input type="date" name="date_from" '
+            f'value="{escape(date_from, quote=True)}"></label><label>Đến ngày <input type="date" name="date_to" '
+            f'value="{escape(date_to, quote=True)}"></label><label>Mã khách <input name="owner" maxlength="20" '
+            f'value="{escape(owner, quote=True)}"></label><label>Tìm đơn/sản phẩm <input name="search" maxlength="100" '
+            f'value="{escape(search, quote=True)}"></label><label>Trạng thái <select name="status">'
+            '<option value="">Tất cả</option>')
+    for option in statuses:
+        selected = " selected" if status == option else ""
+        form += f'<option value="{escape(option, quote=True)}"{selected}>{escape(option)}</option>'
+    form += '</select></label><button>Lọc</button> <a href="/payments">Xóa lọc</a></form>'
+    query_values = {key: value for key, value in {
+        "date_from": date_from, "date_to": date_to, "owner": owner, "search": search, "status": status,
+    }.items() if value}
     links = []
     if page > 1:
-        links.append(f'<a href="/payments?page={page - 1}">Trang trước</a>')
+        links.append(f'<a href="/payments?{urlencode({**query_values, "page": page - 1})}">Trang trước</a>')
     if page < pages:
-        links.append(f'<a href="/payments?page={page + 1}">Trang sau</a>')
+        links.append(f'<a href="/payments?{urlencode({**query_values, "page": page + 1})}">Trang sau</a>')
     table = report_table(
         "Sổ thanh toán (không hiển thị mã charge)",
         ("Thời điểm UTC", "Đơn", "Khách", "Sản phẩm", "Số tiền", "Đơn vị", "Trạng thái"),
@@ -202,7 +310,8 @@ def payments_page(shop, page=1, *, page_size=50):
           f"{row['amount']:,}", row["currency"], row["status"]) for row in items],
         "Chưa có hóa đơn hoặc thanh toán.",
     )
-    return admin_page("Thanh toán", table + f'<p>Trang {page}/{pages} · {total} hồ sơ {" · ".join(links)}</p>')
+    return admin_page("Thanh toán", form + table +
+                      f'<p>Trang {page}/{pages} · {total} hồ sơ {" ".join(links)}</p>')
 
 
 def payment_section(db, tables):
@@ -338,7 +447,7 @@ def dashboard_charts(db, tables, mode):
     return '<div class="chart-grid">' + "".join(charts) + "</div>"
 
 
-def notification_section(db, tables):
+def notification_section(db, tables, csrf):
     rows = []
     for table, source in (("restock_inbox", "Kho giả lập"), ("supplier_restock_inbox", "CanBoSo")):
         if table not in tables:
@@ -356,10 +465,36 @@ def notification_section(db, tables):
         cells = "".join(f"<td>{n:,}</td>" for n in counts)
         rows.append(f"<tr><th>{source}</th>{cells}</tr>")
     if not rows:
-        return ""
-    return ("<h2>Hàng đợi thông báo nhập kho</h2><table><thead><tr><th>Nguồn</th><th>Chờ gửi</th>"
+        result = ""
+    else:
+        result = ("<h2>Hàng đợi thông báo nhập kho</h2><table><thead><tr><th>Nguồn</th><th>Chờ gửi</th>"
             "<th>Đang gửi</th><th>Đã gửi</th><th>Cần đối soát</th></tr></thead><tbody>" +
             "".join(rows) + "</tbody></table>")
+    if "warranty_notifications" in tables:
+        pending = db.execute(
+            "SELECT id,ticket_id,owner,attempts,created_at FROM warranty_notifications "
+            "WHERE state='NEEDS_REVIEW' ORDER BY id DESC LIMIT 50"
+        ).fetchall()
+        review_rows = []
+        for item in pending:
+            review_rows.append(
+                f'<tr><td>{item["id"]}</td><td>{item["ticket_id"]}</td><td>{item["owner"]}</td>'
+                f'<td>{item["attempts"]}</td><td>{escape(item["created_at"])}</td><td>'
+                f'<form method="post" action="/warranty/notification-review">'
+                f'<input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
+                f'<input type="hidden" name="id" value="{item["id"]}">'
+                f'<label>Bằng chứng <input name="evidence" maxlength="200" required></label>'
+                f'<button name="decision" value="confirm_sent">Xác nhận đã gửi</button>'
+                f'<button name="decision" value="retry">Thử lại</button></form></td></tr>'
+            )
+        result += (
+            "<h2>Đối soát thông báo bảo hành</h2><p>Kết quả gửi không rõ cần được kiểm tra trước "
+            "khi xác nhận hoặc thử lại.</p><table><thead><tr><th>ID thông báo</th><th>Ticket</th>"
+            "<th>Khách</th><th>Lần gửi</th><th>Tạo lúc</th><th>Thao tác</th></tr></thead><tbody>"
+            + ("".join(review_rows) or '<tr><td colspan="6">Không có thông báo cần đối soát.</td></tr>')
+            + "</tbody></table>"
+        )
+    return result
 
 
 def supplier_health_section(shop, mode, *, now=None):
@@ -663,8 +798,11 @@ def reseller_section(shop, csrf, *, revealed=None):
         tables = {row[0] for row in db.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
         rows = db.execute(
-            "SELECT id,label,revoked,uses FROM reseller_keys ORDER BY id DESC LIMIT 50"
+            "SELECT id,label,revoked,uses,profile_owner,expires_at,last_used_at FROM reseller_keys ORDER BY id DESC LIMIT 50"
         ).fetchall() if "reseller_keys" in tables else []
+        profiles = db.execute(
+            "SELECT owner,label,status,created_at FROM reseller_profiles ORDER BY created_at DESC LIMIT 50"
+        ).fetchall() if "reseller_profiles" in tables else []
     items = []
     for row in rows:
         status = "Đã thu hồi" if row["revoked"] else "Đang hoạt động"
@@ -676,12 +814,26 @@ def reseller_section(shop, csrf, *, revealed=None):
 <input type="hidden" name="csrf" value="{csrf}"><button name="id" value="{row['id']}">Thu hồi</button></form>"""
         items.append(
             f"<tr><td>{row['id']}</td><td>{escape(row['label'][:120])}</td>"
-            f"<td>{status}</td><td>{row['uses']}</td><td>{actions}</td></tr>"
+            f"<td>{status}</td><td>{row['uses']}</td><td>{row['profile_owner'] or 'legacy'}</td>"
+            f"<td>{escape(row['expires_at'] or 'legacy/no expiry')}</td>"
+            f"<td>{escape(row['last_used_at'] or '—')}</td><td>{actions}</td></tr>"
+        )
+    applications = []
+    for profile in profiles:
+        action = ""
+        if profile["status"] == "PENDING":
+            action = f'<form method="post" action="/reseller-profiles/approve"><input type="hidden" name="csrf" value="{csrf}"><button name="owner" value="{profile["owner"]}">Duyệt</button></form>'
+        elif profile["status"] == "APPROVED":
+            action = f'<form method="post" action="/reseller-profiles/suspend"><input type="hidden" name="csrf" value="{csrf}"><button name="owner" value="{profile["owner"]}">Tạm dừng</button></form>'
+        applications.append(
+            f"<tr><td>{profile['owner']}</td><td>{escape(profile['label'][:120])}</td>"
+            f"<td>{escape(profile['status'])}</td><td>{escape(profile['created_at'])}</td><td>{action}</td></tr>"
         )
     key_notice = (
         '<p role="status">Khóa mới chỉ hiển thị trong lần này. Hãy lưu ở nơi an toàn: '
         f"<code>{escape(revealed)}</code></p>" if revealed else ""
     )
+    profile_rows = "".join(applications) or '<tr><td colspan="5">Chưa có hồ sơ.</td></tr>'
     return f"""<h2>Quản lý khóa API đại lý</h2>
 {key_notice}
 <p>Khóa chỉ hiện một lần khi tạo hoặc xoay. Bảng không hiển thị token hay hash.</p>
@@ -689,8 +841,9 @@ def reseller_section(shop, csrf, *, revealed=None):
 <input type="hidden" name="csrf" value="{csrf}">
 <label>Tên đại lý <input name="label" maxlength="120" required></label>
 <button>Cấp khóa</button></form>
-<table><thead><tr><th>ID</th><th>Đại lý</th><th>Trạng thái</th><th>Lượt trong phút hiện tại</th>
-<th>Thao tác</th></tr></thead><tbody>{''.join(items)}</tbody></table>"""
+<table><thead><tr><th>ID</th><th>Đại lý</th><th>Trạng thái</th><th>Lượt trong phút hiện tại</th><th>Hồ sơ</th><th>Hết hạn</th><th>Dùng gần nhất</th>
+<th>Thao tác</th></tr></thead><tbody>{''.join(items)}</tbody></table>
+<h2>Hồ sơ đăng ký tự phục vụ</h2><table><thead><tr><th>Telegram owner</th><th>Đại lý</th><th>Trạng thái</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead><tbody>{profile_rows}</tbody></table>"""
 
 
 def record_reseller_action(shop, action, key_id):
@@ -1083,15 +1236,29 @@ def internal_inventory_contents(shop, csrf, options=None, rows=None):
             f'<tr><td>#{row["id"]} · {escape(row["name"])}</td><td>{mapped[row["id"]]}</td></tr>'
             for row in products if row["id"] in mapped
         ) or "<tr><td colspan='2'>Chưa gán sản phẩm nào vào kho mã.</td></tr>"
+    items = shop.internal_inventory.admin_items()
+    item_rows = "".join(
+        f'<tr><td>#{row["product"]} · {escape(row["name"])}</td><td>{row["id"]}</td>'
+        f'<td>{row["batch_id"] or "—"}</td><td>{escape(row["state"])}</td>'
+        f'<td>{escape(row["expires_at"] or "Không hết hạn")}</td></tr>' for row in items
+    ) or "<tr><td colspan='5'>Chưa có mã trong kho.</td></tr>"
     return f"""<p>Chỉ dành cho catalog MOCK. Mã được mã hóa trong SQLite; trang không đọc lại hoặc hiển thị mã đã nhập.</p>
 <h2>Gán sản phẩm</h2><form method="post" action="/internal-inventory/enable">
 <input type="hidden" name="csrf" value="{csrf}"><label>Sản phẩm <select name="product">{options}</select></label>
 <button>Gán vào kho mã</button></form>
-<h2>Nhập mã</h2><form method="post" action="/internal-inventory/import">
+<h2>Nhập mã</h2><form method="post" action="/internal-inventory/import" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{csrf}"><label>Sản phẩm <select name="product">{options}</select></label>
-<label>Mỗi mã một dòng <textarea name="codes" maxlength="200000" rows="10" required></textarea></label>
+<label>Tệp TXT, CSV hoặc XLSX <input type="file" name="file" accept=".txt,.csv,.xlsx"></label>
+<label>Hết hạn (ISO-8601 kèm múi giờ) <input name="expires_at" maxlength="40" placeholder="2026-12-31T23:59:59+07:00"></label>
+<label>Hoặc nhập mỗi mã một dòng <textarea name="codes" maxlength="200000" rows="10"></textarea></label>
 <button>Nhập mã đã mã hóa</button></form>
-<h2>Tồn kho mã khả dụng</h2><table><thead><tr><th>Sản phẩm</th><th>Số mã</th></tr></thead><tbody>{rows}</tbody></table>"""
+<h2>Tồn kho mã khả dụng</h2><table><thead><tr><th>Sản phẩm</th><th>Số mã</th></tr></thead><tbody>{rows}</tbody></table>
+<h2>Lô và trạng thái</h2><p>Hiển thị ID nội bộ, không hiển thị giá trị mã. Tối đa 500 dòng gần nhất.</p>
+<table><thead><tr><th>Sản phẩm</th><th>ID mã</th><th>Lô</th><th>Trạng thái</th><th>Hết hạn</th></tr></thead><tbody>{item_rows}</tbody></table>
+<h2>Thu hồi mã khả dụng</h2><form method="post" action="/internal-inventory/expire">
+<input type="hidden" name="csrf" value="{csrf}"><label>Sản phẩm <select name="product">{options}</select></label>
+<label>ID mã, phân tách bằng dấu phẩy <input name="item_ids" maxlength="2000" required></label>
+<label>Lý do <input name="reason" maxlength="200" required></label><button>Thu hồi khỏi tồn kho</button></form>"""
 
 
 def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="", inventory_page=1,
@@ -1109,7 +1276,7 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
         order_rows = order_overview(db, tables)
         charts = dashboard_charts(db, tables, mode)
         payments = payment_section(db, tables)
-        notifications = notification_section(db, tables)
+        notifications = notification_section(db, tables, csrf)
         rules = db.execute(
             "SELECT scope, target, basis_points FROM pricing_rules ORDER BY scope,target LIMIT 50"
         ).fetchall()
@@ -1160,9 +1327,29 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
                 f'<label>Phản hồi <textarea name="message" maxlength="500" required></textarea></label>'
                 f'<button>Gửi phản hồi</button></form>'
             )
+        if row["order_id"]:
+            states = ("OPEN", "IN_REVIEW", "WAITING_CUSTOMER", "WAITING_SUPPLIER", "APPROVED",
+                      "REJECTED", "REPLACEMENT_PENDING", "REFUND_PENDING", "RESOLVED", "CLOSED")
+            choices = "".join(
+                f'<option value="{state}"{" selected" if state == row["warranty_status"] else ""}>{state}</option>'
+                for state in states
+            )
+            action += (
+                f'<form method="post" action="/warranty/state"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
+                f'<input type="hidden" name="id" value="{ident}"><label>Trạng thái <select name="state">{choices}</select></label>'
+                f'<label>Lý do <input name="reason" maxlength="300" required></label><button>Cập nhật bảo hành</button></form>'
+                f'<form method="post" action="/warranty/assign"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
+                f'<input type="hidden" name="id" value="{ident}"><label>Admin ID <input name="admin_id" type="number" min="1" required></label>'
+                f'<label>Ghi chú <input name="reason" maxlength="200" required></label><button>Gán phụ trách</button></form>'
+                f'<form method="post" action="/warranty/expiry"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
+                f'<input type="hidden" name="id" value="{ident}"><label>Hạn ISO-8601 hoặc để trống <input name="expires_at" maxlength="40" value="{escape(row["expires_at"] or "", quote=True)}"></label>'
+                f'<label>Chính sách/nguồn xác minh <input name="reason" maxlength="200" required></label><button>Lưu eligibility</button></form>'
+            )
         rows.append(
             f"<tr><td>{ident}</td><td>{kind}</td><td>{escape(row['body'])}</td>"
-            f"<td>{row['status']}</td><td>{''.join(thread)}</td><td>{action}</td></tr>"
+            f"<td>{escape(row['warranty_status'] or row['status'])} · {escape(row['eligibility'] or '—')} · "
+            f"{escape(row['expires_at'] or 'no expiry')} · admin {row['assigned_admin'] or '—'}</td>"
+            f"<td>{''.join(thread)}</td><td>{action}</td></tr>"
         )
     return admin_page("Quản trị", f"""<section>{cards}</section>
 {charts}
@@ -1196,7 +1383,7 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
 def handler_for(shop, password, *, mode="MOCK"):
     if not password:
         raise ValueError("Cần cấu hình ADMIN_PASSWORD.")
-    CustomerCare(shop)
+    care = CustomerCare(shop)
     TelegramAdmin(shop, (), mock=mode == "MOCK")  # Creates the shared admin action log.
     products = ProductAdmin(shop) if mode == "MOCK" else None
     product_details = ProductDetails(shop)
@@ -1216,10 +1403,10 @@ def handler_for(shop, password, *, mode="MOCK"):
     csrf = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
-        def respond(self, status, body="", headers=()):
-            data = body.encode()
+        def respond(self, status, body="", headers=(), content_type="text/html; charset=utf-8"):
+            data = body if isinstance(body, bytes) else body.encode()
             self.send_response(status)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header(
@@ -1283,6 +1470,25 @@ def handler_for(shop, password, *, mode="MOCK"):
                         self.respond(400)
                         return
                     self.respond(200, customer_detail_page(shop, owner))
+                elif parsed.path == "/orders/export":
+                    format_name = query.get("format", ["xlsx"])[0]
+                    try:
+                        filters = export_filters(
+                            date_from=query.get("date_from", [""])[0],
+                            date_to=query.get("date_to", [""])[0],
+                            status=query.get("status", [""])[0],
+                            product_id=query.get("product_id", [""])[0],
+                        )
+                        data = export_admin_orders(shop, filters=filters, format_name=format_name)
+                    except ValueError as error:
+                        self.respond(400, admin_page("Đơn hàng", f"<p>{escape(str(error))}</p>"))
+                        return
+                    is_xlsx = format_name == "xlsx"
+                    filename = "bwd-orders.xlsx" if is_xlsx else "bwd-orders.csv"
+                    mime_type = ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                 if is_xlsx else "text/csv; charset=utf-8")
+                    self.respond(200, data, (("Content-Disposition", f'attachment; filename="{filename}"'),),
+                                 content_type=mime_type)
                 elif parsed.path.startswith("/orders/"):
                     order_id = unquote(parsed.path.removeprefix("/orders/"))
                     self.respond(200, order_detail_page(shop, order_id))
@@ -1291,22 +1497,43 @@ def handler_for(shop, password, *, mode="MOCK"):
                     if not page.isascii() or not page.isdigit() or len(page) > 10:
                         self.respond(400)
                         return
-                    self.respond(200, orders_page(shop, int(page)))
+                    try:
+                        filters = export_filters(
+                            date_from=query.get("date_from", [""])[0],
+                            date_to=query.get("date_to", [""])[0],
+                            status=query.get("status", [""])[0],
+                            product_id=query.get("product_id", [""])[0],
+                        )
+                    except ValueError as error:
+                        self.respond(400, admin_page("Đơn hàng", f"<p>{escape(str(error))}</p>"))
+                        return
+                    self.respond(200, orders_page(shop, int(page), filters=filters))
                 elif parsed.path == "/payments":
                     page = query.get("page", ["1"])[0]
                     if not page.isascii() or not page.isdigit() or len(page) > 10:
                         self.respond(400)
                         return
-                    self.respond(200, payments_page(shop, int(page)))
+                    payment_filters = {key: query.get(key, [""])[0]
+                                       for key in ("date_from", "date_to", "owner", "search", "status")}
+                    try:
+                        html = payments_page(shop, int(page), filters=payment_filters)
+                    except ValueError as error:
+                        self.respond(400, admin_page("Thanh toán", f"<p>{escape(str(error))}</p>"))
+                        return
+                    self.respond(200, html)
                 else:
                     self.respond(404)
 
         def do_POST(self):
             if not self.authorized():
                 return
-            reseller_paths = ("/resellers/issue", "/resellers/revoke", "/resellers/rotate")
-            action_paths = ("/delivery-review", "/restock-review", "/mock-delivery-review")
-            inventory_paths = ("/internal-inventory/enable", "/internal-inventory/import")
+            reseller_paths = ("/resellers/issue", "/resellers/revoke", "/resellers/rotate",
+                              "/reseller-profiles/approve", "/reseller-profiles/suspend")
+            action_paths = ("/delivery-review", "/restock-review", "/mock-delivery-review",
+                            "/warranty/state", "/warranty/assign", "/warranty/expiry",
+                            "/warranty/notification-review")
+            inventory_paths = ("/internal-inventory/enable", "/internal-inventory/import",
+                               "/internal-inventory/expire")
             if self.path not in ("/tickets/close", "/tickets/reply", "/pricing", "/products", "/product-details",
                                  "/categories/create", "/categories/rename", "/categories/delete",
                                  "/categories/assign",
@@ -1318,7 +1545,15 @@ def handler_for(shop, password, *, mode="MOCK"):
                 size_limit = 2_500_000 if self.path == "/internal-inventory/import" else 8192
                 if not 0 < size <= size_limit:
                     raise ValueError
-                form = parse_qs(self.rfile.read(size).decode(), keep_blank_values=True, max_num_fields=6)
+                body = self.rfile.read(size)
+                content_type = self.headers.get("Content-Type", "")
+                upload = None
+                if content_type.lower().startswith("multipart/form-data"):
+                    if self.path != "/internal-inventory/import":
+                        raise ValueError
+                    form, upload = parse_inventory_upload(content_type, body)
+                else:
+                    form = parse_qs(body.decode(), keep_blank_values=True, max_num_fields=6)
                 token, = form["csrf"]
             except (KeyError, ValueError):
                 self.respond(400)
@@ -1341,14 +1576,83 @@ def handler_for(shop, password, *, mode="MOCK"):
                         shop.internal_inventory.enable(product)
                         record_admin_change(shop, "enable_internal_inventory", product)
                         message = "Đã gán sản phẩm vào kho mã."
+                    elif self.path.endswith("/expire"):
+                        raw_ids, = form["item_ids"]
+                        item_ids = [int(value) for value in raw_ids.split(",") if value]
+                        reason, = form["reason"]
+                        changed = shop.internal_inventory.expire_items(product, item_ids, reason)
+                        record_admin_change(shop, "expire_internal_inventory", product,
+                                            f"{changed} mã: {reason.strip()[:160]}")
+                        message = f"Đã thu hồi {changed} mã đang khả dụng."
                     else:
-                        codes, = form["codes"]
-                        count = shop.internal_inventory.add(product, codes)
+                        expires_at, = form.get("expires_at", [""])
+                        if upload and upload[1]:
+                            filename, data = upload
+                            extension = filename.rsplit(".", 1)[-1].casefold() if "." in filename else ""
+                            if extension == "csv":
+                                count = shop.internal_inventory.import_csv(product, data, expires_at=expires_at)
+                            elif extension == "xlsx":
+                                count = shop.internal_inventory.import_xlsx(product, data, expires_at=expires_at)
+                            elif extension == "txt":
+                                count = shop.internal_inventory.add(
+                                    product, data.decode("utf-8-sig"), source="TXT", expires_at=expires_at,
+                                )
+                            else:
+                                raise ValueError("Chỉ chấp nhận tệp TXT, CSV hoặc XLSX.")
+                        else:
+                            codes, = form["codes"]
+                            count = shop.internal_inventory.add(
+                                product, codes, source="TEXT", expires_at=expires_at,
+                            )
                         record_admin_change(shop, "import_internal_inventory", product, str(count))
                         message = f"Đã nhập {count} mã; nội dung mã không được ghi vào audit."
                     self.respond(200, admin_page("Kho mã", f"<p>{escape(message)}</p>" +
                                                  internal_inventory_contents(shop, csrf)))
                     return
+                elif self.path == "/warranty/state":
+                    raw_id, = form["id"]
+                    state, = form["state"]
+                    reason, = form["reason"]
+                    if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 19:
+                        raise ValueError
+                    ticket_id = int(raw_id)
+                    result = care.transition_warranty(ticket_id, state, 0, reason)
+                    record_admin_change(shop, "warranty_status", ticket_id, result)
+                elif self.path == "/warranty/assign":
+                    raw_id, = form["id"]
+                    raw_admin, = form["admin_id"]
+                    reason, = form["reason"]
+                    if (not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 19
+                            or not raw_admin.isascii() or not raw_admin.isdigit() or len(raw_admin) > 19):
+                        raise ValueError
+                    ticket_id, admin_id = int(raw_id), int(raw_admin)
+                    care.assign_warranty(ticket_id, admin_id, 0, reason)
+                    record_admin_change(shop, "warranty_assignment", ticket_id, str(admin_id))
+                elif self.path == "/warranty/expiry":
+                    raw_id, = form["id"]
+                    expires_at, = form["expires_at"]
+                    reason, = form["reason"]
+                    if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 19:
+                        raise ValueError
+                    ticket_id = int(raw_id)
+                    eligibility = care.set_warranty_expiry(ticket_id, expires_at or None, 0, reason)
+                    record_admin_change(shop, "warranty_eligibility", ticket_id, eligibility)
+                elif self.path == "/warranty/notification-review":
+                    raw_id, = form["id"]
+                    decision, = form["decision"]
+                    evidence, = form["evidence"]
+                    if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 19:
+                        raise ValueError
+                    notification_id = int(raw_id)
+                    if not 0 < notification_id < 2**63:
+                        raise ValueError
+                    try:
+                        result = care.review_warranty_notification(notification_id, decision, evidence, 0)
+                    except ValueError:
+                        self.respond(409)
+                        return
+                    record_admin_change(shop, "warranty_notification_review", notification_id,
+                                        f"{decision}:{result}")
                 elif self.path == "/resellers/issue":
                     label, = form["label"]
                     label = label.strip()
@@ -1357,6 +1661,25 @@ def handler_for(shop, password, *, mode="MOCK"):
                     key_id, token = resellers.issue(label)
                     record_reseller_action(shop, "issue_reseller_key", key_id)
                     self.respond(200, admin_page("Đại lý", reseller_section(shop, csrf, revealed=token)))
+                    return
+                elif self.path in ("/reseller-profiles/approve", "/reseller-profiles/suspend"):
+                    raw_owner, = form["owner"]
+                    if not raw_owner.isascii() or not raw_owner.isdigit() or len(raw_owner) > 19:
+                        raise ValueError
+                    profile_owner = int(raw_owner)
+                    if not 0 < profile_owner < 2**63:
+                        raise ValueError
+                    if self.path.endswith("/approve"):
+                        changed = resellers.approve(profile_owner, 0)
+                        action = "approve_reseller_profile"
+                    else:
+                        changed = resellers.suspend(profile_owner, 0)
+                        action = "suspend_reseller_profile"
+                    if not changed:
+                        self.respond(409)
+                        return
+                    record_admin_change(shop, action, profile_owner)
+                    self.respond(200, admin_page("Đại lý", reseller_section(shop, csrf)))
                     return
                 elif self.path in ("/resellers/revoke", "/resellers/rotate"):
                     raw_id, = form["id"]

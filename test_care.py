@@ -35,6 +35,32 @@ class CustomerCareTests(unittest.TestCase):
         self.assertIn("MOCK never charges real money", faq)
         self.assertIn("/faq", customer_reply(self.care, 1, ["/support"], locale="en"))
 
+    def test_reseller_self_service_application_and_one_time_key_lifecycle(self):
+        from reseller import ApiError, Resellers
+
+        application = customer_reply(self.care, 4101, ["/api_register", "Demo", "shop"])
+        self.assertIn("chờ", application)
+        self.assertIn("awaiting admin approval", customer_reply(
+            self.care, 4101, ["/api_register", "Demo", "shop"], locale="en"))
+        self.assertIn("chưa được duyệt", customer_reply(self.care, 4101, ["/api_key"]))
+        admin = TelegramAdmin(self.shop, [77])
+        self.assertIn("/admin_reseller_approve 4101", admin.reply(77, ["/admin_reseller_pending"]))
+        self.assertIn("duyệt", admin.reply(77, ["/admin_reseller_approve", "4101"]))
+        key_reply = customer_reply(self.care, 4101, ["/api_key"])
+        token = key_reply.splitlines()[-1]
+        api = Resellers(self.shop)
+        key_id = api.authenticate("Bearer " + token, "orders:create")
+        self.assertIn("chỉ hiển thị", key_reply)
+        self.assertIn("đã có khóa", customer_reply(self.care, 4101, ["/api_key"]))
+        rotated = customer_reply(self.care, 4101, ["/api_key_rotate"]).splitlines()[-1]
+        with self.assertRaises(ApiError):
+            api.authenticate("Bearer " + token)
+        self.assertEqual(api.authenticate("Bearer " + rotated), key_id)
+        self.assertIn("thu hồi", customer_reply(self.care, 4101, ["/api_key_revoke"]))
+        with self.assertRaises(ApiError):
+            api.authenticate("Bearer " + rotated)
+        self.assertIn("tạm dừng", admin.reply(77, ["/admin_reseller_suspend", "4101"]))
+
     def test_customer_can_reply_to_owned_open_ticket_and_read_thread(self):
         ticket = self.care.create(31, "The first message")
 
@@ -115,6 +141,56 @@ class CustomerCareTests(unittest.TestCase):
         first = self.care.create(1, "Lỗi", order)
         self.assertEqual(first, self.care.create(1, "Lỗi", order))
         self.assertEqual(len(self.care.list(1)), 1)
+
+    def test_warranty_lifecycle_explicit_policy_history_reopen_guard_and_notice_review(self):
+        order, _ = self.shop.checkout(19, 1, 1)
+        self.shop.pay_mock(19, order)
+        ticket = self.care.create(19, "License does not activate", order)
+        self.assertEqual(self.care.warranty_case(19, ticket)["eligibility"], "UNKNOWN")
+        self.care.assign_warranty(ticket, 700, 99, "Assigned to admin")
+        self.assertEqual(self.care.set_warranty_expiry(
+            ticket, "2099-12-31T23:59:00+07:00", 99, "Verified product policy"), "ELIGIBLE")
+        for state in ("IN_REVIEW", "WAITING_SUPPLIER", "APPROVED", "REPLACEMENT_PENDING", "RESOLVED"):
+            self.care.transition_warranty(ticket, state, 99, "operator update")
+        history = self.care.warranty_history(19, ticket)
+        self.assertEqual(history[0]["new_state"], "RESOLVED")
+        self.assertEqual(history[0]["reason"], "")
+        self.assertEqual(self.care.warranty_history(19, ticket, include_reasons=True)[0]["reason"],
+                         "operator update")
+        second = self.care.create(19, "Another report", order)
+        with self.assertRaisesRegex(ValueError, "đang mở"):
+            self.care.transition_warranty(ticket, "OPEN", 99, "Reopen request")
+        self.assertNotEqual(ticket, second)
+
+        notice_id = self.care.warranty_notification_queue()[0]["id"]
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE warranty_notifications SET state='SENT' WHERE id<>?", (notice_id,))
+        def uncertain(*args, **kwargs):
+            raise TimeoutError("send result unknown")
+        self.assertFalse(self.care.deliver_warranty_notification(uncertain))
+        self.assertFalse(self.care.deliver_warranty_notification(lambda *a, **k: None))
+        with self.assertRaises(ValueError):
+            self.care.review_warranty_notification(notice_id, "retry", "", 99)
+        self.assertEqual(self.care.review_warranty_notification(
+            notice_id, "retry", "checked chat delivery history", 99), "PENDING")
+        sent = []
+        self.assertTrue(self.care.deliver_warranty_notification(
+            lambda method, **kwargs: sent.append((method, kwargs))))
+        self.assertEqual(sent[0][1]["protect_content"], True)
+
+    def test_expired_warranty_cannot_be_approved(self):
+        order, _ = self.shop.checkout(20, 1, 1)
+        self.shop.pay_mock(20, order)
+        ticket = self.care.create(20, "Expired license", order)
+        self.care.set_warranty_expiry(ticket, "2099-01-01T00:00:00Z", 1, "Supplier policy confirmed")
+        self.care.transition_warranty(ticket, "IN_REVIEW", 1, "Reviewing")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE warranty_cases SET expires_at='2000-01-01T00:00:00+00:00' WHERE ticket_id=?",
+                       (ticket,))
+        with self.assertRaisesRegex(ValueError, "hết hạn"):
+            self.care.transition_warranty(ticket, "APPROVED", 1, "Approve")
+        self.assertEqual(self.care.warranty_case(20, ticket)["eligibility"], "EXPIRED")
+        self.assertEqual(self.care.warranty_history(20, ticket)[0]["new_state"], "EXPIRED")
 
     def test_new_warranty_report_is_added_to_existing_thread_and_duplicate_is_idempotent(self):
         order, _ = self.shop.checkout(13, 1, 1)

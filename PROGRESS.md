@@ -1,5 +1,14 @@
 # Tiến độ hiện tại — BWD Auto Shop
 
+## V9.1 continuation — 2026-12-10 (active)
+
+- Resumed from actual `main` base `36e2f44293f899b8b619fd84f85e3f034d3f67bd`; origin matched. Existing `work/` left untouched.
+- Added uncommitted CSV/XLSX customer/admin exports with date/status/product filters, owner scoping, revenue summary, typed XLSX values, formula-safety, authenticated admin route and `orders.created_at` migration.
+- Added a bounded CanBoSo Buyer API 2.3.0 balance parser/adapter with fixture tests; no live API request.
+- Final full regression: 252/252 in 51.177 s; supplier/warranty focused tests: 26/26; compile: 71 root Python files. `git diff --check` passes.
+- Register: 40 leaves/20 groups; 37 applicable; 19/37 verified offline, 36/37 source present, 0/37 live verified. Exact proprietary reference parity is not calculable; no 99% claim.
+- Independent review found and the final code closes late-response, cross-registry stale-lease, and malformed terminal-claim failover paths. Failover still requires a provider adapter that implements terminal fencing; none is live-wired.
+
 ## V9 checkpoint — 2026-12-10
 
 - Deep source/reference inventory and license review complete; reports/v9 contains the matrices and provenance.

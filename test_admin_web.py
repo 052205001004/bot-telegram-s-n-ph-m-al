@@ -27,15 +27,20 @@ def running_admin(shop, mode="MOCK"):
         worker.start()
         connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
 
-        def request(method, path, form=None, *, authenticated=True):
+        def request(method, path, form=None, *, authenticated=True, raw_body=None, content_type=None):
             headers = dict(auth) if authenticated else {}
-            body = None
+            body = raw_body
             if form is not None:
                 body = urlencode(form)
                 headers["Content-Type"] = "application/x-www-form-urlencoded"
+            elif content_type:
+                headers["Content-Type"] = content_type
             connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()
-            result = response.status, response.read().decode()
+            content_type = response.getheader("Content-Type", "")
+            content = response.read()
+            request.last_headers = {key.lower(): value for key, value in response.getheaders()}
+            result = response.status, (content.decode() if content_type.startswith("text/") else content)
             return result
 
         try:
@@ -47,6 +52,41 @@ def running_admin(shop, mode="MOCK"):
 
 
 class AdminTests(unittest.TestCase):
+    def test_admin_order_filters_and_xlsx_export_are_authenticated_and_readable(self):
+        from openpyxl import load_workbook
+        import io
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "orders.sqlite")
+            shop.seed()
+            order, _ = shop.checkout(41, 1, 1)
+            shop.confirm_mock(41, order)
+            other, _ = shop.checkout(42, 1, 1)
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE orders SET created_at=? WHERE id=?", ("2026-12-01 09:00:00", order))
+                db.execute("UPDATE orders SET created_at=? WHERE id=?", ("2026-12-02 09:00:00", other))
+                db.execute("UPDATE products SET name=? WHERE id=1", ("=HYPERLINK(\"https://bad\")",))
+            with running_admin(shop) as request:
+                status, page = request("GET", "/orders?date_from=2026-12-01&date_to=2026-12-01&status=PAID&product_id=1")
+                self.assertEqual(status, 200)
+                self.assertIn(order, page)
+                self.assertNotIn(other, page)
+                status, data = request("GET", "/orders/export?format=xlsx&date_from=2026-12-01&date_to=2026-12-01&status=PAID&product_id=1")
+                self.assertEqual(status, 200)
+                self.assertEqual(request.last_headers["content-type"],
+                                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self.assertIn('filename="bwd-orders.xlsx"', request.last_headers["content-disposition"])
+                self.assertIsInstance(data, bytes)
+                workbook = load_workbook(io.BytesIO(data), data_only=False)
+                orders = workbook["Đơn hàng"]
+                self.assertEqual(orders.max_row, 2)
+                self.assertEqual(orders["A2"].value, order)
+                self.assertEqual(orders["B2"].value, 41)
+                self.assertEqual(orders["D2"].value, "'=HYPERLINK(\"https://bad\")")
+                self.assertNotEqual(orders["D2"].data_type, "f")
+                self.assertEqual(request("GET", "/orders/export?format=bad")[0], 400)
+                self.assertEqual(request("GET", "/orders/export?format=xlsx", authenticated=False)[0], 401)
+
     def test_internal_inventory_admin_imports_encrypted_codes_only_in_mock_mode(self):
         from product_admin import ProductAdmin
 
@@ -70,10 +110,45 @@ class AdminTests(unittest.TestCase):
                 self.assertNotIn("private-code-1", page)
                 self.assertNotIn("private-code-2", page)
                 self.assertEqual(request("GET", "/internal-inventory", authenticated=False)[0], 401)
-
             order, _ = shop.checkout(41, product, 1)
             shop.pay_mock(41, order)
             self.assertEqual(shop.fulfill_mock(order), "Mã sản phẩm:\nprivate-code-1")
+
+    def test_internal_inventory_admin_accepts_xlsx_file_upload(self):
+        from io import BytesIO
+        from openpyxl import Workbook
+        from product_admin import ProductAdmin
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "inventory-upload.sqlite")
+            shop.seed()
+            inventory = shop.configure_internal_inventory(bytes(range(32)))
+            product = ProductAdmin(shop).save(0, "Uploaded keys", 10000, 0)
+            inventory.enable(product)
+            workbook = Workbook()
+            workbook.active.append(["Code"])
+            workbook.active.append(["xlsx-license-1"])
+            stream = BytesIO()
+            workbook.save(stream)
+            with running_admin(shop) as request:
+                _, page = request("GET", "/internal-inventory")
+                csrf = re.search(r'name="csrf" value="([^\"]+)"', page)[1]
+                boundary = "bwd-test-boundary"
+                parts = [
+                    f"--{boundary}\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n{csrf}\r\n".encode(),
+                    f"--{boundary}\r\nContent-Disposition: form-data; name=\"product\"\r\n\r\n{product}\r\n".encode(),
+                    f"--{boundary}\r\nContent-Disposition: form-data; name=\"codes\"\r\n\r\n\r\n".encode(),
+                    f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"keys.xlsx\"\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n".encode(),
+                    stream.getvalue(), f"\r\n--{boundary}--\r\n".encode(),
+                ]
+                status, page = request("POST", "/internal-inventory/import", raw_body=b"".join(parts),
+                                       content_type=f"multipart/form-data; boundary={boundary}")
+                self.assertEqual(status, 200)
+                self.assertIn("Đã nhập 1 mã", page)
+                self.assertNotIn("xlsx-license-1", page)
+            order, _ = shop.checkout(43, product, 1)
+            shop.pay_mock(43, order)
+            self.assertEqual(shop.fulfill_mock(order), "Mã sản phẩm:\nxlsx-license-1")
 
     def test_internal_inventory_admin_route_is_blocked_outside_mock(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -193,6 +268,14 @@ class AdminTests(unittest.TestCase):
             self.assertIn("Đang hoàn tiền", html)
             self.assertNotIn("Đã thanh toán</td>", html)
             self.assertNotIn("charge-fixture", html)
+            filtered = payments_page(shop, filters={
+                "owner": "17", "status": "Đang hoàn tiền", "search": order[:8],
+            })
+            self.assertIn(order, filtered)
+            self.assertIn('name="date_from"', filtered)
+            self.assertNotIn("charge-fixture", filtered)
+            with self.assertRaises(ValueError):
+                payments_page(shop, filters={"date_from": "2026-12-31", "date_to": "2026-01-01"})
 
             detail = order_detail_page(shop, order)
             self.assertIn("Đang hoàn tiền", detail)
@@ -867,11 +950,12 @@ class AdminTests(unittest.TestCase):
                     worker.join()
 
     def test_reseller_key_management_shows_secrets_once_and_audits_lifecycle(self):
-        from reseller import digest
+        from reseller import Resellers, digest
 
         with tempfile.TemporaryDirectory() as folder:
             shop = Shop(Path(folder) / "reseller-admin.sqlite")
             shop.seed()
+            Resellers(shop).apply(8801, "Self Service Agency")
             with ThreadingHTTPServer(("127.0.0.1", 0), handler_for(shop, "test-password")) as server:
                 worker = Thread(target=server.serve_forever)
                 worker.start()
@@ -885,6 +969,19 @@ class AdminTests(unittest.TestCase):
                         self.assertEqual(response.status, 200)
                         html = response.read().decode()
                         csrf = re.search(r'name="csrf" value="([^"]+)"', html)[1]
+                        self.assertIn("Self Service Agency", html)
+                        conn.request("POST", "/reseller-profiles/approve",
+                                     urlencode({"owner": 8801, "csrf": csrf}), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 200)
+                        approved = response.read().decode()
+                        self.assertIn("APPROVED", approved)
+                        conn.request("POST", "/reseller-profiles/suspend",
+                                     urlencode({"owner": 8801, "csrf": csrf}), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 200)
+                        suspended = response.read().decode()
+                        self.assertIn("SUSPENDED", suspended)
 
                         conn.request("POST", "/resellers/issue",
                                      urlencode({"label": "Test Agency", "csrf": csrf}), headers=auth)
@@ -897,7 +994,7 @@ class AdminTests(unittest.TestCase):
                                 "SELECT id,hash FROM reseller_keys WHERE label='Test Agency'"
                             ).fetchone()
                             actions = db.execute(
-                                "SELECT action,target FROM admin_actions ORDER BY id"
+                                "SELECT action,target FROM admin_actions WHERE action='issue_reseller_key'"
                             ).fetchall()
                         self.assertEqual(stored_hash, digest(token))
                         self.assertNotIn(token, issued.split("<code>", 1)[0])
@@ -929,7 +1026,8 @@ class AdminTests(unittest.TestCase):
                         self.assertNotIn(rotated, revoked)
                         with closing(shop.connect()) as db:
                             state, count = db.execute(
-                                "SELECT revoked,(SELECT COUNT(*) FROM admin_actions) "
+                                "SELECT revoked,(SELECT COUNT(*) FROM admin_actions "
+                                "WHERE action IN ('issue_reseller_key','rotate_reseller_key','revoke_reseller_key')) "
                                 "FROM reseller_keys WHERE id=?", (key_id,)
                             ).fetchone()
                         self.assertEqual((state, count), (1, 3))
@@ -938,6 +1036,43 @@ class AdminTests(unittest.TestCase):
                 finally:
                     server.shutdown()
                     worker.join()
+
+    def test_warranty_notification_review_is_authenticated_audited_and_one_shot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "warranty-notice.sqlite")
+            shop.seed()
+            order, _ = shop.checkout(77, 1, 1)
+            shop.pay_mock(77, order)
+            care = CustomerCare(shop)
+            ticket = care.create(77, "Warranty issue", order)
+            care.transition_warranty(ticket, "WAITING_CUSTOMER", 9, "Need details")
+            with closing(shop.connect()) as db, db:
+                notice_id = db.execute("SELECT id FROM warranty_notifications").fetchone()[0]
+                db.execute("UPDATE warranty_notifications SET state='NEEDS_REVIEW' WHERE id=?", (notice_id,))
+
+            with running_admin(shop) as request:
+                status, page = request("GET", "/")
+                self.assertEqual(status, 200)
+                self.assertIn("Đối soát thông báo bảo hành", page)
+                self.assertIn(f'value="{notice_id}"', page)
+                csrf = re.search(r'name="csrf" value="([^\"]+)"', page)[1]
+                form = {"csrf": csrf, "id": notice_id, "decision": "retry", "evidence": "checked delivery log"}
+                self.assertEqual(request("POST", "/warranty/notification-review", {
+                    **form, "csrf": "wrong",
+                })[0], 403)
+                self.assertEqual(request("POST", "/warranty/notification-review", form)[0], 303)
+                self.assertEqual(request("POST", "/warranty/notification-review", form)[0], 409)
+
+            with closing(shop.connect()) as db:
+                state, reviews = db.execute(
+                    "SELECT state,(SELECT COUNT(*) FROM warranty_notification_reviews) "
+                    "FROM warranty_notifications WHERE id=?", (notice_id,),
+                ).fetchone()
+                audit = db.execute(
+                    "SELECT action,target FROM admin_actions WHERE action='warranty_notification_review'"
+                ).fetchone()
+            self.assertEqual((state, reviews), ("PENDING", 1))
+            self.assertEqual(tuple(audit), ("warranty_notification_review", notice_id))
 
     def test_delivery_review_requires_mode_key_and_needs_review_state(self):
         from stars import Stars

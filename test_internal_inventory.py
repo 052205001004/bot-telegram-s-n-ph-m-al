@@ -1,11 +1,16 @@
 import tempfile
 import unittest
+from io import BytesIO
+import hashlib
+import hmac
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
 from product_admin import ProductAdmin
 from shop import Shop
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from internal_inventory import InternalInventory
 
 
 class InternalInventoryTests(unittest.TestCase):
@@ -63,6 +68,88 @@ class InternalInventoryTests(unittest.TestCase):
             self.inventory.add(self.product, "same")
         with self.assertRaisesRegex(ValueError, "tồn kho bằng 0"):
             self.inventory.enable(1)
+
+    def test_csv_and_xlsx_import_are_static_text_only_and_deduplicated(self):
+        from openpyxl import Workbook
+
+        self.assertEqual(self.inventory.import_csv(
+            self.product, b"Code\r\ncsv-license-1\r\ncsv-license-2\r\n"
+        ), 2)
+        workbook = Workbook()
+        workbook.active.append(["Code"])
+        workbook.active.append(["xlsx-license"])
+        stream = BytesIO()
+        workbook.save(stream)
+        self.assertEqual(self.inventory.import_xlsx(self.product, stream.getvalue()), 1)
+        bad = Workbook()
+        bad.active["A1"] = "=1+1"
+        bad.active["A1"].data_type = "f"
+        stream = BytesIO()
+        bad.save(stream)
+        with self.assertRaisesRegex(ValueError, "công thức"):
+            self.inventory.import_xlsx(self.product, stream.getvalue())
+        with self.assertRaisesRegex(ValueError, "đã có"):
+            self.inventory.import_csv(self.product, b"csv-license-1\n")
+        self.assertEqual(self.inventory.summary(self.product)["available"], 3)
+
+    def test_batches_expire_and_manual_adjustments_are_audited(self):
+        self.inventory.add(self.product, "expired-license", source="TXT",
+                           expires_at="2020-01-01T00:00:00+00:00")
+        summary = self.inventory.summary(self.product)
+        self.assertEqual((summary["available"], summary["expired"]), (0, 1))
+        self.assertEqual(self.inventory.add(self.product, "manual-license"), 1)
+        row = self.inventory.admin_items()[0]
+        self.assertEqual(row["state"], "AVAILABLE")
+        self.assertEqual(self.inventory.expire_items(self.product, [row["id"]], "Operator correction"), 1)
+        summary = self.inventory.summary(self.product)
+        self.assertEqual((summary["available"], summary["expired"]), (0, 2))
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM internal_inventory_batches WHERE product=?", (self.product,),
+            ).fetchone()[0], 2)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM internal_inventory_audit WHERE product=?", (self.product,),
+            ).fetchone()[0], 4)
+
+    def test_v1_inventory_migration_preserves_encrypted_items(self):
+        path = Path(self.shop.path).with_name("legacy-inventory.sqlite")
+        legacy_shop = Shop(path)
+        product = ProductAdmin(legacy_shop).save(0, "Legacy encrypted keys", 10000, 0)
+        key = bytes(range(32))
+        value = "legacy-private-code"
+        fingerprint_key = hmac.digest(key, b"bwd-internal-inventory/fingerprint/v1", "sha256")
+        fingerprint = hmac.digest(fingerprint_key, value.encode(), "sha256").hex()
+        nonce = b"legacy-nonce"
+        ident = 101
+        ciphertext = nonce + AESGCM(key).encrypt(nonce, value.encode(), f"inventory:{product}:{ident}".encode())
+        with closing(legacy_shop.connect()) as db, db:
+            db.executescript(f"""
+                INSERT INTO schema_versions(component,version) VALUES ('internal_inventory',1);
+                CREATE TABLE internal_inventory_products(product INTEGER PRIMARY KEY REFERENCES products(id) ON DELETE RESTRICT);
+                INSERT INTO internal_inventory_products VALUES ({product});
+                CREATE TABLE internal_inventory_items (
+                    id INTEGER PRIMARY KEY, product INTEGER NOT NULL REFERENCES internal_inventory_products(product),
+                    fingerprint TEXT NOT NULL UNIQUE, ciphertext BLOB NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('AVAILABLE','RESERVED','DELIVERED')),
+                    order_id TEXT REFERENCES orders(id), UNIQUE(order_id,id),
+                    CHECK((state='AVAILABLE' AND order_id IS NULL) OR
+                          (state IN ('RESERVED','DELIVERED') AND order_id IS NOT NULL))
+                );
+                CREATE INDEX internal_inventory_available ON internal_inventory_items(product,state,id);
+                CREATE TABLE internal_inventory_deliveries(order_id TEXT PRIMARY KEY REFERENCES orders(id),ciphertext BLOB NOT NULL);
+            """)
+            db.execute("INSERT INTO internal_inventory_items(id,product,fingerprint,ciphertext,state) VALUES (?,?,?,?,?)",
+                       (ident, product, fingerprint, ciphertext, "AVAILABLE"))
+        inventory = InternalInventory(legacy_shop, key)
+        with closing(legacy_shop.connect()) as db:
+            item = db.execute("SELECT * FROM internal_inventory_items WHERE id=?", (ident,)).fetchone()
+            version = db.execute("SELECT version FROM schema_versions WHERE component='internal_inventory'").fetchone()[0]
+            violations = db.execute("PRAGMA foreign_key_check").fetchall()
+        self.assertEqual(inventory._open_item(item["id"], item["product"], item["ciphertext"]), value)
+        self.assertIsNone(item["batch_id"])
+        self.assertIsNone(item["expires_at"])
+        self.assertEqual(version, 2)
+        self.assertEqual(violations, [])
 
     def test_insufficient_inventory_does_not_partially_allocate(self):
         self.inventory.add(self.product, "only-one")

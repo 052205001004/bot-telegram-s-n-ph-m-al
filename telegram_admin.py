@@ -12,7 +12,9 @@ class TelegramAdmin:
     commands = {"/admin", "/admin_tickets", "/admin_ticket", "/admin_reply", "/admin_warranties", "/admin_close",
                 "/admin_products", "/admin_stock", "/admin_markup", "/admin_orders", "/admin_order",
                 "/admin_customers", "/admin_customer", "/admin_resellers", "/admin_subscribers",
-                "/admin_unsubscribe"}
+                "/admin_unsubscribe", "/admin_reseller_pending", "/admin_reseller_approve",
+                "/admin_reseller_suspend", "/admin_warranty_state", "/admin_warranty_assign",
+                "/admin_warranty_expiry"}
 
     def __init__(self, shop, ids, *, mock=False):
         self.shop = shop
@@ -20,6 +22,8 @@ class TelegramAdmin:
         self.mock = mock
         self.pricing = Pricing(shop)
         self.care = CustomerCare(shop)
+        from reseller import Resellers
+        self.resellers = Resellers(shop)
         migrate(shop.path, "telegram_admin", ((
             """CREATE TABLE admin_actions (
                 id INTEGER PRIMARY KEY, actor INTEGER NOT NULL, action TEXT NOT NULL,
@@ -41,6 +45,11 @@ class TelegramAdmin:
                         "/admin_close <mã> [phản hồi cho khách]\n/admin_orders [trang]\n"
                         "/admin_order <mã đơn>\n/admin_products\n/admin_customers [trang]\n"
                         "/admin_customer <Telegram ID>\n/admin_resellers [trang]\n"
+                        "/admin_reseller_pending\n/admin_reseller_approve <Telegram ID>\n"
+                        "/admin_reseller_suspend <Telegram ID>\n"
+                        "/admin_warranty_state <ticket> <STATE> <lý do>\n"
+                        "/admin_warranty_assign <ticket> <admin ID> <ghi chú>\n"
+                        "/admin_warranty_expiry <ticket> <ISO-8601|none> <chính sách>\n"
                         "/admin_subscribers [trang]\n/admin_unsubscribe <Telegram ID> <mock|canboso> <mã>\n"
                         "/admin_markup <shop|kind|category|sku> <mục|mã nhóm> <điểm cơ bản>" + stock_menu)
             case ["/admin_customers", *params]:
@@ -70,6 +79,42 @@ class TelegramAdmin:
                 if len(rows) > 10:
                     lines.append(f"/admin_resellers {page + 1}")
                 return "\n".join(lines)
+            case ["/admin_reseller_pending"]:
+                rows = self.resellers.pending_profiles()
+                return "\n".join(
+                    f"#{row['owner']} · {row['label'][:100]} · /admin_reseller_approve {row['owner']}"
+                    for row in rows
+                ) or "Không có hồ sơ đại lý đang chờ duyệt."
+            case ["/admin_reseller_approve", owner_id]:
+                if not self.valid_identifier(owner_id):
+                    return "Dùng /admin_reseller_approve <Telegram ID>."
+                changed = self.resellers.approve(int(owner_id), owner)
+                if changed:
+                    self.audit(owner, "approve_reseller_profile", int(owner_id))
+                return "Đã duyệt hồ sơ đại lý." if changed else "Không tìm thấy hồ sơ đang chờ duyệt."
+            case ["/admin_reseller_suspend", owner_id]:
+                if not self.valid_identifier(owner_id):
+                    return "Dùng /admin_reseller_suspend <Telegram ID>."
+                changed = self.resellers.suspend(int(owner_id), owner)
+                if changed:
+                    self.audit(owner, "suspend_reseller_profile", int(owner_id))
+                return "Đã tạm dừng hồ sơ và thu hồi khóa." if changed else "Không tìm thấy hồ sơ đang hoạt động."
+            case ["/admin_warranty_state", ticket, state, *words]:
+                if not self.valid_identifier(ticket) or not words:
+                    return "Dùng /admin_warranty_state <ticket> <STATE> <lý do>."
+                result = self.care.transition_warranty(int(ticket), state.upper(), owner, " ".join(words))
+                return f"Đã cập nhật hồ sơ bảo hành #{ticket}: {result}."
+            case ["/admin_warranty_assign", ticket, admin_id, *words]:
+                if not self.valid_identifier(ticket) or not self.valid_identifier(admin_id) or not words:
+                    return "Dùng /admin_warranty_assign <ticket> <admin ID> <ghi chú>."
+                self.care.assign_warranty(int(ticket), int(admin_id), owner, " ".join(words))
+                return f"Đã gán hồ sơ bảo hành #{ticket} cho quản trị viên {admin_id}."
+            case ["/admin_warranty_expiry", ticket, expires, *words]:
+                if not self.valid_identifier(ticket) or not words:
+                    return "Dùng /admin_warranty_expiry <ticket> <ISO-8601|none> <chính sách>."
+                value = None if expires.casefold() == "none" else expires
+                eligibility = self.care.set_warranty_expiry(int(ticket), value, owner, " ".join(words))
+                return f"Đã ghi chính sách hồ sơ bảo hành #{ticket}: {eligibility}."
             case ["/admin_subscribers", *params]:
                 page = self.parse_page(params)
                 if page is None:
@@ -104,22 +149,28 @@ class TelegramAdmin:
                 rows = self.order_rows(order=order)
                 return self.order_line(rows[0]) if rows else "Không tìm thấy đơn."
             case ["/admin_tickets"] | ["/admin_warranties"]:
-                queue = (" WHERE order_id IS NOT NULL AND status='OPEN' ORDER BY id" if args[0] == "/admin_warranties"
-                         else " ORDER BY id DESC")
                 with closing(self.shop.connect()) as db:
                     rows = db.execute(
-                        "SELECT id, order_id, status FROM tickets" + queue + " LIMIT 15"
+                        "SELECT t.id,t.order_id,COALESCE(w.status,t.status) AS status,w.eligibility "
+                        "FROM tickets t LEFT JOIN warranty_cases w ON w.ticket_id=t.id" +
+                        (" WHERE t.order_id IS NOT NULL AND t.status='OPEN' ORDER BY t.id"
+                         if args[0] == "/admin_warranties" else " ORDER BY t.id DESC") + " LIMIT 15"
                     ).fetchall()
                 return "\n".join(
                     f"#{r['id']} · {'Bảo hành' if r['order_id'] else 'Hỗ trợ'} · {r['status']}"
+                    + (f" · {r['eligibility']}" if r["order_id"] else "")
                     for r in rows
                 ) or "Chưa có yêu cầu."
             case ["/admin_ticket", ticket]:
                 if not self.valid_identifier(ticket):
                     return "Dùng /admin_ticket <mã>."
                 with closing(self.shop.connect()) as db:
-                    row = db.execute("SELECT id,order_id,status,body,resolution FROM tickets WHERE id=?",
+                    row = db.execute("SELECT id,owner,order_id,status,body,resolution FROM tickets WHERE id=?",
                                      (ticket,)).fetchone()
+                    case = (db.execute(
+                        "SELECT status,eligibility,expires_at,assigned_admin,supplier_reference "
+                        "FROM warranty_cases WHERE ticket_id=?", (ticket,),
+                    ).fetchone() if row and row["order_id"] else None)
                 if not row:
                     return "Không tìm thấy yêu cầu."
                 lines = [f"#{row['id']} · {row['status']}", row['body']]
@@ -127,6 +178,18 @@ class TelegramAdmin:
                     lines.insert(1, f"Đơn {row['order_id']}")
                 if row['resolution']:
                     lines.append(f"Phản hồi · {row['resolution']}")
+                if row["order_id"]:
+                    if case:
+                        lines.append(
+                            f"Bảo hành · {case['status']} · {case['eligibility']} · "
+                            f"Hết hạn {case['expires_at'] or 'chưa xác định'} · "
+                            f"Phụ trách {case['assigned_admin'] or 'chưa gán'} · "
+                            f"Tham chiếu NCC {case['supplier_reference'] or 'chưa có'}"
+                        )
+                        history = self.care.warranty_history(row["owner"], int(ticket), limit=8,
+                                                             include_reasons=True)
+                        lines.extend(f"{event['created_at']} · {event['event']} · {event['reason']}"
+                                     for event in reversed(history))
                 messages = self.care.messages(row["id"], limit=6)
                 if len(messages) > 5:
                     lines.append("Hiển thị 5 phản hồi mới nhất; còn phản hồi cũ hơn.")
@@ -365,3 +428,10 @@ class TelegramAdmin:
                 (owner, action, target, value),
             )
             return "Đã lưu thay đổi."
+
+    def audit(self, actor, action, target):
+        with closing(self.shop.connect()) as db, db:
+            db.execute(
+                "INSERT INTO admin_actions(actor,action,target) VALUES (?,?,?)",
+                (actor, action, target),
+            )

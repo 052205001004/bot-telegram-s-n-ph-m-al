@@ -19,17 +19,17 @@ This is a source-derived BWD command map, not a claim that the reference bot acc
 | `/pay <order_id>` | Confirm a mock payment and simulated fulfillment. | Mock path only; not a live payment command. |
 | `/orders [page]` | List the customer's order/payment history for the active mode. | Owner-scoped and paginated. |
 | `/order <order_id>` | Show an owner-scoped order summary. | Returns not-found for another customer's order. |
-| `/orders_export` | Send the customer's CSV order history. | `MOCK`, `STARS_TEST`, and `LIVE_PURCHASE`; at least 11 and at most 10,000 orders. Not available in read-only mode. |
+| `/orders_export [csv|xlsx] [from=…] [to=…] [status=…] [product=…]` | Send the customer's filtered CSV or XLSX order history. | Owner-scoped; at least 1 and at most 10,000 exported rows. Not available in read-only mode. |
 | `/account` | Show join time, created order count and paid amounts. | Customer-scoped. |
 | `/wallet`, `/transactions` | Show BWD payment history and explanatory mode-specific note. | Does not expose a BWD-held deposit balance. |
-| `/api` | Show BWD reseller API information and OpenAPI link. | Requests for API keys go through support; local API details are in [reseller-openapi.yaml](../reseller-openapi.yaml). |
+| `/api`, `/api_register <name>`, `/api_key`, `/api_key_rotate`, `/api_key_revoke` | Show docs; apply for reseller profile; create, rotate, or revoke own profile key after admin approval. New keys show once and replies use protected content. | Loopback MOCK API only; OpenAPI at [reseller-openapi.yaml](../reseller-openapi.yaml). Legacy operator-issued keys remain supported. |
 | `/faq` | Show localized static answers about shopping, order lookup, mock/Stars payment, warranty, support and CSV export. | This is BWD help content, not observed reference behavior. |
 | `/support <description>` | Open a support ticket. | Description length 1–500 characters. `/support` alone shows instructions. |
 | `/tickets` | List up to 10 recent tickets owned by the customer. | Support and warranty tickets. |
 | `/ticket <ticket_id>` | Show one owned ticket, initial body, status, optional resolution and up to five latest thread messages. | Owner-scoped; indicates when older thread messages were omitted. |
 | `/ticket_reply <ticket_id> <message>` | Append a customer message to an owned ticket. | Ticket must be `OPEN`; message is 1–500 characters. Closed tickets reject replies. |
 | `/warranty <order_id> <description>` | Open a warranty ticket for an eligible delivered order. | Order must belong to requester; Stars order must be `SENT` and not refunded. One open warranty ticket per order. |
-| `/warranty_history [page]` | List warranty tickets with pagination. | Owner-scoped. Slot email change is unsupported because no verified provider API contract is available. |
+| `/warranty_history [page]` | List owned warranty cases and current status/explicit eligibility. | Owner-scoped; expiry remains UNKNOWN until an admin records a policy source. Email/slot change remains manual because no verified provider API contract is available. |
 | `/language` | Show language choices. | `/language vi`, `/language en`, or the localized choice labels select and persist language per customer. |
 | `/subscribe <product_id>` | Opt into restock notifications for a catalog product. | Requires product to exist in local products table. |
 | `/unsubscribe <product_id>` | Remove the customer's restock subscription. | Owner-scoped. |
@@ -52,6 +52,8 @@ All commands below require the sender ID to be in the configured admin allowlist
 | `/admin_markup <shop\|kind\|category\|sku> <target> <basis_points>` | Save a pricing rule. | Specificity order is SKU, category, supplier kind, then shop. |
 | `/admin_customers [page]`, `/admin_customer <telegram_id>` | Browse customer summaries or inspect one customer. |
 | `/admin_resellers [page]` | Browse reseller key metadata without displaying key material. |
+| `/admin_reseller_pending`, `/admin_reseller_approve <owner>`, `/admin_reseller_suspend <owner>` | Review pending applications, approve, or suspend an owner profile and its active API keys. |
+| `/admin_warranty_state <ticket> <state> <reason>`, `/admin_warranty_assign <ticket> <admin> <reason>`, `/admin_warranty_expiry <ticket> <ISO8601|unknown> <reason>` | Maintain manual warranty case state, owner assignment, and policy-backed eligibility/expiry. Supplier action is not inferred. |
 | `/admin_subscribers [page]` | Browse restock subscribers. |
 | `/admin_unsubscribe <telegram_id> <mock\|canboso> <product_id>` | Remove a customer's subscription for a source. |
 

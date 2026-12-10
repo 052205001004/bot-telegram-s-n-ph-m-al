@@ -9,7 +9,15 @@ This file separates the BWD local reseller API, the supplier interface expected 
 - `GET /api/v2/telegram-buyer/products`: list available products.
 - `POST /api/v2/telegram-buyer/purchase`: buy using a wallet balance.
 
-The screenshot also says the buyer should fund the wallet before purchase. It does not show complete schemas, response bodies, authentication rules, idempotency behavior or order lookup. These details remain `UNKNOWN` from reference evidence. The visible API key value is intentionally omitted.
+The screenshot also says the buyer should fund the wallet before purchase. It does not itself show complete schemas, response bodies, authentication rules, idempotency behavior or order lookup. The current public Swagger was separately read from its embedded OpenAPI document on 2026-12-10: OpenAPI 3.0.3, Buyer API 2.3.0. The visible API key value is intentionally omitted.
+
+### Published Buyer API 2.3.0 operations
+
+The current Swagger documents four operations: `GET /products`, `GET /orders`, `GET /balance`, and `POST /purchase`. The balance endpoint requires a `key` query parameter and returns exactly `success`, `lang`, `currency` (`VND` or `USD`), `balance` (number), and nullable date-time `updatedAt`. It defines 400/401 errors and 429 rate-limit guidance. BWD now has a bounded, schema-validating `parse_balance`/`fetch_balance` adapter, with fixture tests; no live balance call was made and the credential is never stored in this document.
+
+The product schema requires `productId`, `name`, `productType`, `price`, `availability`, `promotions`, and `purchaseRequirements`. Types are `account`, `slot`, or `upgrade_account`; purchase requirements can request email, account identifiers, a fixed quantity, or allowed slot months. The current BWD catalog parser is still narrower: it requires VND wallet and price currency, permits missing `productType`, and does not retain `purchaseRequirements`. Automatic purchase remains account-only. Slot and account-upgrade fields are not silently guessed or submitted.
+
+The published purchase contract supports VND/USD and optional `customer_email`, `customer_accounts`, and `slot_months`, with a required `Idempotency-Key`. `slot_chatgpt_business` needs email and an allowed month value; other `slot` products require email, quantity one, and must omit `slot_months`; `upgrade_account` needs one unique account identifier per quantity, or email as a single-item substitute. BWD has not implemented those optional purchase flows. Warranty/replacement/reconciliation APIs are not documented in the checked spec; automatic supplier warranty actions remain `UNKNOWN` / externally blocked.
 
 ## CanBoSo interface expected by BWD source
 

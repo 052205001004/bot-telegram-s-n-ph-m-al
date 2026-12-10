@@ -12,14 +12,17 @@ from unittest.mock import Mock, patch
 
 from catalog_snapshot import CatalogSnapshot
 from live_commerce import LiveCommerce
-from order_export import export_orders, telegram_csv
+from order_export import (
+    build_xlsx, export_admin_orders, export_filters, export_orders, export_xlsx_orders,
+    query_export_rows, telegram_csv, telegram_xlsx,
+)
 from shop import Shop, main
 from stars_sandbox import StarsSandbox
 from supplier import SupplierProduct
 from test_bot_locale import PollingFinished, message
 
 
-def telegram_responses(db, mode, updates):
+def telegram_responses(db, mode, updates, *, sent_calls=None):
     env = {
         "SHOP_MODE": mode, "SHOP_DB": str(db), "STARS_TEST_DB": str(db), "LIVE_SHOP_DB": str(db),
         "BOT_TOKEN": "unit-fixture", "TELEGRAM_TEST_BOT_TOKEN": "unit-fixture",
@@ -40,7 +43,10 @@ def telegram_responses(db, mode, updates):
                 uploaded = multipart_parts(request.data, request.get_header("Content-type"))
                 outgoing.append((method, uploaded[2].get_payload(decode=True)))
             else:
-                outgoing.append((method, json.loads(request.data)["text"]))
+                payload = json.loads(request.data)
+                if sent_calls is not None:
+                    sent_calls.append(payload)
+                outgoing.append((method, payload["text"]))
             result = {}
         return io.BytesIO(json.dumps({"ok": True, "result": result}).encode())
 
@@ -68,6 +74,170 @@ def csv_rows(document):
 
 
 class OrderExportTests(unittest.TestCase):
+    def test_self_service_reseller_key_reply_is_protected_content(self):
+        from reseller import Resellers
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "reseller-key-protect.sqlite")
+            shop.seed()
+            reseller = Resellers(shop)
+            reseller.apply(12, "Protected key")
+            reseller.approve(12, 77)
+            calls = []
+            telegram_responses(shop.path, "MOCK", [message(1, 12, "/api_key")], sent_calls=calls)
+            self.assertTrue(calls[0]["protect_content"])
+            token = calls[0]["text"].splitlines()[-1]
+            self.assertEqual(reseller.authenticate("Bearer " + token, "orders:create"),
+                             reseller.profile(12)["key"]["id"])
+    def test_order_creation_timestamp_migration_preserves_legacy_rows(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "legacy.sqlite"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.executescript("""
+                    CREATE TABLE schema_versions(component TEXT PRIMARY KEY, version INTEGER NOT NULL);
+                    INSERT INTO schema_versions VALUES ('shop',3);
+                    CREATE TABLE products(id INTEGER PRIMARY KEY,name TEXT NOT NULL,cost INTEGER NOT NULL,stock INTEGER NOT NULL);
+                    INSERT INTO products VALUES (1,'Legacy',1000,10);
+                    CREATE TABLE orders(id TEXT PRIMARY KEY,owner INTEGER NOT NULL,product INTEGER NOT NULL,
+                        qty INTEGER NOT NULL,total INTEGER NOT NULL,delivery TEXT);
+                    INSERT INTO orders VALUES ('legacy-order',7,1,1,1000,NULL);
+                    CREATE TABLE mock_payments(order_id TEXT PRIMARY KEY,amount INTEGER NOT NULL,
+                        confirmed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+                    CREATE TABLE checkout_intents(owner INTEGER NOT NULL,intent_key TEXT NOT NULL,
+                        product INTEGER NOT NULL,qty INTEGER NOT NULL,order_id TEXT NOT NULL UNIQUE,
+                        PRIMARY KEY(owner,intent_key));
+                    CREATE TABLE mock_delivery_reviews(order_id TEXT PRIMARY KEY,reason TEXT NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+                    CREATE TABLE mock_delivery_review_log(id INTEGER PRIMARY KEY,order_id TEXT NOT NULL,
+                        decision TEXT NOT NULL,evidence TEXT NOT NULL,reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+                """)
+            shop = Shop(path)
+            with closing(shop.connect()) as db:
+                row = db.execute("SELECT id,created_at FROM orders WHERE id='legacy-order'").fetchone()
+                version = db.execute("SELECT version FROM schema_versions WHERE component='shop'").fetchone()[0]
+            self.assertEqual(row["id"], "legacy-order")
+            self.assertIsNone(row["created_at"])
+            self.assertEqual(version, 5)
+            new_order, _ = shop.checkout(7, 1, 1)
+            with closing(shop.connect()) as db:
+                self.assertIsNotNone(db.execute(
+                    "SELECT created_at FROM orders WHERE id=?", (new_order,)
+                ).fetchone()[0])
+
+    def test_customer_export_filters_are_owner_scoped_and_date_status_product_checked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "test.sqlite")
+            shop.seed()
+            with closing(shop.connect()) as db, db:
+                db.execute("INSERT INTO products VALUES (2,'Other',1000,20)")
+            paid, _ = shop.checkout(12, 1, 1)
+            shop.confirm_mock(12, paid)
+            other_product, _ = shop.checkout(12, 2, 1)
+            other_owner, _ = shop.checkout(13, 1, 1)
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE orders SET created_at=? WHERE id=?", ("2026-12-01 09:00:00", paid))
+                db.execute("UPDATE orders SET created_at=? WHERE id=?", ("2026-12-02 09:00:00", other_product))
+                db.execute("UPDATE orders SET created_at=? WHERE id=?", ("2026-12-01 10:00:00", other_owner))
+            filters = export_filters(date_from="2026-12-01", date_to="2026-12-01", status="paid", product_id="1")
+            rows = query_export_rows(shop, owner=12, mode="MOCK", filters=filters)
+            self.assertEqual([row[0] for row in rows], [paid])
+            self.assertEqual(rows[0][7:9], ("PAID", "2026-12-01 09:00:00"))
+            with self.assertRaisesRegex(ValueError, "trước hoặc bằng"):
+                export_filters(date_from="2026-12-02", date_to="2026-12-01")
+
+    def test_admin_xlsx_includes_owner_and_only_exports_filtered_rows(self):
+        from openpyxl import load_workbook
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "test.sqlite")
+            shop.seed()
+            with closing(shop.connect()) as db, db:
+                db.execute("INSERT INTO products VALUES (2,'Other',1000,20)")
+            mine, _ = shop.checkout(12, 1, 1)
+            shop.checkout(13, 2, 1)
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE orders SET created_at=? WHERE id=?", ("2026-12-01 09:00:00", mine))
+            filters = export_filters(date_from="2026-12-01", date_to="2026-12-01", status="pending", product_id="1")
+            data = export_admin_orders(shop, filters=filters, format_name="xlsx", locale="en")
+            workbook = load_workbook(io.BytesIO(data), data_only=False)
+            orders = workbook["Orders"]
+            self.assertEqual(orders.max_row, 2)
+            self.assertEqual([cell.value for cell in orders[1]][:3], ["Order ID", "Customer ID", "Product ID"])
+            self.assertEqual(orders["B2"].value, 12)
+            self.assertEqual(orders["A2"].value, mine)
+
+    def test_admin_csv_escapes_formula_like_product_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "test.sqlite")
+            shop.seed()
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE products SET name=? WHERE id=1", ("=HYPERLINK(\"https://example.invalid\")",))
+            shop.checkout(12, 1, 1)
+            rows = csv_rows(export_admin_orders(shop, format_name="csv"))
+            self.assertEqual(rows[1][3], "'=HYPERLINK(\"https://example.invalid\")")
+
+    def test_customer_xlsx_command_exports_owned_workbook_and_multipart_type(self):
+        from openpyxl import load_workbook
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "test.sqlite")
+            shop.seed()
+            for _ in range(11):
+                shop.checkout(12, 1, 1)
+            shop.checkout(13, 1, 1)
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE orders SET created_at='2026-12-10 10:00:00' WHERE owner=12")
+                db.execute("UPDATE orders SET created_at='2026-12-10 11:00:00' WHERE owner=13")
+            command = "/orders_export xlsx from=2026-12-10 to=2026-12-10 status=pending product=1"
+            replies = telegram_responses(shop.path, "MOCK", [message(1, 12, command)])
+            self.assertEqual(len(replies), 1)
+            self.assertEqual(replies[0][0], "sendDocument")
+            workbook = load_workbook(io.BytesIO(replies[0][1]), data_only=False)
+            orders = workbook["Đơn hàng"]
+            self.assertEqual(orders.max_row, 12)
+            self.assertNotIn("Khách hàng", [cell.value for cell in orders[1]])
+            self.assertEqual(orders["G2"].value, "PENDING")
+            self.assertEqual(workbook["Tổng quan"]["C4"].value, 0)
+
+    def test_xlsx_multipart_has_real_xlsx_content_type_and_filename(self):
+        data, content_type = telegram_xlsx(12, b"xlsx fixture")
+        parts = multipart_parts(data, content_type)
+        self.assertEqual(parts[2].get_filename(), "bwd-orders.xlsx")
+        self.assertEqual(parts[2].get_content_type(),
+                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.assertEqual(parts[2].get_payload(decode=True), b"xlsx fixture")
+
+    def test_xlsx_is_readable_typed_summarized_and_formula_safe(self):
+        from datetime import datetime
+        from openpyxl import load_workbook
+
+        rows = [
+            ("=1+1", 12, "SKU-01", "Ứng dụng AI và streaming", 2, 300000, "VND", "DELIVERED",
+             "2026-12-10 10:30:00", True),
+            ("order-2", 13, "SKU-02", "Streaming", 1, 12, "XTR", "DELIVERED", None, True),
+        ]
+        data = build_xlsx(rows, locale="vi", include_owner=False)
+        workbook = load_workbook(io.BytesIO(data), data_only=False)
+        self.assertEqual(workbook.sheetnames, ["Tổng quan", "Đơn hàng"])
+        summary, orders = workbook.worksheets
+        self.assertEqual(summary["A1"].value, "Tổng quan doanh thu")
+        self.assertEqual(summary["A4"].value, "VND")
+        self.assertEqual(summary["C4"].value, 300000)
+        self.assertEqual(summary["A5"].value, "XTR")
+        self.assertEqual(summary["C5"].value, 12)
+        self.assertEqual(orders.max_row, 3)
+        self.assertNotIn("Khách hàng", [cell.value for cell in orders[1]])
+        self.assertEqual(orders["A2"].value, "'=1+1")
+        self.assertNotEqual(orders["A2"].data_type, "f")
+        self.assertEqual(orders["D2"].value, 2)
+        self.assertEqual(orders["E2"].value, 300000)
+        self.assertEqual(orders["H2"].value, datetime(2026, 12, 10, 10, 30))
+        self.assertEqual(orders["H2"].number_format, "yyyy-mm-dd hh:mm:ss")
+        self.assertTrue(orders.auto_filter.ref)
+        self.assertGreaterEqual(orders.column_dimensions["C"].width, 20)
+
     def test_export_is_owned_and_multipart_document_preserves_utf8(self):
         with tempfile.TemporaryDirectory() as folder:
             shop = Shop(Path(folder) / "test.sqlite")
@@ -218,7 +388,7 @@ class OrderExportTests(unittest.TestCase):
             shop.seed()
             with closing(shop.connect()) as db, db:
                 db.executemany(
-                    "INSERT INTO orders VALUES (?, 12, 1, 1, 1000, NULL)",
+                    "INSERT INTO orders(id,owner,product,qty,total,delivery) VALUES (?, 12, 1, 1, 1000, NULL)",
                     ((f"order-{i}",) for i in range(10000)),
                 )
             self.assertEqual(len(csv_rows(export_orders(shop, 12, "MOCK"))), 10001)

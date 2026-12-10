@@ -1,8 +1,13 @@
 openapi: 3.0.3
 info:
   title: BWD Auto Shop Reseller API
-  version: 1.0.0
-  description: Local mock catalog, checkout and simulated delivery.
+  version: 1.1.0
+  description: |
+    Local mock catalog, checkout and simulated delivery. A reseller applies in the private Telegram bot with
+    /api_register <name>; an allowlisted administrator approves the profile. Approved users create, rotate,
+    or revoke one API key with /api_key, /api_key_rotate, or /api_key_revoke. The secret is shown once,
+    stored as a digest, expires after 90 days, and receives explicit scopes and per-key rate limiting.
+    Usage logs record key ID, scope, route and time, never the token. This server remains MOCK-only and loopback-bound.
 servers:
   - url: http://127.0.0.1:8081
 security:
@@ -10,6 +15,7 @@ security:
 paths:
   /api/v1/products:
     get:
+      description: Requires `catalog:read` scope.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
@@ -28,6 +34,7 @@ paths:
           description: Request limit reached
   /api/v1/products/{product_id}:
     get:
+      description: Requires `catalog:read` scope.
       parameters:
         - name: product_id
           in: path
@@ -45,6 +52,7 @@ paths:
           description: Product absent
   /api/v1/orders:
     get:
+      description: Requires `orders:read` scope.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
@@ -58,6 +66,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/Order'
     post:
+      description: Requires `orders:create` scope. MOCK mode only; no real payment is verified.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -94,6 +103,7 @@ paths:
           description: Insufficient stock or idempotency key reused with different inputs
   /api/v1/orders/{order_id}:
     get:
+      description: Requires `orders:read` scope and is limited to orders owned by this key.
       parameters:
         - name: order_id
           in: path
@@ -111,6 +121,7 @@ paths:
           description: Order absent or owned by a different reseller
   /api/v1/orders/{order_id}/mock-confirm:
     post:
+      description: Requires `orders:confirm_mock` scope. It only simulates payment in MOCK mode.
       summary: Confirm and fulfill an owned mock order
       parameters:
         - name: order_id

@@ -1,5 +1,11 @@
 # BWD Auto Shop V6
 
+## V9.1 continuation — active
+
+V9.1 supersedes the V9 completion statements below for the current goal. The actual `main` HEAD was rescanned against all 20 groups and a fixed 40-leaf requirement register. Do not claim 99% until the strict formula is satisfied. Source changes include XLSX export, balance adapter, inventory lifecycle, reseller profile/key lifecycle, warranty workflow/outbox, and a tested provider registry boundary. Remaining limitations and their source feasibility are explicit in `reports/v9/REMAINING_BLOCKERS.md`. Base SHA: `36e2f44293f899b8b619fd84f85e3f034d3f67bd`; branch `main`; the pre-existing untracked `work/` is preserved.
+
+Current V9.1 checkpoint: 254/254 full tests pass in 44.882 seconds; focused supplier/warranty 26/26, Admin Web 28/28, shop/order-export 26/26, checkout/Stars/fulfillment 29/29; 71 root Python files compile. The evidence-gated register is 19/37 offline verified, 36/37 with source present, and 0/37 live verified. Exact reference parity is not calculable from the available screenshots/public contracts. Order-group source work is in progress: atomic MOCK payment exists, Telegram invoice coordination and recovery remain. Do not mark the Goal complete while source-feasible gaps remain.
+
 ## V9 Deep Source Comparison — active
 
 Feature-parity source upgrade is now the active objective. V7 remains recorded below as completed history.

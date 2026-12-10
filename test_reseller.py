@@ -58,12 +58,24 @@ class ResellerTests(unittest.TestCase):
                 status, product = request("GET", "/api/v1/products/1")
                 self.assertEqual(status, 200)
                 self.assertNotIn("cost", product)
+                with closing(self.shop.connect()) as db, db:
+                    db.execute("UPDATE reseller_keys SET scopes='[\"catalog:read\"]' WHERE id=?", (self.id,))
+                self.assertEqual(request("POST", "/api/v1/orders", '{"product_id":1,"quantity":1}')[0], 403)
+                with closing(self.shop.connect()) as db, db:
+                    db.execute(
+                        "UPDATE reseller_keys SET scopes='[\"catalog:read\",\"orders:read\",\"orders:create\",\"orders:confirm_mock\"]' WHERE id=?",
+                        (self.id,),
+                    )
                 status, order = request("POST", "/api/v1/orders", '{"product_id":1,"quantity":2}')
                 self.assertEqual(status, 200)
                 self.assertEqual(order["status"], "pending")
                 self.assertEqual(request("GET", "/api/v1/orders/" + order["id"]), (200, order))
                 self.assertEqual(request("GET", "/api/v1/orders"), (200, [order]))
                 self.assertEqual(request("GET", "/api/v1/orders")[0], 429)
+                with closing(self.shop.connect()) as db:
+                    self.assertEqual(db.execute(
+                        "SELECT COUNT(*) FROM reseller_key_usage WHERE key_id=?", (self.id,),
+                    ).fetchone()[0], 4)
                 self.assertTrue(self.api.revoke(self.id))
                 self.assertEqual(request("GET", "/api/v1/orders")[0], 401)
             finally:
@@ -82,6 +94,48 @@ class ResellerTests(unittest.TestCase):
         self.assertEqual(self.api.lookup(self.id, limit=1, offset=1), [first])
         self.api.revoke(self.id)
         self.assertIsNone(self.api.rotate(self.id))
+
+    def test_self_service_profile_approval_key_scopes_expiry_rotate_and_revoke(self):
+        owner = 99001
+        self.assertEqual(self.api.apply(owner, "Shop Partner"), "PENDING")
+        with self.assertRaisesRegex(ValueError, "chưa được duyệt"):
+            self.api.create_profile_key(owner)
+        self.assertTrue(self.api.approve(owner, 77))
+        token = self.api.create_profile_key(owner)
+        key = self.api.profile(owner)["key"]
+        self.assertEqual(self.api.authenticate("Bearer " + token, "catalog:read"), key["id"])
+        with self.assertRaises(ApiError) as denied:
+            self.api.authenticate("Bearer " + token, "payments:refund")
+        self.assertEqual(denied.exception.status, 403)
+        self.api.record_usage(key["id"], "catalog:read", "/api/v1/products")
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM reseller_key_usage WHERE key_id=?", (key["id"],),
+            ).fetchone()[0], 1)
+        replacement = self.api.rotate_profile_key(owner)
+        with self.assertRaises(ApiError):
+            self.api.authenticate("Bearer " + token)
+        self.assertEqual(self.api.authenticate("Bearer " + replacement), key["id"])
+        self.assertTrue(self.api.revoke_profile_key(owner))
+        with self.assertRaises(ApiError):
+            self.api.authenticate("Bearer " + replacement)
+
+    def test_expired_or_suspended_self_service_key_is_rejected(self):
+        owner = 99002
+        self.api.apply(owner, "Expiry test")
+        self.api.approve(owner, 77)
+        token = self.api.create_profile_key(owner)
+        key = self.api.profile(owner)["key"]
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE reseller_keys SET expires_at='2000-01-01 00:00:00' WHERE id=?", (key["id"],))
+        with self.assertRaises(ApiError):
+            self.api.authenticate("Bearer " + token)
+        replacement = self.api.rotate_profile_key(owner)
+        self.assertTrue(self.api.suspend(owner, 77))
+        with self.assertRaises(ApiError):
+            self.api.authenticate("Bearer " + replacement)
+        with self.assertRaisesRegex(ValueError, "chưa được duyệt"):
+            self.api.rotate_profile_key(owner)
 
     def test_products_returns_deterministic_sql_pages_without_loading_full_catalog(self):
         with closing(self.shop.connect()) as db, db:

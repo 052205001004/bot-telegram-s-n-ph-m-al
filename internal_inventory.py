@@ -1,6 +1,10 @@
 """Encrypted, one-time digital-code stock for the MOCK storefront."""
 import hashlib
 import hmac
+import csv
+import io
+import zipfile
+from datetime import datetime, timezone
 from contextlib import closing
 from secrets import token_bytes
 
@@ -39,7 +43,44 @@ class InternalInventory:
                 order_id TEXT PRIMARY KEY REFERENCES orders(id),
                 ciphertext BLOB NOT NULL
             )""",
-        ),))
+        ), (
+            "DROP INDEX internal_inventory_available",
+            """CREATE TABLE internal_inventory_batches (
+                id INTEGER PRIMARY KEY,
+                product INTEGER NOT NULL REFERENCES internal_inventory_products(product),
+                source TEXT NOT NULL CHECK(source IN ('TXT','CSV','XLSX','TEXT')),
+                item_count INTEGER NOT NULL CHECK(item_count > 0),
+                expires_at TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            "ALTER TABLE internal_inventory_items RENAME TO internal_inventory_items_v1",
+            """CREATE TABLE internal_inventory_items (
+                id INTEGER PRIMARY KEY,
+                product INTEGER NOT NULL REFERENCES internal_inventory_products(product),
+                batch_id INTEGER REFERENCES internal_inventory_batches(id),
+                fingerprint TEXT NOT NULL UNIQUE,
+                ciphertext BLOB NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('AVAILABLE','RESERVED','DELIVERED','EXPIRED','REVOKED')),
+                order_id TEXT REFERENCES orders(id),
+                expires_at TEXT,
+                UNIQUE(order_id, id),
+                CHECK((state IN ('AVAILABLE','EXPIRED','REVOKED') AND order_id IS NULL) OR
+                      (state IN ('RESERVED','DELIVERED') AND order_id IS NOT NULL))
+            )""",
+            """INSERT INTO internal_inventory_items(id,product,fingerprint,ciphertext,state,order_id)
+               SELECT id,product,fingerprint,ciphertext,state,order_id FROM internal_inventory_items_v1""",
+            "DROP TABLE internal_inventory_items_v1",
+            "CREATE INDEX internal_inventory_available ON internal_inventory_items(product,state,id)",
+            """CREATE TABLE internal_inventory_audit (
+                id INTEGER PRIMARY KEY,
+                product INTEGER NOT NULL REFERENCES internal_inventory_products(product),
+                batch_id INTEGER REFERENCES internal_inventory_batches(id),
+                action TEXT NOT NULL CHECK(action IN ('IMPORT','EXPIRE','REVOKE')),
+                quantity INTEGER NOT NULL CHECK(quantity > 0),
+                reason TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+        )))
 
     def _fingerprint(self, value):
         return hmac.digest(self._fingerprint_key, value.encode("utf-8"), "sha256").hex()
@@ -76,7 +117,49 @@ class InternalInventory:
             db.execute("INSERT OR IGNORE INTO internal_inventory_products(product) VALUES (?)", (product,))
             return product
 
-    def add(self, product, lines):
+    @staticmethod
+    def _expiry_timestamp(value):
+        if value is None or value == "":
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Ngày hết hạn phải là ISO-8601 có múi giờ.")
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                raise ValueError
+            return parsed.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            raise ValueError("Ngày hết hạn phải là ISO-8601 có múi giờ.") from None
+
+    def _expire_due(self, db, *, now=None):
+        timestamp = now or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        rows = db.execute(
+            "SELECT id,product,batch_id FROM internal_inventory_items "
+            "WHERE state='AVAILABLE' AND expires_at IS NOT NULL AND expires_at<=?",
+            (timestamp,),
+        ).fetchall()
+        if not rows:
+            return 0
+        db.executemany(
+            "UPDATE internal_inventory_items SET state='EXPIRED' WHERE id=? AND state='AVAILABLE'",
+            ((row["id"],) for row in rows),
+        )
+        grouped = {}
+        for row in rows:
+            grouped[(row["product"], row["batch_id"])] = grouped.get((row["product"], row["batch_id"]), 0) + 1
+        for (product, batch), count in grouped.items():
+            available = db.execute(
+                "SELECT COUNT(*) FROM internal_inventory_items WHERE product=? AND state='AVAILABLE'",
+                (product,),
+            ).fetchone()[0]
+            db.execute("UPDATE products SET stock=? WHERE id=?", (available, product))
+            db.execute(
+                "INSERT INTO internal_inventory_audit(product,batch_id,action,quantity,reason) "
+                "VALUES (?,?,'EXPIRE',?,'Automatic expiry')", (product, batch, count),
+            )
+        return len(rows)
+
+    def add(self, product, lines, *, source="TEXT", expires_at=None):
         if type(product) is not int or product <= 0:
             raise ValueError("Mã sản phẩm không hợp lệ.")
         if not isinstance(lines, str) or not lines.strip() or len(lines) > 200_000:
@@ -84,6 +167,9 @@ class InternalInventory:
         values = [line.strip() for line in lines.splitlines() if line.strip()]
         if not values or len(values) > 500 or any(len(value) > 500 for value in values):
             raise ValueError("Nhập từ 1 đến 500 mã; mỗi mã tối đa 500 ký tự.")
+        if source not in ("TXT", "CSV", "XLSX", "TEXT"):
+            raise ValueError("Nguồn nhập không hợp lệ.")
+        expiry = self._expiry_timestamp(expires_at)
         fingerprints = [self._fingerprint(value) for value in values]
         if len(set(fingerprints)) != len(fingerprints):
             raise ValueError("Lô nhập có mã trùng nhau.")
@@ -94,12 +180,17 @@ class InternalInventory:
             ).fetchone()
             if mapped is None:
                 raise ValueError("Hãy gán sản phẩm vào kho mã trước khi nhập.")
+            batch = db.execute(
+                "INSERT INTO internal_inventory_batches(product,source,item_count,expires_at) "
+                "VALUES (?,?,?,?)", (product, source, len(values), expiry),
+            )
+            batch_id = batch.lastrowid
             inserted = []
             for value, fingerprint in zip(values, fingerprints):
                 try:
                     cursor = db.execute(
-                        "INSERT INTO internal_inventory_items(product,fingerprint,ciphertext,state) "
-                        "VALUES (?,? ,X'', 'AVAILABLE')", (product, fingerprint),
+                        "INSERT INTO internal_inventory_items(product,batch_id,fingerprint,ciphertext,state,expires_at) "
+                        "VALUES (?,?,?,X'', 'AVAILABLE',?)", (product, batch_id, fingerprint, expiry),
                     )
                 except Exception as exc:
                     if "UNIQUE constraint failed" in str(exc):
@@ -115,20 +206,125 @@ class InternalInventory:
                 (product,),
             ).fetchone()[0]
             db.execute("UPDATE products SET stock=? WHERE id=?", (available, product))
+            db.execute(
+                "INSERT INTO internal_inventory_audit(product,batch_id,action,quantity,reason) "
+                "VALUES (?,?,'IMPORT',?,'Encrypted stock import')", (product, batch_id, len(inserted)),
+            )
             return len(inserted)
 
+    def import_csv(self, product, content, *, expires_at=None):
+        if not isinstance(content, bytes) or not 1 <= len(content) <= 200_000:
+            raise ValueError("Tệp CSV phải có kích thước từ 1 đến 200 KB.")
+        try:
+            text = content.decode("utf-8-sig")
+            rows = list(csv.reader(io.StringIO(text, newline="")))
+        except (UnicodeError, csv.Error):
+            raise ValueError("Tệp CSV cần mã hóa UTF-8 hợp lệ.") from None
+        values = []
+        for row in rows:
+            if not row or all(not cell.strip() for cell in row):
+                continue
+            if len(row) != 1:
+                raise ValueError("CSV chỉ được có một cột chứa mỗi mã.")
+            value = row[0].strip()
+            if value.casefold() in ("license", "code", "key", "mã", "mã hàng") and not values:
+                continue
+            values.append(value)
+            if len(values) > 500:
+                raise ValueError("Mỗi lần nhập tối đa 500 mã.")
+        return self.add(product, "\n".join(values), source="CSV", expires_at=expires_at)
+
+    def import_xlsx(self, product, content, *, expires_at=None):
+        if not isinstance(content, bytes) or not 1 <= len(content) <= 2_500_000:
+            raise ValueError("Tệp XLSX phải có kích thước từ 1 đến 2,5 MB.")
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                entries = archive.infolist()
+                if len(entries) > 100 or sum(item.file_size for item in entries) > 10_000_000:
+                    raise ValueError("Tệp XLSX vượt giới hạn giải nén.")
+            from openpyxl import load_workbook
+            workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=False)
+            sheet = workbook.active
+            values = []
+            for row in sheet.iter_rows():
+                nonempty = [cell for cell in row if cell.value is not None]
+                if not nonempty:
+                    continue
+                if len(nonempty) != 1 or nonempty[0].column != 1:
+                    raise ValueError("XLSX chỉ được có một cột chứa mỗi mã.")
+                cell = nonempty[0]
+                if cell.data_type == "f" or not isinstance(cell.value, str):
+                    raise ValueError("Mỗi ô mã trong XLSX phải là văn bản tĩnh, không phải công thức.")
+                value = cell.value.strip()
+                if value.casefold() in ("license", "code", "key", "mã", "mã hàng") and not values:
+                    continue
+                if value:
+                    values.append(value)
+                if len(values) > 500:
+                    raise ValueError("Mỗi lần nhập tối đa 500 mã.")
+            workbook.close()
+        except ValueError:
+            raise
+        except (OSError, KeyError, zipfile.BadZipFile, Exception) as error:
+            raise ValueError("Không thể đọc tệp XLSX hợp lệ.") from error
+        return self.add(product, "\n".join(values), source="XLSX", expires_at=expires_at)
+
     def summary(self, product):
-        with closing(self.shop.connect()) as db:
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_due(db)
             row = db.execute(
-                "SELECT p.name, COUNT(i.id) AS available FROM internal_inventory_products m "
+                "SELECT p.name, SUM(i.state='AVAILABLE') AS available, "
+                "SUM(i.state='RESERVED') AS reserved, SUM(i.state='DELIVERED') AS sold, "
+                "SUM(i.state='EXPIRED') AS expired FROM internal_inventory_products m "
                 "JOIN products p ON p.id=m.product LEFT JOIN internal_inventory_items i "
-                "ON i.product=m.product AND i.state='AVAILABLE' WHERE m.product=? GROUP BY p.id",
+                "ON i.product=m.product WHERE m.product=? GROUP BY p.id",
                 (product,),
             ).fetchone()
-            return dict(row) if row else None
+            return ({key: (0 if row[key] is None else row[key]) for key in row.keys()}
+                    if row else None)
+
+    def admin_items(self, limit=500):
+        if type(limit) is not int or not 1 <= limit <= 5000:
+            raise ValueError("Giới hạn xem kho không hợp lệ.")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_due(db)
+            return db.execute(
+                "SELECT i.id,i.product,p.name,i.batch_id,i.state,i.expires_at "
+                "FROM internal_inventory_items i JOIN products p ON p.id=i.product "
+                "ORDER BY i.id DESC LIMIT ?", (limit,),
+            ).fetchall()
+
+    def expire_items(self, product, item_ids, reason):
+        if (type(product) is not int or product <= 0 or not isinstance(item_ids, (list, tuple))
+                or not 1 <= len(item_ids) <= 500 or any(type(item) is not int or item <= 0 for item in item_ids)
+                or len(set(item_ids)) != len(item_ids) or not isinstance(reason, str)
+                or not 1 <= len(reason.strip()) <= 200):
+            raise ValueError("Điều chỉnh tồn kho không hợp lệ; cần ghi lý do.")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute(
+                f"UPDATE internal_inventory_items SET state='EXPIRED' WHERE product=? "
+                f"AND state='AVAILABLE' AND id IN ({','.join('?' for _ in item_ids)})",
+                (product, *item_ids),
+            ).rowcount
+            if changed != len(item_ids):
+                raise ValueError("Có mã không còn khả dụng; không thay đổi tồn kho.")
+            available = db.execute(
+                "SELECT COUNT(*) FROM internal_inventory_items WHERE product=? AND state='AVAILABLE'",
+                (product,),
+            ).fetchone()[0]
+            db.execute("UPDATE products SET stock=? WHERE id=?", (available, product))
+            db.execute(
+                "INSERT INTO internal_inventory_audit(product,action,quantity,reason) "
+                "VALUES (?,'REVOKE',?,?)", (product, len(item_ids), reason.strip()),
+            )
+            return changed
 
     def reserve(self, db, order, product, quantity):
         """Reserve exactly one key per paid MOCK quantity inside caller's txn."""
+        self._expire_due(db)
         mapped = db.execute(
             "SELECT 1 FROM internal_inventory_products WHERE product=?", (product,),
         ).fetchone()

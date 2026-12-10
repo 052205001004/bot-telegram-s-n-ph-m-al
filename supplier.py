@@ -1,6 +1,7 @@
 """CanBoSo Telegram buyer catalog. Only the documented GET is exposed."""
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -26,6 +27,60 @@ class SupplierProduct:
     cost: int
     stock: int | None
     kind: str | None
+
+
+@dataclass(frozen=True)
+class SupplierBalance:
+    currency: str
+    amount: Decimal
+    updated_at: datetime | None
+
+
+def parse_balance(data):
+    """Validate the documented CanBoSo Buyer API 2.3.0 balance response."""
+    try:
+        if (not isinstance(data, dict)
+                or set(data) != {"success", "lang", "currency", "balance", "updatedAt"}
+                or data.get("success") is not True
+                or data.get("currency") not in ("VND", "USD")):
+            raise ValueError
+        amount = data["balance"]
+        if type(amount) not in (int, Decimal):
+            raise ValueError
+        amount = Decimal(amount)
+        if not amount.is_finite() or amount < 0:
+            raise ValueError
+        updated = data["updatedAt"]
+        if updated is not None:
+            if not isinstance(updated, str):
+                raise ValueError
+            updated = datetime.fromisoformat(updated.replace("Z", "+00:00"))
+            if updated.tzinfo is None:
+                raise ValueError
+        if not isinstance(data["lang"], str):
+            raise ValueError
+        return SupplierBalance(data["currency"], amount, updated)
+    except (KeyError, TypeError, AttributeError, ValueError, ArithmeticError):
+        raise CatalogError("Số dư CanBoSo không đúng định dạng.") from None
+
+
+def fetch_balance(key, *, opener=None):
+    """Read the supplier wallet balance; never include the key in errors/logs."""
+    if not isinstance(key, str) or not key or len(key) > 512:
+        raise ValueError("Thiếu khóa nhà cung cấp.")
+    from urllib.parse import urlencode
+    url = "https://canboso.com/api/v2/telegram-buyer/balance?" + urlencode({"key": key})
+    try:
+        with (opener or build_opener(NoRedirect())).open(url, timeout=10) as response:
+            raw = response.read(131073)
+            if len(raw) > 131072:
+                raise ValueError
+            data = json.loads(raw, parse_float=Decimal)
+        return parse_balance(data)
+    except HTTPError as error:
+        raise CatalogError(f"CanBoSo balance trả về HTTP {error.code}.") from None
+    except (URLError, OSError, TimeoutError, ValueError):
+        raise CatalogError("Không đọc được số dư CanBoSo.") from None
 
 
 def parse_products(data):

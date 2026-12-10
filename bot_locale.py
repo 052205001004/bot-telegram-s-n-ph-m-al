@@ -125,12 +125,20 @@ ERRORS_EN = {
     "Sản phẩm không có trong giỏ của bạn.": "This product is not in your cart.",
     "Không tìm thấy sản phẩm.": "Product not found.",
     "Không có lịch sử thanh toán trong chế độ chỉ xem.": "Payment history is unavailable in read-only mode.",
-    "Có thể xuất CSV khi bạn có ít nhất 11 đơn. Xem đơn hiện có bằng /orders.": (
-        "CSV export is available once you have at least 11 orders. Use /orders to view your orders."
+    "Có thể xuất lịch sử khi bạn có ít nhất 11 đơn. Xem đơn hiện có bằng /orders.": (
+        "Export is available once you have at least 11 orders. Use /orders to view your orders."
     ),
     "Lịch sử vượt giới hạn 10.000 đơn. Dùng /orders để xem theo trang.": (
         "History exceeds 10,000 orders. Use /orders to view one page at a time."
     ),
+    "Dùng /orders_export [csv|xlsx].": "Use /orders_export [csv|xlsx].",
+    "Dùng /orders_export [csv|xlsx] [from=YYYY-MM-DD] [to=YYYY-MM-DD] [status=STATUS] [product=ID].": (
+        "Use /orders_export [csv|xlsx] [from=YYYY-MM-DD] [to=YYYY-MM-DD] [status=STATUS] [product=ID]."
+    ),
+    "Ngày cần theo định dạng YYYY-MM-DD.": "Dates must use YYYY-MM-DD.",
+    "Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.": "The start date must be on or before the end date.",
+    "Trạng thái lọc không hợp lệ.": "Invalid status filter.",
+    "Mã sản phẩm lọc không hợp lệ.": "Invalid product filter.",
     "Nhóm sản phẩm không tồn tại. Xem /categories.": "Product category not found. See /categories.",
     "Dùng /catalog <trang>, /search <tên> hoặc /category <nhóm> <trang>.": (
         "Use /catalog <page>, /search <name> or /category <category> <page>."

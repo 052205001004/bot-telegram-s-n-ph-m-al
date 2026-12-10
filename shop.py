@@ -61,6 +61,26 @@ class Shop:
                 evidence TEXT NOT NULL,
                 reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )""",
+        ), ("ALTER TABLE orders ADD COLUMN created_at TEXT",), (
+            """CREATE TABLE order_groups (
+                id TEXT PRIMARY KEY, owner INTEGER NOT NULL,
+                intent_key TEXT NOT NULL CHECK(length(intent_key) BETWEEN 1 AND 200),
+                total INTEGER NOT NULL CHECK(total >= 0),
+                state TEXT NOT NULL DEFAULT 'PAYMENT_PENDING' CHECK(state IN
+                    ('PAYMENT_PENDING','PARTIAL','PAID','COMPLETE','NEEDS_REVIEW')),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(owner,intent_key)
+            )""",
+            """CREATE TABLE order_group_items (
+                group_id TEXT NOT NULL REFERENCES order_groups(id),
+                position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 9),
+                order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
+                product INTEGER NOT NULL REFERENCES products(id),
+                qty INTEGER NOT NULL CHECK(qty BETWEEN 1 AND 99),
+                total INTEGER NOT NULL CHECK(total >= 0),
+                PRIMARY KEY(group_id,position), UNIQUE(group_id,product)
+            )""",
+            "CREATE INDEX order_group_items_order_idx ON order_group_items(order_id)",
         )))
         self.pricing = Pricing(self)
         self.categories = ProductCategories(self)
@@ -174,7 +194,8 @@ class Shop:
             order = uuid4().hex
             amount = qty * self.mock_price(item, db)
             db.execute(
-                "INSERT INTO orders VALUES (?, ?, ?, ?, ?, NULL)",
+                "INSERT INTO orders(id,owner,product,qty,total,delivery,created_at) "
+                "VALUES (?, ?, ?, ?, ?, NULL, CURRENT_TIMESTAMP)",
                 (order, owner, product, qty, amount)
             )
             if idempotency_key is not None:
@@ -183,6 +204,180 @@ class Shop:
                     "VALUES (?,?,?,?,?)", (owner, idempotency_key, product, qty, order),
                 )
             return order, amount
+
+    def checkout_group(self, owner, items, *, idempotency_key):
+        """Create a durable multi-SKU group while preserving child order identity."""
+        if (not isinstance(items, (list, tuple)) or not 2 <= len(items) <= 10
+                or not isinstance(idempotency_key, str) or not idempotency_key.strip()
+                or len(idempotency_key) > 200
+                or any(ord(character) < 32 for character in idempotency_key)):
+            raise ValueError("Giỏ hàng hoặc khóa yêu cầu không hợp lệ.")
+        normalized = []
+        seen = set()
+        for entry in items:
+            if (not isinstance(entry, (list, tuple)) or len(entry) != 2
+                    or type(entry[0]) is not int or not 0 < entry[0] < 2**63
+                    or type(entry[1]) is not int or not 1 <= entry[1] <= 99
+                    or entry[0] in seen):
+                raise ValueError("Mặt hàng hoặc số lượng trong giỏ không hợp lệ.")
+            seen.add(entry[0])
+            normalized.append((entry[0], entry[1]))
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute(
+                "SELECT id,total FROM order_groups WHERE owner=? AND intent_key=?",
+                (owner, idempotency_key),
+            ).fetchone()
+            if prior:
+                saved = [(row["product"], row["qty"]) for row in db.execute(
+                    "SELECT product,qty FROM order_group_items WHERE group_id=? ORDER BY position",
+                    (prior["id"],),
+                )]
+                if saved != normalized:
+                    raise ValueError("Khóa yêu cầu đã dùng cho một nhóm đơn khác.")
+                return prior["id"], prior["total"]
+
+            snapshots = []
+            group_total = 0
+            for product, quantity in normalized:
+                item = db.execute("SELECT * FROM products WHERE id=?", (product,)).fetchone()
+                if item is None or item["stock"] < quantity:
+                    raise ValueError("Sản phẩm không đủ hàng; chưa tạo đơn nào trong nhóm.")
+                unit_price = self.mock_price(item, db)
+                line_total = unit_price * quantity
+                snapshots.append((product, quantity, line_total))
+                group_total += line_total
+
+            group_id = uuid4().hex
+            db.execute("INSERT INTO order_groups(id,owner,intent_key,total) VALUES (?,?,?,?)",
+                       (group_id, owner, idempotency_key, group_total))
+            for position, (product, quantity, line_total) in enumerate(snapshots):
+                order = uuid4().hex
+                db.execute(
+                    "INSERT INTO orders(id,owner,product,qty,total,delivery,created_at) "
+                    "VALUES (?,?,?,?,?,NULL,CURRENT_TIMESTAMP)",
+                    (order, owner, product, quantity, line_total),
+                )
+                db.execute(
+                    "INSERT INTO order_group_items(group_id,position,order_id,product,qty,total) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (group_id, position, order, product, quantity, line_total),
+                )
+            return group_id, group_total
+
+    def order_group(self, owner, group_id):
+        with closing(self.connect()) as db:
+            group = db.execute(
+                "SELECT id,owner,total,state,created_at FROM order_groups WHERE id=? AND owner=?",
+                (group_id, owner),
+            ).fetchone()
+            if group is None:
+                return None
+            items = db.execute(
+                "SELECT g.order_id,g.product,g.qty,g.total,o.delivery,m.amount AS mock_paid "
+                "FROM order_group_items g JOIN orders o ON o.id=g.order_id "
+                "LEFT JOIN mock_payments m ON m.order_id=o.id "
+                "WHERE g.group_id=? ORDER BY g.position", (group_id,),
+            ).fetchall()
+            return {"group": group, "items": items}
+
+    def confirm_mock_group(self, owner, group_id, amount=None):
+        """Atomically validate and pay every child; no partial mock stock deduction."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            group = db.execute("SELECT * FROM order_groups WHERE id=? AND owner=?",
+                               (group_id, owner)).fetchone()
+            if group is None:
+                raise ValueError("Không tìm thấy nhóm đơn hàng.")
+            rows = db.execute(
+                "SELECT g.*,o.delivery,o.total AS saved_total,p.stock,p.cost,p.id AS current_product "
+                "FROM order_group_items g JOIN orders o ON o.id=g.order_id "
+                "JOIN products p ON p.id=g.product WHERE g.group_id=? ORDER BY g.position",
+                (group_id,),
+            ).fetchall()
+            if len(rows) < 2:
+                raise ValueError("Nhóm đơn không có đủ mặt hàng.")
+            if amount is not None and (type(amount) is not int or amount != group["total"]):
+                raise ValueError("Số tiền xác nhận không đúng.")
+            paid = db.execute(
+                "SELECT COUNT(*) FROM order_group_items g JOIN mock_payments m ON m.order_id=g.order_id "
+                "WHERE g.group_id=?", (group_id,),
+            ).fetchone()[0]
+            if paid == len(rows):
+                return
+            if paid:
+                raise ValueError("Nhóm đơn đang thanh toán từng phần; cần đối soát trước khi tiếp tục.")
+            for row in rows:
+                if row["delivery"]:
+                    raise ValueError("Nhóm đơn đã có giao hàng nhưng thiếu thanh toán; cần đối soát.")
+                item = db.execute("SELECT * FROM products WHERE id=?", (row["product"],)).fetchone()
+                current_total = self.mock_price(item, db) * row["qty"] if item else None
+                if (item is None or item["stock"] < row["qty"] or current_total != row["total"]
+                        or row["saved_total"] != row["total"]):
+                    raise ValueError("Giá hoặc tồn kho đã thay đổi; chưa thanh toán mặt hàng nào.")
+
+            tables = {item[0] for item in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            for row in rows:
+                if ("internal_inventory_products" in tables and db.execute(
+                        "SELECT 1 FROM internal_inventory_products WHERE product=?", (row["product"],)
+                ).fetchone()):
+                    if self.internal_inventory is None:
+                        raise ValueError("Cần INTERNAL_INVENTORY_KEY trước khi xác nhận nhóm kho mã.")
+                    self.internal_inventory.reserve(db, row["order_id"], row["product"], row["qty"])
+            for row in rows:
+                changed = db.execute(
+                    "UPDATE products SET stock=stock-? WHERE id=? AND stock>=?",
+                    (row["qty"], row["product"], row["qty"]),
+                )
+                if changed.rowcount != 1:
+                    raise ValueError("Tồn kho đã thay đổi; nhóm đơn chưa được xác nhận.")
+                db.execute("INSERT INTO mock_payments(order_id,amount) VALUES (?,?)",
+                           (row["order_id"], row["total"]))
+            db.execute("UPDATE order_groups SET state='PAID' WHERE id=?", (group_id,))
+
+    def refresh_order_group(self, db, order_id):
+        group = db.execute(
+            "SELECT group_id FROM order_group_items WHERE order_id=?", (order_id,),
+        ).fetchone()
+        if group is None:
+            return
+        group_id = group["group_id"]
+        tables = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        has_stars = "stars_invoices" in tables and "stars_jobs" in tables
+        invoice_join = "LEFT JOIN stars_invoices i ON i.order_id=o.id" if has_stars else ""
+        job_join = "LEFT JOIN stars_jobs j ON j.order_id=o.id" if has_stars else ""
+        star_paid = "i.charge_id IS NOT NULL" if has_stars else "0"
+        star_sent = "j.state='SENT'" if has_stars else "0"
+        star_review = "j.state='NEEDS_REVIEW'" if has_stars else "0"
+        counts = db.execute(
+            "SELECT COUNT(*) AS total,"
+            f"SUM(CASE WHEN m.order_id IS NOT NULL OR {star_paid} THEN 1 ELSE 0 END) AS paid,"
+            f"SUM(CASE WHEN o.delivery IS NOT NULL OR {star_sent} THEN 1 ELSE 0 END) AS delivered,"
+            f"SUM(CASE WHEN {star_review} THEN 1 ELSE 0 END) AS review "
+            "FROM order_group_items g JOIN orders o ON o.id=g.order_id "
+            "LEFT JOIN mock_payments m ON m.order_id=o.id "
+            f"{invoice_join} {job_join} WHERE g.group_id=?", (group_id,),
+        ).fetchone()
+        if counts["review"]:
+            state = "NEEDS_REVIEW"
+        elif counts["total"] and counts["delivered"] == counts["total"]:
+            state = "COMPLETE"
+        elif counts["total"] and counts["paid"] == counts["total"]:
+            state = "PAID"
+        elif counts["paid"]:
+            state = "PARTIAL"
+        else:
+            state = "PAYMENT_PENDING"
+        db.execute("UPDATE order_groups SET state=? WHERE id=?", (state, group_id))
+
+    def group_order_ids(self, owner, group_id):
+        with closing(self.connect()) as db:
+            return [row[0] for row in db.execute(
+                "SELECT g.order_id FROM order_group_items g JOIN order_groups o ON o.id=g.group_id "
+                "WHERE g.group_id=? AND o.owner=? ORDER BY g.position", (group_id, owner),
+            )]
 
     def confirm_mock(self, owner, order, amount=None):
         with closing(self.connect()) as db, db:
@@ -241,7 +436,9 @@ class Shop:
                     if self.internal_inventory is None:
                         return None
                     try:
-                        return self.internal_inventory.delivery_for_order(order)
+                        delivery = self.internal_inventory.delivery_for_order(order)
+                        self.refresh_order_group(db, order)
+                        return delivery
                     except ValueError:
                         return None
                 return row["delivery"]
@@ -263,6 +460,7 @@ class Shop:
                     )
                     return None
                 if internal_delivery is not None:
+                    self.refresh_order_group(db, order)
                     return internal_delivery
             else:
                 tables = {item[0] for item in db.execute(
@@ -278,6 +476,7 @@ class Shop:
                     return None
             delivery = "Mã mô phỏng BWD-" + uuid4().hex.upper()
             db.execute("UPDATE orders SET delivery=? WHERE id=?", (delivery, order))
+            self.refresh_order_group(db, order)
             return delivery
 
     def retry_mock_delivery(self, order, evidence):
@@ -351,7 +550,7 @@ def main():
     from cart import Cart, ProductView
     from product_details import ProductDetails
     from wallet import wallet_reply
-    from order_export import export_orders, telegram_csv
+    from order_export import export_orders, export_xlsx_orders, telegram_document
     from catalog_ui import category_keyboard, catalog_request, category_help
     from supplier import render_catalog
     from bot_locale import command_args, customer_error, customer_invoice, language_reply, main_keyboard
@@ -434,7 +633,11 @@ def main():
 
     def call(method, **payload):
         if method == "sendDocument":
-            data_to_send, content_type = telegram_csv(payload["chat_id"], payload["document"])
+            filename = payload.pop("filename", "bwd-orders.csv")
+            mime_type = payload.pop("file_mime_type", "text/csv; charset=utf-8")
+            data_to_send, content_type = telegram_document(
+                payload["chat_id"], payload["document"], filename, mime_type,
+            )
         else:
             data_to_send, content_type = json.dumps(payload).encode(), "application/json"
         request = Request(
@@ -485,7 +688,11 @@ def main():
     allowed = ["message", "pre_checkout_query"] if sandbox else ["message"]
     allowed.append("callback_query")
     push_setting = "LIVE_RESTOCK_PUSH" if live_catalog is not None else "MOCK_RESTOCK_PUSH"
-    notify = restock.deliver_one if restock and os.getenv(push_setting) == "1" else None
+    restock_notify = restock.deliver_one if restock and os.getenv(push_setting) == "1" else None
+    def notify(send):
+        care.deliver_warranty_notification(send)
+        if restock_notify:
+            restock_notify(send)
     def refresh_catalog():
         from time import time
 
@@ -534,9 +741,29 @@ def main():
                     call("sendMessage", chat_id=owner, text=answer, reply_markup=menu)
                     continue
                 try:
-                    if args == ["/orders_export"]:
-                        document = export_orders(shop, owner, mode, locale)
-                        call("sendDocument", chat_id=owner, document=document)
+                    if args and args[0] == "/orders_export":
+                        from order_export import export_filters
+                        tokens = args[1:]
+                        format_name = tokens.pop(0) if tokens and tokens[0] in ("csv", "xlsx") else "csv"
+                        values = {}
+                        for token in tokens:
+                            key, separator, value = token.partition("=")
+                            if not separator or key not in ("from", "to", "status", "product") or key in values:
+                                raise ValueError("Dùng /orders_export [csv|xlsx] [from=YYYY-MM-DD] [to=YYYY-MM-DD] [status=STATUS] [product=ID].")
+                            values[key] = value
+                        filters = export_filters(
+                            date_from=values.get("from", ""), date_to=values.get("to", ""),
+                            status=values.get("status", ""), product_id=values.get("product", ""),
+                        )
+                        if format_name == "xlsx":
+                            document = export_xlsx_orders(shop, owner, mode, locale, filters=filters)
+                            filename = "bwd-orders.xlsx"
+                            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        else:
+                            document = export_orders(shop, owner, mode, locale, filters=filters)
+                            filename, mime = "bwd-orders.csv", "text/csv; charset=utf-8"
+                        call("sendDocument", chat_id=owner, document=document,
+                             filename=filename, file_mime_type=mime)
                         continue
                     elif args and args[0] == "/product":
                         answer = cart.reply(owner, args, checkout=mode != "LIVE_READ_ONLY", locale=locale)
@@ -632,6 +859,7 @@ def main():
                 call(
                     "sendMessage", chat_id=owner, text=answer,
                     reply_markup=reply_markup,
+                    protect_content=args[0] in ("/api_key", "/api_key_rotate"),
                 )
 
 

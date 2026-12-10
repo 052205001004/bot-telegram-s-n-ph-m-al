@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
@@ -66,6 +67,42 @@ class ShopTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "đơn hàng khác"):
             self.shop.checkout(7, 1, 1, idempotency_key="restock:message:product")
+
+    def test_group_checkout_replays_and_mock_payment_is_atomic(self):
+        with closing(self.shop.connect()) as db, db:
+            db.execute("INSERT INTO products VALUES (2, 'Second test item', 50000, 10)")
+        before = {row["id"]: row["stock"] for row in self.shop.catalog()}
+        items = [(1, 2), (2, 3)]
+        group_id, total = self.shop.checkout_group(55, items, idempotency_key="cart:55:abc")
+        self.assertEqual(self.shop.checkout_group(55, items, idempotency_key="cart:55:abc"),
+                         (group_id, total))
+        self.assertIsNone(self.shop.order_group(56, group_id))
+        child_orders = self.shop.group_order_ids(55, group_id)
+        self.assertEqual(len(child_orders), 2)
+        self.assertEqual(len(set(child_orders)), 2)
+        with self.assertRaisesRegex(ValueError, "Số tiền"):
+            self.shop.confirm_mock_group(55, group_id, total + 1)
+        self.assertEqual({row["id"]: row["stock"] for row in self.shop.catalog()}, before)
+        self.shop.confirm_mock_group(55, group_id, total)
+        self.shop.confirm_mock_group(55, group_id, total)
+        group = self.shop.order_group(55, group_id)
+        self.assertEqual(group["group"]["state"], "PAID")
+        self.assertEqual([row["mock_paid"] for row in group["items"]],
+                         [row["total"] for row in group["items"]])
+        after = {row["id"]: row["stock"] for row in self.shop.catalog()}
+        self.assertEqual(after[1], before[1] - 2)
+        self.assertEqual(after[2], before[2] - 3)
+
+    def test_group_checkout_stock_failure_creates_no_partial_children(self):
+        with closing(self.shop.connect()) as db, db:
+            db.execute("INSERT INTO products VALUES (2, 'Out of stock item', 50000, 0)")
+            db.execute("UPDATE products SET stock=0 WHERE id=2")
+        before_orders = self.shop.orders(55)
+        with self.assertRaisesRegex(ValueError, "chưa tạo đơn nào"):
+            self.shop.checkout_group(55, [(1, 1), (2, 1)], idempotency_key="cart:55:stock")
+        self.assertEqual(self.shop.orders(55), before_orders)
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM order_groups WHERE owner=55").fetchone()[0], 0)
 
     def test_competing_orders(self):
         first, _ = self.shop.checkout(10, 1, 20)

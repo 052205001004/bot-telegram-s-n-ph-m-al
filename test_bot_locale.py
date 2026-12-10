@@ -143,7 +143,7 @@ class CustomerLanguageTests(unittest.TestCase):
                 ("Warranty", "Find a delivered order"),
                 ("/warranty missing help", "Your delivered order could not be found."),
                 ("/tickets", "#1 · Support · Open"),
-                ("API", "Request an API key"),
+                ("API", "Use /api_register"),
                 ("/buy 1 100", "Quantity must be between 1 and 99."),
                 ("/buy 1 1", "Test order 180,000 VND"),
                 ("My orders", "Awaiting confirmation"),

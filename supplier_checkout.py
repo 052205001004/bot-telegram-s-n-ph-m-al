@@ -135,7 +135,8 @@ class SupplierCheckout:
                         (selected["name"], selected["cost"], selected["stock"]),
                     ).lastrowid
                     db.execute("INSERT INTO supplier_product_links VALUES (?,?)", (catalog_id, product))
-                db.execute("INSERT INTO orders VALUES (?,?,?,?,?,NULL)",
+                db.execute("INSERT INTO orders(id,owner,product,qty,total,delivery,created_at) "
+                           "VALUES (?,?,?,?,?,NULL,CURRENT_TIMESTAMP)",
                            (order, owner, product, quantity, total))
                 db.execute("INSERT INTO supplier_quotes VALUES (?,?,?,?)",
                            (order, catalog_id, selected["cost"], now + 300))

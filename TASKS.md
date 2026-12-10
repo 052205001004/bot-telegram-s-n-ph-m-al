@@ -1,5 +1,18 @@
 # BWD Auto Shop — trạng thái nhiệm vụ hiện tại
 
+## V9.1 — active continuation
+
+V9.1 is the active goal; older V9 “no remaining tasks” statements below are preserved history and are superseded until this run ships.
+
+- Starting branch/HEAD/remote: `main` / `36e2f44293f899b8b619fd84f85e3f034d3f67bd` / remote matched; pre-existing `work/` remains untouched.
+- Fixed denominator: 40 leaf requirements across all 20 V9.1 groups; 37 applicable after documented NOT_APPLICABLE exclusions. No 99% claim unless its strict verified ratio reaches the threshold.
+- Implemented source slices include filtered customer/admin CSV/XLSX, CanBoSo balance contract adapter, TXT/CSV/XLSX internal inventory batches/expiry/audit, self-service reseller approval/key lifecycle, manual warranty cases/notifications, and a durable safe provider-selection boundary.
+- Evidence: checkpoint regression 254/254 in 44.882 s; focused supplier/warranty 26/26, Admin Web 28/28, shop/order-export 26/26, checkout/Stars/fulfillment 29/29; Python compile 71/71. No live API, payment, bot or database actions occurred.
+- Remaining items: exact all-language string audit and English Web Admin, attachment lifecycle, CanBoSo slot/upgrade integration and supplier-registry wiring into live checkout, full financial reconciliation, combined cart/order-group checkout, PG/Redis not applicable to current measured single-node scope, and live service behavior. See `reports/v9/REMAINING_BLOCKERS.md`.
+- Active source work: finish grouped cart checkout with sequential Stars invoices, partial-payment resume, recovery and owner-bound history. Current model supports durable groups and atomic MOCK confirmation only.
+- Next: close independent feasible groups, run regression, commit/push `main`, fetch and compare remote SHA. Supplier failover requires an authoritative terminal/fencing guarantee; no live provider adapter is wired.
+- Limits retained: no live purchase/payment, bot creation, real credentials, production database edit, Docker Engine mutation, or deployment.
+
 ## V9 — active
 
 Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = TRUE` for assessed source scope; see `reports/v9/FINAL_AUDIT.md` for explicit live and proprietary-parity limits.
