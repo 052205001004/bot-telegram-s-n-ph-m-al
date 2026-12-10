@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#111827">
+    <title>LHBAppPremiumAI Shop</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main" data-i18n="skip">Bỏ qua điều hướng</a>
+    <header class="site-header">
+      <a class="brand" href="#home" aria-label="LHBAppPremiumAI Shop">
+        <img class="brand-logo" src="/assets/lhb-shop-logo.png" alt="">
+        <span><strong>LHBAppPremiumAI Shop</strong><small data-i18n="tagline">AI & Ứng dụng Premium</small></span>
+      </a>
+      <nav aria-label="Điều hướng chính">
+        <a href="#products" data-i18n="navProducts">Sản phẩm</a>
+        <a href="#cart" data-i18n="navCart">Giỏ hàng</a>
+        <a href="#orders" data-i18n="navOrders">Đơn hàng</a>
+        <a href="#support" data-i18n="navSupport">Hỗ trợ</a>
+      </nav>
+      <div class="header-tools">
+        <span id="mode-badge" class="mode-badge" role="status">MOCK · checkout khóa</span>
+        <label class="language-picker"><span class="sr-only" data-i18n="language">Ngôn ngữ</span>
+          <select id="language" aria-label="Ngôn ngữ"><option value="vi">VI</option><option value="en">EN</option></select>
+        </label>
+      </div>
+    </header>
+
+    <main id="main">
+      <section id="home" class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow" data-i18n="heroEyebrow">CỬA HÀNG ĐỘC LẬP</p>
+          <h1 data-i18n="heroTitle">AI & ứng dụng Premium, gọn trong một cửa hàng.</h1>
+          <p class="hero-description" data-i18n="heroText">Danh mục và giá sẽ hiển thị khi dịch vụ cửa hàng kết nối. Thanh toán thử nghiệm chỉ mở khi máy chủ cho phép.</p>
+          <a class="button button-primary" href="#products" data-i18n="browse">Xem sản phẩm</a>
+        </div>
+        <div class="hero-card" aria-hidden="true"><span>AI</span><span>✦</span><span>SHOP</span></div>
+      </section>
+
+      <section class="notice" aria-live="polite">
+        <strong id="service-state" data-i18n="offlineState">Đang kiểm tra dịch vụ…</strong>
+        <span id="service-note" data-i18n="offlineNote">Nếu API chưa kết nối, checkout sẽ luôn bị khóa.</span>
+      </section>
+
+      <section id="products" class="section">
+        <div class="section-heading"><div><p class="eyebrow" data-i18n="catalogLabel">DANH MỤC</p><h2 data-i18n="catalogTitle">Sản phẩm</h2></div>
+          <label class="search-box"><span class="sr-only" data-i18n="searchLabel">Tìm sản phẩm</span><input id="search" type="search" autocomplete="off" placeholder="Tìm sản phẩm…" data-i18n-placeholder="searchPlaceholder"></label>
+        </div>
+        <div id="catalog" class="product-grid" aria-live="polite" aria-busy="true"></div>
+        <p id="catalog-empty" class="empty-state" data-i18n="emptyCatalog">Chưa có danh mục công khai.</p>
+      </section>
+
+      <section id="cart" class="section section-soft">
+        <div class="section-heading"><div><p class="eyebrow" data-i18n="cartLabel">GIỎ HÀNG</p><h2 data-i18n="cartTitle">Kiểm tra đơn</h2></div><span id="cart-count" class="count-pill">0</span></div>
+        <div class="cart-layout">
+          <div id="cart-lines" class="cart-lines"><p class="empty-state" data-i18n="emptyCart">Giỏ hàng đang trống.</p></div>
+          <form id="checkout-form" class="checkout-card">
+            <p id="terms-state" class="muted" data-i18n="termsUnavailable">Điều khoản chưa được máy chủ cấu hình.</p>
+            <label class="terms-accept"><input id="terms-accepted" type="checkbox" disabled><span data-i18n="acceptTerms">Tôi đã đọc và đồng ý với điều khoản của cửa hàng.</span></label>
+            <a id="terms-link" href="#terms" data-i18n="termsLink">Đọc điều khoản và quyền riêng tư</a>
+            <p id="checkout-state" class="muted" data-i18n="checkoutUnavailable">Checkout và thanh toán đang khóa.</p>
+            <div class="total-row"><span data-i18n="total">Tổng cộng</span><strong id="cart-total">0 ₫</strong></div>
+            <button id="checkout-button" class="button button-primary button-full" type="submit" disabled data-i18n="checkout">Tạo đơn thử nghiệm</button>
+            <p class="fine-print" data-i18n="checkoutFine">Chỉ MOCK/SANDBOX. Không có thanh toán thật hoặc tự động mua hàng thật.</p>
+          </form>
+        </div>
+        <div id="order-result" class="order-result" role="status" hidden></div>
+      </section>
+
+      <section id="orders" class="section">
+        <div class="section-heading"><div><p class="eyebrow" data-i18n="ordersLabel">TRA CỨU</p><h2 data-i18n="ordersTitle">Theo dõi đơn hàng</h2></div></div>
+        <form id="track-form" class="track-form">
+          <label><span data-i18n="orderIdLabel">Mã đơn</span><input id="track-order" required maxlength="80" autocomplete="off"></label>
+          <label><span data-i18n="orderTokenLabel">Mã truy cập riêng</span><input id="track-token" type="password" required maxlength="200" autocomplete="off"></label>
+          <button class="button button-secondary" type="submit" data-i18n="track">Tra cứu</button>
+        </form>
+        <div id="track-result" class="track-result" role="status" hidden></div>
+      </section>
+
+      <section id="support" class="section section-soft support-section">
+        <div><p class="eyebrow" data-i18n="supportLabel">HỖ TRỢ</p><h2 data-i18n="supportTitle">Cần hỗ trợ đơn hàng?</h2><p data-i18n="supportText">Liên hệ chủ cửa hàng và gửi mã đơn. Không gửi mật khẩu, OTP, cookie hoặc token.</p></div>
+        <a class="button button-secondary" href="https://t.me/Lehoaibao09" target="_blank" rel="noopener noreferrer">@Lehoaibao09</a>
+      </section>
+
+      <section id="terms" class="section terms-section">
+        <p class="eyebrow" data-i18n="termsLabel">THÔNG TIN</p><h2 data-i18n="termsTitle">Điều khoản & quyền riêng tư</h2>
+        <p id="terms-copy" data-i18n="termsPlaceholder">Điều khoản bán hàng và thông báo quyền riêng tư cần được chủ cửa hàng cấu hình trước khi mở checkout.</p>
+        <p class="platform-note" data-i18n="starsNote">Hàng hóa số bán bên trong Telegram tiếp tục thanh toán bằng Telegram Stars.</p>
+      </section>
+    </main>
+
+    <footer><span>© <span id="year"></span> LHBAppPremiumAI Shop</span><a href="#terms" data-i18n="privacyLink">Điều khoản & quyền riêng tư</a></footer>
+    <div id="toast" class="toast" role="alert" hidden></div>
+  </body>
+</html>

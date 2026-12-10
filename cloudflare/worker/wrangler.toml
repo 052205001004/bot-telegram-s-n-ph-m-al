@@ -1,0 +1,18 @@
+name = "lhbapp-premium-shop-staging"
+main = "src/index.mjs"
+compatibility_date = "2026-12-11"
+workers_dev = true
+
+[assets]
+directory = "../storefront"
+binding = "ASSETS"
+run_worker_first = true
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+PAYMENT_MODE = "MOCK"
+SUPPLIER_MODE = "MOCK"
+CHECKOUT_ENABLED = "0"
+ALLOWED_ORIGINS = ""

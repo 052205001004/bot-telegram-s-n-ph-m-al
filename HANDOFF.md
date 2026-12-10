@@ -1,3 +1,10 @@
+## V10 current checkpoint — 2026-12-11 (source/mock; cloud verification pending)
+
+- Current cloud evidence and acceptance gates: [V10 Cloud Staging Status](reports/V10_CLOUD_STAGING_STATUS.md). Supabase project `dncznikfkuqdbtgmdmer` is Healthy with zero migrations/backups; Cloudflare still has no Worker and no storefront URL. The migration has not been applied, and no SePay Test Mode event has passed through a public endpoint.
+- This slice adds a VI/EN storefront and supplied logo, a disabled-by-default Cloudflare Worker, a Supabase mock-only schema, idempotent order/payment/fulfillment RPC source, and tests. Checkout requires a current terms version and explicit customer acceptance; its version and timestamp are stored on the order. Supplier mode is MOCK only. Telegram digital goods remain on Stars.
+- Final checks: full Python regression **432/432 in 248.816 s**; Worker tests **15/15**; Storefront + SQL source contract **13/13**; Node syntax checks and staged `git diff --check` pass. These do not execute PostgreSQL or a live Cloudflare Worker. QR rendering, SePay Test Mode and live acceptance remain unverified.
+- The supplier API credential disclosed in chat remains exposed and must be rotated. It was not used. Preserve all prior implementation and the existing untracked `work/` directory.
+
 # Bàn giao phiên LHBAppPremiumAI Shop (source BWD Auto Shop)
 
 ## V10 — active checkpoint

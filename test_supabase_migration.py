@@ -1,0 +1,123 @@
+"""Source contract checks for the optional Supabase storefront sandbox.
+
+These checks intentionally do not claim PostgreSQL/runtime validation. No local
+Postgres instance is configured in this repository environment.
+"""
+
+from pathlib import Path
+import re
+import unittest
+
+
+SQL_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000100_web_store_mock_sandbox.sql"
+SQL = SQL_PATH.read_text(encoding="utf-8-sig").lower()
+
+
+class SupabaseMigrationContractTests(unittest.TestCase):
+    def test_isolated_mock_tables_exist(self):
+        for table in (
+            "web_store_products", "web_store_orders", "web_store_order_items",
+            "web_store_payment_intents", "web_store_payment_events",
+            "web_store_financial_ledger", "web_store_mock_inventory",
+            "web_store_fulfillment_jobs", "web_store_review_events",
+        ):
+            with self.subTest(table=table):
+                self.assertRegex(SQL, rf"create table public\.{table}\s*\(")
+
+    def test_checkout_is_off_and_live_modes_are_forbidden(self):
+        self.assertRegex(SQL, r"checkout_enabled boolean not null default false")
+        self.assertRegex(SQL, r"mode text not null default 'mock' check\(mode='mock'\)")
+        self.assertRegex(SQL, r"source_mode text not null default 'mock' check\(source_mode='mock'\)")
+        self.assertIn("payment_code_prefix is null", SQL)
+        self.assertIn("s.payment_code_prefix is null", SQL)
+        self.assertNotRegex(SQL, r"check\s*\([^)]*mode\s+in\s*\([^)]*live")
+
+    def test_required_rpc_signatures_and_create_return_shape(self):
+        self.assertRegex(SQL, r"create function public\.create_web_store_order\(p_lines jsonb,p_locale text,p_idempotency_key text,p_access_token text,p_terms_version text,p_terms_accepted boolean\)\s*returns jsonb")
+        self.assertIn("accepted_terms_version text not null", SQL)
+        self.assertIn("terms_accepted_at timestamptz not null", SQL)
+        self.assertIn("p_terms_accepted is distinct from true", SQL)
+        self.assertIn("p_terms_version", SQL)
+        self.assertIn("'access_token',p_access_token", SQL)
+        self.assertIn("'payment',jsonb_build_object('reference',ref,'amount_vnd',total,'expires_at',expiry)", SQL)
+        self.assertIn("'already_created'", SQL)
+        self.assertIn("exception when unique_violation then", SQL)
+        self.assertIn("p_lines is null", SQL)
+        self.assertIn("p_idempotency_key is null", SQL)
+        self.assertRegex(
+            SQL,
+            r"create function public\.confirm_sepay_payment\(p_transaction_id bigint,p_reference text,p_amount bigint,p_gateway text,p_account_last4 text,p_sub_account_hash text,p_account_matches boolean,p_sub_account_matches boolean,p_transfer_type text,p_transaction_at timestamptz,p_payload_sha256 text,p_encrypted_payload bytea,p_bank_reference text\)\s*returns jsonb",
+        )
+        self.assertRegex(SQL, r"create function public\.get_web_store_order\(p_order_id uuid,p_access_token text\) returns jsonb")
+        self.assertRegex(SQL, r"create function public\.process_web_store_fulfillment\(\) returns jsonb")
+
+    def test_payment_confirmation_is_atomic_and_idempotent(self):
+        self.assertIn("transaction_id bigint not null unique", SQL)
+        self.assertIn("where reference=p_reference for update", SQL)
+        self.assertIn("p_amount<>i.amount_vnd", SQL)
+        self.assertIn("p_transaction_at>i.expires_at", SQL)
+        self.assertNotIn("now()>i.expires_at", SQL)
+        self.assertIn("expired_stock_unavailable", SQL)
+        self.assertIn("stock_reserved=greatest(0,p.stock_reserved-q.qty)", SQL)
+        self.assertIn("upper(coalesce(p_gateway,''))<>'ocb'", SQL)
+        self.assertIn("lower(coalesce(p_transfer_type,''))<>'in'", SQL)
+        self.assertIn("'sepay:'||p_transaction_id::text", SQL)
+        self.assertIn("on conflict(order_id) do nothing", SQL)
+        self.assertIn("exception when unique_violation then return public.web_store_payment_replay", SQL)
+        self.assertIn("jsonb_build_object('success',v_outcome='confirmed'", SQL)
+        self.assertIn("e.outcome='confirmed'", SQL)
+        self.assertIn("'duplicate_confirmed'", SQL)
+        self.assertIn("'transaction_id_payload_conflict'", SQL)
+        self.assertIn("received_payload_sha256", SQL)
+
+    def test_nullable_reference_wrong_account_and_wrong_va_are_reviewed(self):
+        event_table = SQL.split("create table public.web_store_payment_events", 1)[1].split(");", 1)[0]
+        self.assertRegex(event_table, r"reference text,")
+        self.assertIn("encrypted_payload bytea not null", event_table)
+        self.assertIn("account_last4 text", event_table)
+        self.assertIn("sub_account_hash text", event_table)
+        self.assertNotRegex(event_table, r"\b(account_number|sub_account)\s+text\b")
+        self.assertNotIn("p_account_number", SQL)
+        self.assertNotIn("p_sub_account text", SQL)
+        self.assertIn("p_account_matches is distinct from true", SQL)
+        self.assertIn("p_sub_account_matches is distinct from true", SQL)
+        self.assertIn("why:='wrong_account'", SQL)
+        self.assertIn("why:='wrong_virtual_account'", SQL)
+        self.assertIn("why:='missing_reference'", SQL)
+        self.assertLess(SQL.index("insert into public.web_store_payment_events(transaction_id"), SQL.index("why:='missing_reference'"))
+
+    def test_client_token_is_retry_stable_but_only_hash_is_stored(self):
+        order_table = SQL.split("create table public.web_store_orders", 1)[1].split(");", 1)[0]
+        self.assertIn("access_token_hash text not null", order_table)
+        self.assertNotRegex(order_table, r"\baccess_token\s+text\b")
+        self.assertIn("p_access_token text", SQL)
+        self.assertIn("digest(p_access_token,'sha256')", SQL)
+        self.assertIn("old_order.access_token_hash<>token_hash", SQL)
+        self.assertIn("'idempotency_conflict'", SQL)
+        self.assertIn("'terms_required'", SQL)
+        self.assertIn("'payment',(select jsonb_build_object('reference',pi.reference,'status',pi.status", SQL)
+
+    def test_ledger_is_append_only_and_fulfillment_mock_only(self):
+        self.assertIn("before update or delete on public.web_store_financial_ledger", SQL)
+        self.assertIn("raise exception 'web_store_financial_ledger is append-only'", SQL)
+        self.assertIn("delivery_payload text not null check(delivery_payload like 'mock:%')", SQL)
+        self.assertIn("mode text not null default 'mock' check(mode='mock')", SQL)
+        self.assertIn("for update of f skip locked", SQL)
+        self.assertIn("where f.state='pending'", SQL)
+        self.assertIn("where id=j.id", SQL)
+        self.assertIn("lock products and preflight all mock stock", SQL)
+
+    def test_rls_no_public_table_or_rpc_access(self):
+        rls_tables = re.findall(r"alter table public\.(web_store_[a-z_]+) enable row level security", SQL)
+        self.assertGreaterEqual(len(set(rls_tables)), 9)
+        self.assertIn("from public,anon,authenticated", SQL)
+        self.assertIn("to service_role", SQL)
+        self.assertIn("on sequence public.web_store_financial_ledger_id_seq to service_role", SQL)
+        self.assertNotIn("on all sequences in schema public", SQL)
+        self.assertIn("revoke all on function public.confirm_sepay_payment", SQL)
+        self.assertIn("grant execute on function public.confirm_sepay_payment", SQL)
+        self.assertNotRegex(SQL, r"create policy\s+.*web_store")
+
+
+if __name__ == "__main__":
+    unittest.main()

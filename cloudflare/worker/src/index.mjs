@@ -1,0 +1,392 @@
+const MAX_JSON_BYTES = 64 * 1024;
+const MAX_API_BYTES = 16 * 1024;
+const ALLOWED_MODES = new Set(["MOCK", "SANDBOX"]);
+
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      ...headers,
+    },
+  });
+}
+
+function modeOf(env) {
+  const mode = String(env.PAYMENT_MODE || "MOCK").trim().toUpperCase();
+  return ALLOWED_MODES.has(mode) ? mode : "DISABLED";
+}
+
+function validTermsUrl(value) {
+  try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password; } catch { return false; }
+}
+
+function isConfigured(env, settings = null) {
+  return Boolean(
+    modeOf(env) === "SANDBOX"
+    && settings?.mode === "MOCK"
+    && settings?.checkout_enabled === true
+    && settings?.payment_code_prefix === env.SEPAY_PAYMENT_REFERENCE_PREFIX
+    && env.SUPABASE_URL
+    && env.SUPABASE_SERVICE_ROLE_KEY
+    && env.SEPAY_WEBHOOK_SECRET
+    && env.WEBHOOK_EVENT_ENCRYPTION_KEY
+    && env.OCB_ACCOUNT_NUMBER
+    && env.OCB_VIRTUAL_ACCOUNT
+    && env.SEPAY_PAYMENT_REFERENCE_PREFIX
+    && env.STORE_TERMS_VERSION
+    && validTermsUrl(env.STORE_TERMS_URL)
+    && env.LOCAL_QR_RENDERER_READY === "1"
+    && env.SUPPLIER_MODE === "MOCK"
+    && env.CHECKOUT_ENABLED === "1"
+  );
+}
+
+function parseInteger(value, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
+  const number = typeof value === "number" ? value : Number(value);
+  return Number.isSafeInteger(number) && number >= min && number <= max ? number : null;
+}
+
+function constantTimeEqual(left, right) {
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  const a = new TextEncoder().encode(left);
+  const b = new TextEncoder().encode(right);
+  let diff = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let index = 0; index < length; index += 1) diff |= (a[index] || 0) ^ (b[index] || 0);
+  return diff === 0;
+}
+
+async function readBody(request, limit) {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return { bytes: null, oversized: true };
+  if (!request.body) return { bytes: null, oversized: false };
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        return { bytes: null, oversized: true };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { bytes: null, oversized: false };
+  } finally {
+    reader.releaseLock();
+  }
+  if (!size) return { bytes: null, oversized: false };
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return { bytes, oversized: false };
+}
+
+async function readJson(request, limit = MAX_API_BYTES) {
+  const { bytes, oversized } = await readBody(request, limit);
+  if (!bytes || oversized) return null;
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
+async function rpc(env, name, params) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw new Error("database_unavailable");
+  const base = String(env.SUPABASE_URL).replace(/\/+$/, "");
+  const response = await fetch(`${base}/rest/v1/rpc/${encodeURIComponent(name)}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+    },
+    body: JSON.stringify(params),
+  });
+  if (!response.ok) throw new Error("database_request_failed");
+  return response.json();
+}
+
+async function supabaseProducts(env) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return [];
+  const base = String(env.SUPABASE_URL).replace(/\/+$/, "");
+  const url = new URL(`${base}/rest/v1/web_store_products`);
+  url.searchParams.set("select", "id,sku,title,price_vnd,stock_on_hand,stock_reserved,active,source_mode");
+  url.searchParams.set("active", "eq.true");
+  url.searchParams.set("source_mode", "eq.MOCK");
+  url.searchParams.set("order", "sku.asc");
+  const response = await fetch(url, {
+    headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` },
+  });
+  if (!response.ok) throw new Error("database_request_failed");
+  const rows = await response.json();
+  if (!Array.isArray(rows)) throw new Error("database_response_invalid");
+  return rows.map((row) => ({
+    id: String(row.id),
+    sku: String(row.sku || "").slice(0, 80),
+    name: String(row.title || "").slice(0, 160),
+    description: "",
+    price_vnd: parseInteger(row.price_vnd, { min: 1 }),
+    stock_count: Math.max(0, (parseInteger(row.stock_on_hand, { min: 0 }) ?? 0) - (parseInteger(row.stock_reserved, { min: 0 }) ?? 0)),
+  })).filter((row) => row.sku && row.price_vnd !== null);
+}
+
+async function supabaseSettings(env) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return null;
+  const base = String(env.SUPABASE_URL).replace(/\/+$/, "");
+  const url = new URL(`${base}/rest/v1/web_store_settings`);
+  url.searchParams.set("select", "mode,checkout_enabled,payment_code_prefix");
+  url.searchParams.set("singleton", "eq.true");
+  url.searchParams.set("limit", "1");
+  const response = await fetch(url, {
+    headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` },
+  });
+  if (!response.ok) throw new Error("database_request_failed");
+  const rows = await response.json();
+  return Array.isArray(rows) ? rows[0] || null : null;
+}
+
+function safeConfig(env, settings = null) {
+  const enabled = isConfigured(env, settings);
+  return {
+    mode: modeOf(env),
+    checkout_enabled: enabled,
+    payments_enabled: enabled,
+    payment_method: enabled ? "SEPAY_OCB_SANDBOX" : null,
+    terms_version: env.STORE_TERMS_VERSION || null,
+    terms_url: validTermsUrl(env.STORE_TERMS_URL) ? env.STORE_TERMS_URL : null,
+    terms_configured: Boolean(env.STORE_TERMS_VERSION && validTermsUrl(env.STORE_TERMS_URL)),
+  };
+}
+
+async function hmacVerified(secret, timestamp, signature, body, nowSeconds) {
+  if (!secret || !/^\d{10}$/.test(timestamp || "") || Math.abs(nowSeconds - Number(timestamp)) > 300) return false;
+  const match = /^sha256=([0-9a-f]{64})$/i.exec(signature || "");
+  if (!match) return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const supplied = Uint8Array.from(match[1].match(/.{2}/g), (byte) => Number.parseInt(byte, 16));
+  const prefix = new TextEncoder().encode(`${timestamp}.`);
+  const message = new Uint8Array(prefix.length + body.length);
+  message.set(prefix);
+  message.set(body, prefix.length);
+  return crypto.subtle.verify("HMAC", key, supplied, message);
+}
+
+async function sha256Hex(bytes) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, (item) => item.toString(16).padStart(2, "0")).join("");
+}
+
+function transactionDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value)) return null;
+  const [datePart, timePart] = value.split(" ");
+  const [year, month, day] = datePart.split("-").map(Number);
+  const [hour, minute, second] = timePart.split(":").map(Number);
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  const calendar = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day
+      || calendar.getUTCHours() !== hour || calendar.getUTCMinutes() !== minute || calendar.getUTCSeconds() !== second) return null;
+  const timestamp = Date.parse(`${value.replace(" ", "T")}+07:00`);
+  if (!Number.isFinite(timestamp)) return null;
+  const date = new Date(timestamp);
+  return date.toISOString();
+}
+
+async function encryptedPayload(keyHex, transactionId, rawBody) {
+  if (!/^[0-9a-f]{64}$/i.test(keyHex || "")) throw new Error("encryption_not_configured");
+  const keyBytes = Uint8Array.from(keyHex.match(/.{2}/g), (byte) => Number.parseInt(byte, 16));
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const cipherText = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: new TextEncoder().encode(String(transactionId)) }, key, rawBody));
+  const combined = new Uint8Array(nonce.length + cipherText.length);
+  combined.set(nonce);
+  combined.set(cipherText, nonce.length);
+  return `\\x${Array.from(combined, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+async function handleSePay(request, env) {
+  if (modeOf(env) !== "SANDBOX" || !env.SEPAY_WEBHOOK_SECRET || !env.WEBHOOK_EVENT_ENCRYPTION_KEY) {
+    return json({ error: "webhook_disabled" }, 503);
+  }
+  const { bytes: rawBody, oversized } = await readBody(request, MAX_JSON_BYTES);
+  if (oversized) return json({ error: "invalid_request" }, 413);
+  if (!rawBody) return json({ error: "invalid_request" }, 400);
+  const timestamp = request.headers.get("x-sepay-timestamp") || "";
+  const signature = request.headers.get("x-sepay-signature") || "";
+  if (!await hmacVerified(env.SEPAY_WEBHOOK_SECRET, timestamp, signature, rawBody, Math.floor(Date.now() / 1000))) {
+    return json({ error: "unauthorized" }, 401);
+  }
+
+  let event;
+  try { event = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(rawBody)); } catch { return json({ error: "invalid_event" }, 400); }
+  if (!event || typeof event !== "object" || Array.isArray(event)) return json({ error: "invalid_event" }, 400);
+  const transactionId = parseInteger(event.id, { min: 1 });
+  const amount = parseInteger(event.transferAmount, { min: 1 });
+  const transactionAt = transactionDate(event.transactionDate);
+  if (transactionId === null || amount === null || transactionAt === null
+      || typeof event.accountNumber !== "string" || event.accountNumber.length > 40
+      || !(event.subAccount === undefined || event.subAccount === null || (typeof event.subAccount === "string" && event.subAccount.length <= 40))
+      || typeof event.gateway !== "string" || event.gateway.length > 80
+      || !["in", "out"].includes(event.transferType)) {
+    return json({ error: "invalid_event" }, 400);
+  }
+  const code = typeof event.code === "string" && /^[A-Z0-9]{3,30}$/i.test(event.code.trim()) ? event.code.trim().toUpperCase() : null;
+  const bankReference = typeof event.referenceCode === "string" && event.referenceCode.length <= 200 ? event.referenceCode : null;
+  const payloadDigest = await sha256Hex(rawBody);
+  const normalizedSubAccount = typeof event.subAccount === "string" ? event.subAccount : "";
+  const subAccountHash = normalizedSubAccount ? await sha256Hex(new TextEncoder().encode(normalizedSubAccount)) : null;
+  let encrypted;
+  try { encrypted = await encryptedPayload(env.WEBHOOK_EVENT_ENCRYPTION_KEY, transactionId, rawBody); } catch { return json({ error: "webhook_disabled" }, 503); }
+  try {
+    const result = await rpc(env, "confirm_sepay_payment", {
+      p_transaction_id: transactionId,
+      p_reference: code,
+      p_amount: amount,
+      p_gateway: event.gateway,
+      p_account_last4: /^\d{4,40}$/.test(event.accountNumber) ? event.accountNumber.slice(-4) : null,
+      p_sub_account_hash: subAccountHash,
+      p_account_matches: constantTimeEqual(event.accountNumber, env.OCB_ACCOUNT_NUMBER || ""),
+      p_sub_account_matches: constantTimeEqual(normalizedSubAccount, env.OCB_VIRTUAL_ACCOUNT || ""),
+      p_transfer_type: event.transferType,
+      p_transaction_at: transactionAt,
+      p_payload_sha256: payloadDigest,
+      p_encrypted_payload: encrypted,
+      p_bank_reference: bankReference,
+    });
+    const outcome = Array.isArray(result) ? result[0] : result;
+    if (!outcome) return json({ error: "verification_unavailable" }, 503);
+    const verdict = typeof outcome.success === "boolean"
+      ? outcome.success
+      : outcome.status === "confirmed";
+    if (typeof outcome.success !== "boolean" && !["confirmed", "review", "duplicate", "invalid_event", "conflicting_duplicate"].includes(outcome.status)) {
+      return json({ error: "verification_unavailable" }, 503);
+    }
+    return json({ success: verdict, outcome: String(outcome.outcome || outcome.status || "REVIEW").slice(0, 40) }, 200);
+  } catch {
+    // Keep provider retry behavior: do not acknowledge an event until DB commit succeeds.
+    return json({ error: "verification_unavailable" }, 503);
+  }
+}
+
+async function handleApi(request, env, url) {
+  if (request.method === "GET" && url.pathname === "/api/config") {
+    try { return json(safeConfig(env, await supabaseSettings(env))); }
+    catch { return json(safeConfig(env)); }
+  }
+  if (request.method === "GET" && url.pathname === "/api/products") {
+    try { return json({ products: await supabaseProducts(env) }); }
+    catch { return json({ error: "catalog_unavailable" }, 503); }
+  }
+  if (request.method === "POST" && url.pathname === "/api/orders") {
+    let settings = null;
+    try { settings = await supabaseSettings(env); } catch { return json({ error: "checkout_disabled" }, 403); }
+    if (!isConfigured(env, settings)) return json({ error: "checkout_disabled" }, 403);
+    const idempotencyKey = request.headers.get("idempotency-key") || "";
+    if (!/^[a-zA-Z0-9_-]{8,100}$/.test(idempotencyKey)) return json({ error: "invalid_request" }, 400);
+    const body = await readJson(request);
+    if (!body || !Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > 20
+        || typeof body.access_token !== "string" || !/^[a-f0-9]{64}$/i.test(body.access_token)) return json({ error: "invalid_request" }, 400);
+    const lines = body.lines.map((line) => ({
+      product_id: typeof line?.product_id === "string" ? line.product_id.slice(0, 80) : "",
+      quantity: parseInteger(line?.quantity, { min: 1, max: 10 }),
+    }));
+    if (lines.some((line) => !line.product_id || line.quantity === null)) return json({ error: "invalid_request" }, 400);
+    if (body.terms_accepted !== true || body.terms_version !== env.STORE_TERMS_VERSION) return json({ error: "terms_required" }, 400);
+    const locale = body.locale === "en" ? "en" : body.locale === "vi" ? "vi" : null;
+    if (!locale) return json({ error: "invalid_request" }, 400);
+    try {
+      const result = await rpc(env, "create_web_store_order", {
+        p_lines: lines,
+        p_locale: locale,
+        p_idempotency_key: idempotencyKey,
+        p_access_token: body.access_token,
+        p_terms_version: body.terms_version,
+        p_terms_accepted: body.terms_accepted,
+      });
+      const order = Array.isArray(result) ? result[0] : result;
+      if (order?.status === "terms_required") return json({ error: "terms_required" }, 409);
+      if (order?.status === "idempotency_conflict" || order?.status === "creation_conflict") return json({ error: "idempotency_conflict" }, 409);
+      if (!["created", "already_created"].includes(order?.status) || typeof order.access_token !== "string" || order.access_token !== body.access_token || typeof order.id !== "string") return json({ error: "order_unavailable" }, 503);
+      return json(order, order.status === "created" ? 201 : 200);
+    } catch {
+      return json({ error: "order_unavailable" }, 503);
+    }
+  }
+  const orderMatch = /^\/api\/orders\/([0-9a-f-]{36})(?:\/payment)?$/i.exec(url.pathname);
+  if (request.method === "GET" && orderMatch) {
+    if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return json({ error: "order_unavailable" }, 503);
+    const token = request.headers.get("authorization")?.match(/^Bearer (.{20,256})$/)?.[1];
+    if (!token) return json({ error: "not_found" }, 404);
+    try {
+      const result = await rpc(env, "get_web_store_order", { p_order_id: orderMatch[1], p_access_token: token });
+      const order = Array.isArray(result) ? result[0] : result;
+      if (!order || order.status === "not_found" || order.error === "NOT_FOUND") return json({ error: "not_found" }, 404);
+      if (order.status !== "ok") return json({ error: "order_unavailable" }, 503);
+      if (url.pathname.endsWith("/payment")) {
+        return json(order.payment || {
+          state: order.state,
+          amount_vnd: order.amount_vnd,
+          reference: order.reference || null,
+          expires_at: order.expires_at,
+          qr_payload: order.qr_payload || null,
+        });
+      }
+      return json(order);
+    } catch { return json({ error: "order_unavailable" }, 503); }
+  }
+  return json({ error: "not_found" }, 404);
+}
+
+function headersFor(request, env) {
+  const headers = new Headers({
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "permissions-policy": "camera=(), microphone=(), geolocation=()",
+    "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+  });
+  const origin = request.headers.get("origin");
+  const allowed = new Set(String(env.ALLOWED_ORIGINS || "").split(",").map((value) => value.trim()).filter(Boolean));
+  if (origin && allowed.has(origin)) {
+    headers.set("access-control-allow-origin", origin);
+    headers.set("vary", "Origin");
+    headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
+    headers.set("access-control-allow-headers", "content-type, authorization, idempotency-key");
+    headers.set("access-control-max-age", "600");
+  }
+  return headers;
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    let response;
+    if (request.method === "OPTIONS") response = new Response(null, { status: 204 });
+    else if (url.pathname === "/webhooks/sepay" && request.method === "POST") response = await handleSePay(request, env);
+    else if (url.pathname.startsWith("/api/")) response = await handleApi(request, env, url);
+    else if (env.ASSETS) response = await env.ASSETS.fetch(request);
+    else response = json({ error: "not_found" }, 404);
+    const securedHeaders = headersFor(request, env);
+    const headers = new Headers(response.headers);
+    for (const [name, value] of securedHeaders) headers.set(name, value);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  },
+
+  async scheduled(controller, env, ctx) {
+    if (!ALLOWED_MODES.has(modeOf(env)) || env.SUPPLIER_MODE !== "MOCK" || !env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+    ctx.waitUntil(Promise.all([
+      rpc(env, "expire_web_store_orders", {}).catch(() => undefined),
+      rpc(env, "process_web_store_fulfillment", {}).catch(() => undefined),
+    ]));
+  },
+};
+
+export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf };
