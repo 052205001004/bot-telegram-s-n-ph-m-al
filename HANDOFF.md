@@ -3,6 +3,7 @@
 ## V9.4 — active priority continuation
 
 - V9.6 direct comparison and acceptance ratios: [`reports/CORE_RESELLER_COMPARISON.md`](reports/CORE_RESELLER_COMPARISON.md). BWD base `55b63c9ed4bf3978916c90545a795a4bb4c7091d`; references pinned: odhasu `9d92b271abb8eb3b27076a6b095b4aa7d6e7fc7e`, TonThong `d4d00bf8600432cc190502b50623f9d58763482f`, Nexora `e850dcb948365dda1a9bafb6a53320504bf4c1bf`.
+- Report commit `3cfc26164621c13c204a5aebc905286160019cb1` is pushed to `main`; fetched `origin/main` SHA matches. Full suite **373/373 passed** in 96.725 s; `compileall`, diff check and Compose config passed. Existing `work/` remains untracked and preserved.
 - Current official CanBoSo Swagger embedded document is OpenAPI 3.0.3 / Buyer API 2.3.0. It documents slot email/duration fields and purchase idempotency; this is public documentation only. HitMeow key/wallet mapping remains unverified. V9.6 locked core: 17/22 source/mock-or-contract verified, 18/22 at least partial source, 0/22 live; >95% is not met. V9.1 overall stays 26/37 offline verified, 36/37 source-present, 0/37 live verified.
 - V9.6 remaining source/evidence gaps: slot-specific encrypted customer input and invitation-result workflow; complete net-profit basis; buyer acceptance of owner-provided terms; supplier confirmation of key/wallet identity. Account checkout continues to fail closed on unsupported metadata. Do not enable live trading without the separate authorization and supplier confirmation.
 

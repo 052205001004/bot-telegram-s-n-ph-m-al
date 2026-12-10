@@ -3,6 +3,7 @@
 ## V9.6 — active core reseller comparison
 
 - Source base remains `main` at `55b63c9ed4bf3978916c90545a795a4bb4c7091d`; keep existing implementation and fixed V9.1 40/37 denominator. Direct source comparison with odhasu `9d92b271abb8eb3b27076a6b095b4aa7d6e7fc7e`, TonThong `d4d00bf8600432cc190502b50623f9d58763482f`, and Nexora `e850dcb948365dda1a9bafb6a53320504bf4c1bf` is in `reports/CORE_RESELLER_COMPARISON.md`.
+- V9.6 report checkpoint `3cfc26164621c13c204a5aebc905286160019cb1` is pushed to `origin/main`; fetched remote SHA matched. `work/` remains untracked and preserved.
 - Official CanBoSo Swagger HTML and its linked initialization script now verify the published OpenAPI 3.0.3 / Buyer API 2.3.0 schema, including slots. This is public-doc evidence only. HitMeow key-to-wallet identity remains unverified; no authenticated call or transaction was made.
 - Locked V9.6 core matrix: 17/22 (77.3%) source/mock or public-contract checks verified, 18/22 (81.8%) with at least partial source, 0/22 live verified. Requested >95% core parity is not reached. V9.1 overall remains 26/37 offline verified, 36/37 source-present, 0/37 live-verified; its denominator is unchanged.
 - Remaining P0 source gaps: encrypted slot email/duration checkout and `invited` supplier result tracking; complete net-profit basis; owner-provided Terms and buyer acceptance. Supplier-side confirmation is needed for HitMeow wallet/key mapping. Account checkout continues to fail closed on unsupported requirements.
