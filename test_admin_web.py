@@ -63,3 +63,33 @@ class AdminTests(unittest.TestCase):
                 finally:
                     server.shutdown()
                     worker.join()
+
+    def test_dashboard_marks_supplier_review_without_showing_payment_identifiers(self):
+        from admin_web import dashboard
+        from fulfillment import Fulfillment
+        from purchase import PurchaseNeedsReview
+        from stars import Stars
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "shop.sqlite")
+            shop.seed()
+            CustomerCare(shop)
+            stars = Stars(shop, bytes(32))
+            fulfillment = Fulfillment(stars)
+            order, _ = shop.checkout(1, 1, 2)
+            invoice = stars.invoice(1, order, 25)
+            fulfillment.bind(1, order, "fixture")
+            event = dict(currency="XTR", total_amount=25, invoice_payload=invoice["payload"],
+                         id="query", telegram_payment_charge_id="payment-fixture")
+            self.assertTrue(stars.precheckout(1, event))
+            stars.paid(1, event)
+
+            def buy(*args):
+                raise PurchaseNeedsReview
+
+            fulfillment.process_one(buy)
+            html = dashboard(shop, "csrf-fixture")
+            self.assertIn(order, html)
+            self.assertIn("25 XTR", html)
+            self.assertIn("Nhà cung cấp: NEEDS_REVIEW", html)
+            self.assertNotIn("payment-fixture", html)

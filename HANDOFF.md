@@ -81,3 +81,5 @@
 - Bot đã có /categories, /category và tìm kiếm/phân trang trên cả mock và CanBoSo. Tài liệu luồng BWD phân biệt phần thiết kế với hành vi tham chiếu chưa quan sát.
 
 - API đại lý mock đã có bước xác nhận và giao, kiểm tra quyền theo khóa, số tiền và xử lý gọi lặp. Không có giao dịch tiền thật qua API đại lý.
+
+- Dashboard hiển thị 50 đơn mới, tách giá trị XTR và VND, cho biết tình trạng mua/giao/hoàn. Không render mã charge hoặc nội dung giao. Chưa có thao tác quản trị nhà cung cấp từ dashboard.

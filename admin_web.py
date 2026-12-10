@@ -26,6 +26,52 @@ def close_ticket(shop, ticket_id):
         ).rowcount)
 
 
+def order_overview(db):
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    has_stars = {"stars_invoices", "stars_jobs", "stars_refunds"} <= tables
+    joins = ""
+    fields = "NULL AS xtr, NULL AS job, NULL AS refund, NULL AS supplier"
+    if has_stars:
+        joins = (
+            " LEFT JOIN stars_invoices i ON i.order_id=o.id"
+            " LEFT JOIN stars_jobs j ON j.order_id=o.id"
+            " LEFT JOIN stars_refunds r ON r.order_id=o.id"
+        )
+        fields = "i.amount AS xtr,j.state AS job,r.state AS refund,NULL AS supplier"
+        if "supplier_jobs" in tables:
+            joins += " LEFT JOIN supplier_jobs s ON s.order_id=o.id"
+            fields = fields.replace("NULL AS supplier", "s.state AS supplier")
+    rows = db.execute(
+        "SELECT o.id,o.qty,o.total,p.name,m.amount AS mock_paid,"
+        "o.delivery IS NOT NULL AS mock_delivered," + fields +
+        " FROM orders o JOIN products p ON p.id=o.product"
+        " LEFT JOIN mock_payments m ON m.order_id=o.id" + joins +
+        " ORDER BY o.rowid DESC LIMIT 50"
+    ).fetchall()
+    result = []
+    for row in rows:
+        if row["refund"]:
+            status = "Hoàn tiền: " + row["refund"]
+        elif row["supplier"] in ("NEEDS_REVIEW", "PURCHASING") and row["job"] == "QUEUED":
+            status = "Nhà cung cấp: " + row["supplier"]
+        elif row["job"]:
+            status = "Giao Stars: " + row["job"]
+        elif row["xtr"] is not None:
+            status = "Chờ thanh toán Stars"
+        elif row["mock_delivered"]:
+            status = "Đã giao giả lập"
+        elif row["mock_paid"] is not None:
+            status = "Đã xác nhận giả lập"
+        else:
+            status = "Chờ xác nhận"
+        amount = f"{row['xtr']:,} XTR" if row["xtr"] is not None else f"{row['total']:,} đ"
+        result.append(
+            f"<tr><td>{escape(row['id'])}</td><td>{escape(row['name'])}</td>"
+            f"<td>{row['qty']}</td><td>{amount}</td><td>{escape(status)}</td></tr>"
+        )
+    return "".join(result)
+
+
 def dashboard(shop, csrf):
     with closing(shop.connect()) as db:
         stats = [
@@ -36,6 +82,7 @@ def dashboard(shop, csrf):
                 "SELECT COALESCE(SUM(amount),0) FROM mock_payments"
             ).fetchone()[0]),
         ]
+        order_rows = order_overview(db)
         rules = db.execute(
             "SELECT scope, target, basis_points FROM pricing_rules ORDER BY scope,target LIMIT 50"
         ).fetchall()
@@ -70,6 +117,9 @@ b{{font-size:1.5rem}} table{{width:100%;border-collapse:collapse}}
 td,th{{text-align:left;padding:10px;border-bottom:1px solid #44516b;overflow-wrap:anywhere}}
 button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}}
 </style><main><h1>BWD Auto Shop · Quản trị</h1><section>{cards}</section>
+<h2>Đơn hàng gần đây</h2>
+<table><thead><tr><th>Mã đơn</th><th>Sản phẩm</th><th>Số lượng</th><th>Giá trị</th>
+<th>Trạng thái</th></tr></thead><tbody>{order_rows}</tbody></table>
 <h2>Quy tắc giá</h2>
 <form method="post" action="/pricing">
 <input type="hidden" name="csrf" value="{csrf}">
