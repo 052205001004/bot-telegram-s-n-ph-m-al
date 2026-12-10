@@ -8,7 +8,7 @@
 - The API key posted in chat is treated as exposed and was not used. Owner must rotate it. Live purchase stays locked.
 - Final full regression: **406/406 in 261.413 s**; `compileall`, `docker compose config --quiet`, and `git diff --check` pass. An earlier run found and fixed one stale XLSX filename assertion. Isolated SQLite mock benchmark: 10/50/100 concurrent writes completed without error, p95 142/823/2,135 ms; it is not a production/cloud benchmark.
 - Redacted secret-pattern scan checked 179 current files and all local Git history; no common token/key patterns found. The key posted in chat is still treated as compromised even though no repository match exists.
-- Update this section with final commit SHA and fetched `origin/main` match after shipping.
+- Source checkpoint `16495b05e2359e2bcd9f879e6403d0ae3ea5baca` is pushed; fetch confirmed `HEAD == origin/main`. This documentation follow-up records final report status.
 - See V10 reports in `reports/` and [cloud deployment notes](docs/CLOUD_DEPLOYMENT.md).
 
 ## V9.7 source follow-up

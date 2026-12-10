@@ -8,6 +8,7 @@
 - [x] Focused branding and packaging tests pass.
 - [x] Final regression 406/406 in 261.413 s; compileall, Compose config and diff check pass.
 - [x] Local isolated SQLite mock benchmark at 10/50/100 concurrent writes; see [performance results](PERFORMANCE_TEST_RESULTS.md).
+- [x] Source checkpoint `16495b05e2359e2bcd9f879e6403d0ae3ea5baca` pushed and fetch-verified on `origin/main`.
 
 ## Blocked / not run
 
