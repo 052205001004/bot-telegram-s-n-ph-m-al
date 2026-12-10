@@ -4,6 +4,14 @@ Date: 2026-12-11 (Asia/Bangkok). Base source: `e223bbb73ca72081aa9f0aefc33367e04
 
 Shipped source checkpoint: `16495b05e2359e2bcd9f879e6403d0ae3ea5baca`; final report checkpoint `1ea768ebe9cabbed7f32b540f62e2a77e48c36ca`. Both were pushed to `origin/main` and fetch-verified equal at their respective checkpoints.
 
+## OCB / SePay continuation (current source slice)
+
+The earlier VPBank addendum was superseded by the owner's OCB information. Read-only SePay dashboard inspection showed an OCB API connection and active VA; no incoming balance event had been received and no OCB webhook was present. No external dashboard settings were changed.
+
+An isolated, disabled-by-default mock/sandbox verifier now exists in `sepay_payments.py`. It keeps bank transfers separate from Telegram Stars, checks documented HMAC raw-body signatures, exact OCB account/VA/reference/amount/incoming direction, transaction expiry/time, duplicate IDs and atomic payment state, and encrypts raw payloads at rest. It does not provide QR rendering, an HTTP endpoint, public storefront/order integration, provider reconciliation, admin review, supplier purchase, or delivery. The supplied account details are not included in source or docs. `SEPAY_ENABLED=0` in `.env.example`.
+
+Focused SePay fixtures: **13/13 passed**. Full `unittest discover -q`: **419/419 in 249.237 s**; `compileall`, `git diff --check`, and `docker compose config --quiet` pass. Gate-by-gate status and limits are in `SEPAY_INTEGRATION_REPORT.md`. OCB/VA dashboard status is not a sandbox transaction or live payment verification. The app remains not production-ready.
+
 ## Current status
 
 | Gate | Status | Evidence |

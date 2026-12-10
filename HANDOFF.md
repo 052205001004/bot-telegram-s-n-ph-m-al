@@ -2,6 +2,13 @@
 
 ## V10 — active checkpoint
 
+### OCB / SePay continuation (source/mock only)
+
+- The user redirected the earlier VPBank addendum to OCB. Read-only SePay dashboard inspection showed the owner's OCB API connection and VA active; no balance event had arrived and no OCB webhook was present. No dashboard setting was changed.
+- `sepay_payments.py` now contains isolated, fail-closed mock/sandbox payment intents and HMAC verification, but is not wired to HTTP, QR, Telegram orders, Stars, supplier purchase, delivery, or admin review. `SEPAY_ENABLED=0` and placeholder-only values are in `.env.example`.
+- Focused tests **13/13** and full regression **419/419 in 249.237 s** passed; `compileall`, diff check and Compose config pass. Source review found no remaining blocking issue in this isolated slice. Do not describe this as sandbox/live verified.
+- Report: `reports/SEPAY_INTEGRATION_REPORT.md`. No transfer, real purchase/refund, webhook creation, resource creation, paid service, or deployment occurred.
+
 - Started from `e223bbb73ca72081aa9f0aefc33367e040a7425d`; `origin/main` matched at kickoff. Preserve the pre-existing untracked `work/` directory.
 - Owner-provided logo is stored in `assets/brand/logo.png`; core display identity, VI/EN slogan, catalog, invoice, XLSX, Telegram/Web Admin and support defaults are in the current change set. Internal identifiers remain BWD-compatible.
 - Cloud accounts were inspected in the designated Chrome profile: Cloudflare authenticated with no app shown; Supabase has no organization; Vercel has no project. No resource, terms acceptance, card, deployment or webhook change occurred.
