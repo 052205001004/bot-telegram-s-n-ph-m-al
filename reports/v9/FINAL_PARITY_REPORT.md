@@ -25,7 +25,7 @@ All 20 groups and individual acceptance notes are in `V9.1_REQUIREMENTS.tsv`. So
 - Public reseller payment, automatic supplier-cost ingestion and external-balance reconciliation, and supplier warranty replacement.
 - Live Telegram/payment/supplier verification and proprietary reference behavior.
 
-V9.6 follow-up source update: the slot/email/duration portion of `V91-04.01` now has a mock-tested partial implementation at source checkpoint `2e105d0998fe8129281125709dbe448939fae2b8`: encrypted customer input, metadata revalidation and completed+invited response handling. The row remains PARTIAL because catalog `paid + waiting_seller`, upgrade accounts and live supplier behavior are unresolved. The V9.1 offline acceptance numerator remains 26/37; its fixed 40-total/37-applicable denominator is unchanged. Latest full regression is 381/381, recorded in `CORE_RESELLER_COMPARISON.md`.
+V9.6 follow-up source update: the slot/email/duration portion of `V91-04.01` has a mock-tested partial implementation at source checkpoint `2e105d0998fe8129281125709dbe448939fae2b8`: encrypted customer input, metadata revalidation and completed+invited response handling. The row remains PARTIAL because catalog `paid + waiting_seller`, upgrade accounts and live supplier behavior are unresolved. The V9.6 Terms acceptance gate was added at `f04343d329f33b2374dff49300714e6ed826bbe2`; it is mock-tested, but owner-authored terms are not configured and live behavior is pending. The V9.1 offline acceptance numerator remains 26/37; its fixed 40-total/37-applicable denominator is unchanged. Full regression is now 393/393 (75.142 s); focused Terms/supplier/payment tests are 38/38, recorded in `CORE_RESELLER_COMPARISON.md`.
 
 ## Reference limits and safety
 

@@ -55,7 +55,7 @@ The prompt's 180,000 VND retail is explicitly a reference value. The current exa
 
 ## Telegram digital-goods payment requirements
 
-Telegram's current [Bot Payments API guidance](https://core.telegram.org/bots/payments-stars) says digital goods sold inside Telegram apps must use Telegram Stars (`XTR`), supports Stars refunds through `refundStarPayment`, calls for a `/paysupport` route (or equally clear support route), and asks the bot owner to provide clear Terms and Conditions accessible through `/terms` or an equivalent path, accepted before purchase. BWD checkout uses XTR and its existing ordinary refund path calls `refundStarPayment`; V9.5 maps `/paysupport` to the existing owner/support-ticket flow and lists it in the VI/EN FAQ. `COMPENSATION_CREDIT` remains an internal ledger balance, not a checkout payment tender. **A `/terms` surface and recorded pre-purchase acceptance are not present in current source**; the owner must provide the actual terms before live sales, so no terms text was invented in this change.
+Telegram's current [Bot Payments API guidance](https://core.telegram.org/bots/payments-stars) says digital goods sold inside Telegram apps must use Telegram Stars (`XTR`), supports Stars refunds through `refundStarPayment`, calls for a `/paysupport` route (or equally clear support route), and asks the bot owner to provide clear Terms and Conditions accessible through `/terms` or an equivalent path, accepted before purchase. BWD checkout uses XTR and its existing ordinary refund path calls `refundStarPayment`; V9.5 maps `/paysupport` to the existing owner/support-ticket flow and lists it in the VI/EN FAQ. `COMPENSATION_CREDIT` remains an internal ledger balance, not a checkout payment tender. Commit `f04343d329f33b2374dff49300714e6ed826bbe2` adds the `/terms` surface, authenticated Admin Web editor, immutable versioned acceptance and live checkout/pre-checkout gating. Focused Terms/payment tests and the full suite pass. The owner still must author and configure the actual Terms before live sales; no legal text was invented.
 
 ## Reference source and reuse
 
@@ -77,10 +77,12 @@ See [`reports/v9/REFERENCE_COMMERCE.md`](v9/REFERENCE_COMMERCE.md) and [`reports
 |---|---|
 | Focused V9.5 acceptance/payment/support/refund | `.venv\Scripts\python.exe -m unittest test_care test_v95_core_business test_stars test_refunds test_refund_approval`: **44/44 passed** in 4.659 s. Earlier supplier/admin focus: **72/72 passed**. |
 | Full source regression | `.venv\Scripts\python.exe -m unittest discover`: **373/373 passed** in 78.436 s on the final source version. |
-| V9.6 report checkpoint regression | Focused slot/supplier/payment/catalog suite **95/95 passed**; `.venv\Scripts\python.exe -m unittest discover -q`: **381/381 passed** in 227.260 s; `compileall`, `git diff --check`, and `docker compose config --quiet` passed. |
+| Earlier V9.6 slot checkpoint regression | Focused slot/supplier/payment/catalog suite **95/95 passed**; `.venv\Scripts\python.exe -m unittest discover -q`: **381/381 passed** in 227.260 s. Superseded by the Terms-gate regression row below. |
+| V9.6 Terms gate regression | Focused Terms/supplier/payment suite **38/38 passed**; full `.venv\Scripts\python.exe -m unittest discover -q`: **393/393 passed** in 75.142 s; `compileall`, `git diff --check`, and `docker compose config --quiet` passed. |
 | Static checks | `compileall`, `git diff --check`, and `docker compose config --quiet` passed. Docker Engine was not started or modified. |
 | Independent accounting review | No blocker. Product aggregation uses stable supplier SKU plus product name; report separates quoted VND spread from XTR proceeds. |
 | Source commit / fetched remote SHA | Slot implementation checkpoint `2e105d0998fe8129281125709dbe448939fae2b8`, pushed to `origin/main`; fetched local and remote SHA matched. Earlier supplier source checkpoint `4aee56b233f8f5a914b1c5afecd583d14b264753` remains in history. |
+| Terms gate source commit / fetched remote SHA | `f04343d329f33b2374dff49300714e6ed826bbe2`; fetched local `HEAD` and `origin/main` matched. |
 | Public API contract | Embedded OpenAPI 3.0.3 / Buyer API 2.3.0 directly read from official Swagger initialization script; no authenticated operation was called. |
 | Live HitMeow/CanBoSo verification | Not performed. |
 | V9.6 source comparison | See [`CORE_RESELLER_COMPARISON.md`](CORE_RESELLER_COMPARISON.md); direct reference SHAs and 22-item core ratio are recorded there. |
@@ -90,5 +92,5 @@ See [`reports/v9/REFERENCE_COMMERCE.md`](v9/REFERENCE_COMMERCE.md) and [`reports
 - Obtain supplier-side confirmation from HitMeow owner/support that the provided buyer key maps to the intended reseller wallet and confirm the public contract is enabled for this account before live enablement.
 - Slot checkout now supports eligible email/duration requirements and completed+invited responses with encrypted inputs and mock coverage. Catalog `paid + waiting_seller` results remain owner review; no live behavior was exercised. Warranty/replacement remains absent. HitMeow key/wallet mapping remains unverified.
 - Net profit cannot be computed until Stars-to-VND cash realization, payment fees, refunds and complete warranty/operating cost evidence are defined and recorded.
-- Telegram's Terms and Conditions copy and buyer acceptance flow are still required before live digital-goods sales; see the official [payment guidance](https://core.telegram.org/bots/payments-stars).
+- Owner-authored Terms copy still must be configured before live digital-goods sales. The `/terms` display, acceptance record and checkout gate are source-complete and mock-tested; no live verification occurred. See the official [payment guidance](https://core.telegram.org/bots/payments-stars).
 - P1/P2 backlog and the V9.1 fixed denominator are preserved; this audit does not mark proprietary functional parity or live readiness complete.

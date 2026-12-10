@@ -1,6 +1,6 @@
 # CORE_RESELLER_WORKFLOW_READY
 
-> **V9.6 reassessment (2026-12-10):** The official Swagger HTML and linked `swagger-ui-init.js` were fetched directly; the embedded OpenAPI says Buyer API 2.3.0 and documents product, balance, order-lookup and purchase operations. This confirms the published contract version/schema, not authenticated server behavior or HitMeow key/wallet linkage. See [`CORE_RESELLER_COMPARISON.md`](../CORE_RESELLER_COMPARISON.md).
+> **V9.6 reassessment (2026-12-11):** The official Swagger HTML and linked `swagger-ui-init.js` were fetched directly; the embedded OpenAPI says Buyer API 2.3.0 and documents product, balance, order-lookup and purchase operations. This confirms the published contract version/schema, not authenticated server behavior or HitMeow key/wallet linkage. See [`CORE_RESELLER_COMPARISON.md`](../CORE_RESELLER_COMPARISON.md).
 
 ## Decision
 
@@ -35,10 +35,11 @@ The current published schema contains no warranty or replacement operation. Slot
 | Product delivery | **MOCK TESTED; LIVE UNVERIFIED; SLOT PARTIAL** | Account success queues encrypted delivery. Eligible slot checkout stores encrypted email/duration; a matching completed+invited response notifies the paying Telegram user. Catalog slots returning paid+waiting_seller remain in owner review and are not represented as delivered. No live supplier payload or Telegram delivery was exercised. |
 | Order tracking | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Public order lookup matches the saved supplier order code and quantity. It does not return delivery credentials; a timeout without a saved supplier order code remains for owner review. |
 | Profit reporting | **MOCK TESTED; LIVE UNVERIFIED; NET UNAVAILABLE** | Dashboard shows per-order/day/month/product revenue and supplier charges. Gross is calculated only for complete same-currency order pairs; XTR is not silently converted to VND/USD. Recorded payment fees and warranty costs appear separately by original currency on per-order, daily, monthly and product reports; unrecorded categories say “Chưa ghi nhận.” These manual entries do not prove completeness, so net profit remains unavailable. Catalog quote cost is not treated as actual supplier spend. Focused tests and independent review passed. |
+| Terms and buyer acceptance | **MOCK TESTED; OWNER COPY REQUIRED; LIVE PENDING** | `/terms` displays the currently configured owner-authored text; private-chat acceptance is versioned and recorded. Admin Web edits are authenticated and CSRF-protected. Live invoice, quote and pre-checkout require current acceptance. Empty configuration blocks live checkout. No owner copy is configured or live transaction tested. |
 | Owner support | **SOURCE PRESENT; OWNER CONTROL RETAINED** | V9.2 direct support and warranty review stay owner-managed. Admin can store and audit a manual supplier warranty reference, status and evidence; supplier replacement automation is not documented. Supplier references remain owner/Admin-only and are not shown in customer warranty history. |
 | Refund management | **MOCK TESTED; OWNER APPROVAL REQUIRED** | V9.2 ordinary refunds require an explicit owner/admin decision; a customer request does not trigger a refund. No real refund was issued. |
 
-V9.6 direct reference comparison and fixed coverage measures are recorded in [`CORE_RESELLER_COMPARISON.md`](../CORE_RESELLER_COMPARISON.md): 17/22 core checks source/mock-or-contract verified (77.3%), 19/22 at least partially sourced (86.4%), 0/22 live verified. V9.1 remains 26/37 offline verified / 36/37 source-present / 0/37 live verified. The requested greater-than-95% threshold has not been reached.
+V9.6 direct reference comparison and fixed coverage measures are recorded in [`CORE_RESELLER_COMPARISON.md`](../CORE_RESELLER_COMPARISON.md): 18/22 core checks source/mock-or-contract verified (81.8%), 20/22 at least partially sourced (90.9%), 0/22 live verified. V9.1 remains 26/37 offline verified / 36/37 source-present / 0/37 live verified. The requested greater-than-95% threshold has not been reached.
 
 ## Live-opening blockers
 
@@ -52,7 +53,7 @@ The local paid-worker guard rechecks current BWD catalog metadata immediately be
 ## Evidence classification
 
 - **Public contract verified:** public Swagger/OpenAPI fields and routes; no authenticated access.
-- **Mock tested:** deterministic local test fixtures and fake transports; not provider behavior. Latest slot continuation passed **95/95 focused** and **381/381 full regression**; no provider behavior is inferred from those tests.
+- **Mock tested:** deterministic local test fixtures and fake transports; not provider behavior. Latest Terms gate continuation passed **38/38 focused** and **393/393 full regression**; no provider behavior is inferred from those tests. The implementation is `f04343d329f33b2374dff49300714e6ed826bbe2`.
 - **Live verified:** none for HitMeow account authentication, balance, purchase, delivery, refund or customer payment.
 
 Supplier reference: [CanBoSo Buyer API Swagger](https://canboso.com/api/swagger/).
