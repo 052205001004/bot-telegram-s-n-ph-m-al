@@ -1,12 +1,12 @@
 # BWD Auto Shop V6
 
-## V9.4 — active reseller-core continuation
+## V9.4 — complete reseller-core checkpoint
 
 Objective: complete the evidence-backed HitMeow reseller core on the current `main`, without replacing prior source or reducing the V9.1 feature denominator. The supplied screenshot points to CanBoSo Buyer API; public Buyer API 2.3.0 confirms product, balance, order lookup and purchase routes, but no evidence yet ties the configured buyer key to the user's HitMeow reseller wallet. See `reports/v9/CORE_RESELLER_WORKFLOW_READY.md`.
 
 Source checkpoint on local `main`: supplier balance observations/thresholds, payment-gated purchase checks, exact 13% default markup, idempotent supplier purchase and reconciliation evidence, owner-only low-balance alerts, audited resume for balance-only holds, and per-order/day/month/product profit reporting. Owner-controlled V9.2 support/refunds remain. The adapter is VND/account focused; promotions, purchase requirements, USD, slots and upgrade flows remain partial. XTR-to-VND/USD profit, payment fees, warranty costs and net profit remain unavailable without an evidenced accounting basis.
 
-Pstack Swarm architecture/source audits and independent review completed. Full regression passes **354/354**; `py_compile`, `git diff --check`, and `docker compose config --quiet` pass. Final `origin/main` comparison is pending. No authenticated supplier call, customer payment, supplier purchase, live Telegram send, credential/config mutation, bot creation, Docker Engine mutation or deployment occurred. Preserve existing untracked `work/`.
+Pstack Swarm architecture/source audits and independent review completed. Full regression passes **354/354**; `py_compile`, `git diff --check`, and `docker compose config --quiet` pass. Final checkpoint `611e2d2f62978ca7d90609e4adb71f1fa8d3f97f` was pushed to `main`; fetched `origin/main` matched exactly. The HitMeow wallet/key relationship and all live supplier/payment behavior remain unverified; product-type and net-profit limits remain in the acceptance report. No authenticated supplier call, customer payment, supplier purchase, live Telegram send, credential/config mutation, bot creation, Docker Engine mutation or deployment occurred. Preserve existing untracked `work/`.
 
 ## V9.2 — complete
 

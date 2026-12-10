@@ -6,7 +6,7 @@
 - Changed-module `py_compile`, `git diff --check`, and `docker compose config --quiet` passed. Compose config validation only; no Docker Engine or container was started.
 - Tests use temporary SQLite databases, synthetic supplier responses and fake HTTP/Telegram transports. No authenticated supplier request, live payment/refund/purchase, or live Telegram send occurred.
 - Source commits: `d5e6d66`, `fa718bd`, `786f411`, `f80279f`; compatibility test fixtures: `ee4e32a`. Independent source review passed at `cd6740a6806b2d031102f3e2b26e99d3708d588c`.
-- Remote push and exact `origin/main` comparison are pending at documentation update time.
+- The source and documentation checkpoint `611e2d2f62978ca7d90609e4adb71f1fa8d3f97f` was pushed to `main`; subsequent fetch confirmed exact equality with `origin/main`.
 
 ## V9.2 integration
 
