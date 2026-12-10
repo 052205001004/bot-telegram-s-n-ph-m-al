@@ -9,7 +9,7 @@ This file separates the BWD local reseller API, the supplier interface expected 
 - `GET /api/v2/telegram-buyer/products`: list available products.
 - `POST /api/v2/telegram-buyer/purchase`: buy using a wallet balance.
 
-The screenshot also says the buyer should fund the wallet before purchase. It does not itself show complete schemas, response bodies, authentication rules, idempotency behavior or order lookup. The current public Swagger was separately read from its embedded OpenAPI document on 2026-12-10: OpenAPI 3.0.3, Buyer API 2.3.0. The visible API key value is intentionally omitted.
+The screenshot also says the buyer should fund the wallet before purchase. It does not itself show complete schemas, response bodies, authentication rules, idempotency behavior or order lookup. The current public Swagger was separately read from its embedded OpenAPI document on 2026-12-11: OpenAPI 3.0.3, Buyer API 2.3.0. The visible API key value is intentionally omitted.
 
 ### Published Buyer API 2.3.0 operations
 
@@ -41,7 +41,7 @@ This contract does **not** expose `description`, `duration`, or `warranty_policy
 
 ### Purchase
 
-Source calls `POST /api/v2/telegram-buyer/purchase` with JSON `key`, `product_id`, and `quantity`, plus an `Idempotency-Key` header. Requests are disabled unless configured and current live purchase supports standard `account` products.
+Source calls `POST /api/v2/telegram-buyer/purchase` with JSON `key`, `product_id`, and `quantity`, plus an `Idempotency-Key` header. Requests are disabled unless configured. Current live checkout supports standard account products and catalog slot products with validated, encrypted email/duration inputs; upgrade-account products remain unsupported.
 
 - A `paid` order response is mapped to pending and does not include delivery.
 - A completed response must identify a safe-format `orderCode`, product type `account`, and the requested quantity. If `productId` is present, it must match the requested ID. The response must contain `delivery.accounts` with non-empty `user` and `password` values. `finalQuantity` must be an integer at least the requested quantity and equal the number of returned account entries.
@@ -51,13 +51,13 @@ These are BWD validation rules in [purchase.py](../../purchase.py), not a comple
 
 ### Reconciliation lookup
 
-Source calls `GET /api/v2/telegram-buyer/orders?orderCode=<known-code>` with `x-buyer-key`. BWD accepts exactly one matching order and records only:
+Source calls `GET /api/v2/telegram-buyer/orders?orderCode=<known-code>` with `x-buyer-key`. BWD accepts exactly one matching order and records:
 
 ```text
-OrderObservation(code, status, quantity)
+OrderObservation(code, status, quantity, delivered_at)
 ```
 
-The response contract used here contains **no description, duration, warranty policy, delivery accounts, credentials, or final quantity**. The lookup can verify code/status/quantity but cannot be used to reconstruct missing delivery content or mark a job delivered. See [purchase.py](../../purchase.py), [fulfillment.py](../../fulfillment.py).
+The published order item contains `orderCode`, `status`, `quantity`, payment and timestamps including nullable `deliveredAt`. It contains **no description, duration, warranty policy, delivery accounts, credentials, or final quantity**. The lookup cannot reconstruct missing account credentials. For a slot order whose original response said `paid + waiting_seller`, BWD requires the exact order to become `completed` and provide a valid `deliveredAt` before it queues an invitation notice to the original customer; it never uses order history to reissue the purchase. A 429 response publishes `Retry-After`; background polling honors and persists the delay, with a 12-second minimum cadence. See [purchase.py](../../purchase.py), [fulfillment.py](../../fulfillment.py), and [live_commerce.py](../../live_commerce.py).
 
 Because the lookup requires an already-known supplier order code, it cannot resolve every timeout/unknown purchase. BWD does not automatically replay an ambiguous purchase when the first result or supplier code is unknown; that could duplicate a purchase that actually completed. Such cases remain for review.
 
