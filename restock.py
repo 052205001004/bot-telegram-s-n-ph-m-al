@@ -3,7 +3,7 @@
 from contextlib import closing
 
 from shop import Shop
-from schema import migrate
+from schema import migrate, statements
 
 
 RESTOCK_SCHEMA = """
@@ -48,8 +48,7 @@ class Restock:
 
     def __init__(self, shop: Shop):
         self.shop = shop
-        with closing(shop.connect()) as db:
-            db.executescript(self.sql(RESTOCK_SCHEMA))
+        migrate(shop.path, self.sql("restock_schema"), (tuple(statements(self.sql(RESTOCK_SCHEMA))),))
         migrate(shop.path, self.sql("restock_delivery"), (tuple(self.sql(stmt) for stmt in (
             """ALTER TABLE restock_inbox ADD COLUMN send_state TEXT NOT NULL DEFAULT 'PENDING'
                CHECK(send_state IN ('PENDING','SENDING','SENT','NEEDS_REVIEW','CANCELED'))""",

@@ -25,3 +25,22 @@ class MigrationTests(unittest.TestCase):
             migrate(path, "test", versions)
             with closing(sqlite3.connect(path)) as db:
                 self.assertEqual(db.execute("SELECT version FROM schema_versions").fetchone(), (2,))
+
+    def test_existing_restock_tables_are_adopted_without_dropping_data(self):
+        from restock import RESTOCK_SCHEMA, Restock
+        from shop import Shop
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "legacy.sqlite")
+            shop.seed()
+            with closing(shop.connect()) as db, db:
+                db.executescript(RESTOCK_SCHEMA)
+                db.execute("INSERT INTO restock_subscriptions VALUES (100,1)")
+                db.execute("UPDATE products SET stock=21 WHERE id=1")
+            feed = Restock(shop)
+            self.assertEqual(len(feed.unread(100)), 1)
+            with closing(shop.connect()) as db:
+                self.assertEqual(db.execute(
+                    "SELECT version FROM schema_versions WHERE component='restock_schema'"
+                ).fetchone()[0], 1)
+            self.assertEqual(len(Restock(shop).unread(100)), 1)

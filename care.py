@@ -1,11 +1,11 @@
 from contextlib import closing
+from schema import migrate, statements
 
 
 class CustomerCare:
     def __init__(self, shop):
         self.shop = shop
-        with closing(shop.connect()) as db, db:
-            db.executescript("""
+        migrate(shop.path, "customer_care", (tuple(statements("""
                 CREATE TABLE IF NOT EXISTS customers (
                     id INTEGER PRIMARY KEY,
                     joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -21,7 +21,7 @@ class CustomerCare:
                 CREATE INDEX IF NOT EXISTS tickets_owner ON tickets(owner, id);
                 CREATE UNIQUE INDEX IF NOT EXISTS one_open_warranty
                     ON tickets(order_id) WHERE status='OPEN' AND order_id IS NOT NULL;
-            """)
+            """)),))
 
     def register(self, owner):
         with closing(self.shop.connect()) as db, db:

@@ -5,7 +5,7 @@ from decimal import Decimal
 from math import ceil
 from uuid import uuid4
 
-from schema import migrate
+from schema import migrate, statements
 from pricing import Pricing
 
 
@@ -16,7 +16,7 @@ def price(cost: int) -> int:
 class Shop:
     def __init__(self, path):
         self.path = path
-        migrate(path, "shop", (tuple(statement.strip() for statement in """
+        migrate(path, "shop", (tuple(statements("""
                 CREATE TABLE IF NOT EXISTS products (
                     id INTEGER PRIMARY KEY, name TEXT NOT NULL,
                     cost INTEGER NOT NULL CHECK(cost >= 0),
@@ -34,7 +34,7 @@ class Shop:
                     amount INTEGER NOT NULL,
                     confirmed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
-            """.split(";") if statement.strip()),))
+            """)),))
         self.pricing = Pricing(self)
 
     def mock_price(self, item, db=None):
@@ -248,6 +248,10 @@ def main():
         return None
 
     cart = Cart(shop, "canboso" if live_catalog else mode, product_view)
+    if sandbox:
+        migrate(shop.path, "telegram_updates", ((
+            "CREATE TABLE IF NOT EXISTS rejected_test_updates (id INTEGER PRIMARY KEY)",
+        ),))
     offset = 0
     allowed = ["message", "pre_checkout_query"] if sandbox else ["message"]
     push_setting = "LIVE_RESTOCK_PUSH" if live_catalog is not None else "MOCK_RESTOCK_PUSH"
@@ -270,9 +274,6 @@ def main():
                     except ValueError:
                         # Persist the invalid event for review without logging payment identifiers.
                         with closing(shop.connect()) as db, db:
-                            db.execute(
-                                "CREATE TABLE IF NOT EXISTS rejected_test_updates (id INTEGER PRIMARY KEY)"
-                            )
                             db.execute(
                                 "INSERT OR IGNORE INTO rejected_test_updates VALUES (?)",
                                 (update["update_id"],),

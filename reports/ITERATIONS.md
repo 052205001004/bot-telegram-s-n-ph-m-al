@@ -27,3 +27,4 @@
 - 2026-12-10 (Asia/Bangkok). Nhóm hàng, tìm kiếm, phân trang và tài liệu luồng khách. 53/53 kiểm thử đạt. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Nối đơn đại lý vào xác nhận và giao mock, cập nhật OpenAPI. 54/54 đạt. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Thêm bảng đơn/trạng thái và rà soát các nhóm tiêu chí GOAL.md. 55/55 bài đạt. SOURCE_CODE_COMPLETE = FALSE.
+- 2026-12-10 (Asia/Bangkok). Đưa schema cũ vào versioned migration. Kiểm thử nâng cấp và bảo toàn inbox. 56/56 bài đạt. SOURCE_CODE_COMPLETE = FALSE.

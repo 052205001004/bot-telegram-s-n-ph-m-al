@@ -6,6 +6,7 @@ import os
 import secrets
 import time
 from contextlib import closing
+from schema import migrate, statements
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -27,8 +28,7 @@ class Resellers:
     def __init__(self, shop, limit=60):
         self.shop = shop
         self.limit = limit
-        with closing(shop.connect()) as db, db:
-            db.executescript("""
+        migrate(shop.path, "reseller", (tuple(statements("""
                 CREATE TABLE IF NOT EXISTS reseller_keys (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     label TEXT NOT NULL,
@@ -43,7 +43,7 @@ class Resellers:
                     order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
                     PRIMARY KEY (reseller_id, request_key)
                 );
-            """)
+            """)),))
 
     def issue(self, label):
         token = secrets.token_urlsafe(32)

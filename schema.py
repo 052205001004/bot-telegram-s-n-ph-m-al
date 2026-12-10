@@ -26,3 +26,13 @@ def migrate(path, component, versions):
                 INSERT INTO schema_versions VALUES (?, ?)
                 ON CONFLICT(component) DO UPDATE SET version=excluded.version
             """, (component, number))
+
+def statements(script):
+    """Split SQLite DDL while keeping trigger bodies and quoted semicolons intact."""
+    start = 0
+    for end, character in enumerate(script, 1):
+        if character == ";" and sqlite3.complete_statement(script[start:end]):
+            yield script[start:end].strip()
+            start = end
+    if script[start:].strip():
+        raise ValueError("Migration contains an incomplete SQL statement.")
