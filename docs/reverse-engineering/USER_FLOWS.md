@@ -1,8 +1,12 @@
 # Luồng khách hàng BWD
 
-- /start đăng ký khách, mở bàn phím chính. Danh mục hiển thị danh sách theo trang. /categories mở danh sách loại hàng, /category chọn loại, /search lọc theo tên.
-- /product xem chi tiết. /cart_set cập nhật số lượng. /confirm_cart tạo đơn cho một sản phẩm. LIVE_READ_ONLY khóa mua, MOCK dùng xác nhận giả lập, STARS_TEST và LIVE_PURCHASE dùng hóa đơn Stars.
-- /orders xem đơn theo chủ sở hữu. /wallet xem giao dịch và trạng thái hoàn tiền. /support mở yêu cầu hỗ trợ. /warranty yêu cầu đơn đã giao và thuộc người yêu cầu.
-- /subscribe đăng ký nhập hàng. /notifications đọc hộp thư. /unsubscribe hủy theo dõi. Gửi Telegram chủ động có cấu hình riêng và mặc định tắt.
+1. Gửi `/start` trong chat riêng. Bot lưu hồ sơ và hiện bàn phím chính. `/account` hiện ngày đăng ký và số đơn.
+2. Dùng `/catalog <trang>`, `/categories`, `/category <nhóm> <trang>` hoặc `/search <tên>` để duyệt. Dùng `/product <mã>` để xem giá và tồn.
+3. Chọn số lượng bằng `/buy <mã> <số lượng>`, hoặc lưu bằng `/cart_set <mã> <số lượng>` và dùng `/confirm_cart <mã>` cho từng mặt hàng. `/cart` hiện giỏ. Đặt số lượng 0 để xóa mặt hàng.
+4. Trong MOCK, dùng `/pay <mã đơn>` để xác nhận thử. STARS_TEST và LIVE_PURCHASE dùng hóa đơn Stars. LIVE_READ_ONLY khóa mua.
+5. Dùng `/orders <trang>` để xem đơn theo chủ. `/orders_export` gửi CSV trong chế độ có checkout. `/wallet` hoặc `/transactions` xem giao dịch của chủ đơn.
+6. Gửi `/support <mô tả>` để mở yêu cầu hỗ trợ. Gửi `/warranty <mã đơn> <mô tả>` cho đơn đã giao thuộc chính khách. Dùng `/tickets` để xem trạng thái.
+7. Dùng `/subscribe <mã sản phẩm>` để theo dõi nhập hàng, `/notifications` để đọc hộp thư, `/notification_read <mã sự kiện>` để đánh dấu đã đọc và `/unsubscribe <mã sản phẩm>` để hủy. Gửi Telegram chủ động mặc định tắt.
+8. Mở `/api` để đọc đặc tả đại lý BWD và yêu cầu cấp khóa qua hỗ trợ.
 
-Đây là luồng BWD tự thiết kế. Ảnh tham chiếu chứng minh các mục menu và thẻ nhập hàng, chưa chứng minh hành vi bên trong từng menu.
+Đối chiếu lệnh và bằng chứng kiểm thử theo [ma trận](FEATURE_MATRIX.md). Các màn tham chiếu nằm trong [sơ đồ giao diện](UI_MAP.md).

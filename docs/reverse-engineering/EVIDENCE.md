@@ -1,19 +1,26 @@
 # Bằng chứng quan sát bot tham chiếu
 
-Ngày 2026-12-10, giờ Asia/Bangkok. Nguồn: phiên Telegram Web, tab @Premikey_bot, cây trợ năng của chat bot. Chỉ ghi lại hành vi trong phạm vi khảo sát.
+Nguồn TG: cây trợ năng của phiên Telegram Web mở đúng chat bot tham chiếu ngày 2026-12-10 theo giờ Asia/Bangkok. Bảng ghi nhãn chức năng và hành vi thấy được. Chi tiết đơn, số dư, dữ liệu tài khoản và thông tin xác thực được lược khỏi tài liệu.
 
-| ID | Thao tác | Quan sát |
+| ID | Bề mặt hoặc thao tác | Quan sát |
 |---|---|---|
-| TG-01 | Mở đúng chat bản tham chiếu | Tên hiển thị HitMeow Shop và username Premikey_bot. Tin nhập hàng có tên, lượng thêm, tồn hiện tại, giá, giờ và nút Mua ngay. |
-| TG-02 | Gửi /start | Bot trả một tin nhắn chọn menu, có nút Mua hàng, Hồ sơ, Lịch sử mua, Ví, Liên kết API, Hỗ trợ, Bảo hành và Ngôn ngữ. |
-| TG-03 | Bấm Mua hàng | Có nút nhóm theo tên dịch vụ và nhóm other. Nút sản phẩm hiển thị tên, giá rút gọn và tồn kho. Có nút Cập nhật sản phẩm. |
-| TG-04 | Bấm một mục ChatGPT Plus | Bot hiển thị mô tả và nhắc nhập số lượng trong khoảng 1 đến 27 ở thời điểm quan sát. Khảo sát dừng trước khi nhập số lượng. |
+| TG-01 | Tin nhập hàng trong chat | Có tên hàng, lượng tăng, tồn hiện tại, giá, giờ và nút Mua ngay. |
+| TG-02 | `/start` | Bot gửi menu trong tin nhắn với Mua hàng, Hồ sơ, Lịch sử mua, Ví, Liên kết API, Hỗ trợ, Bảo hành và Ngôn ngữ. |
+| TG-03 | Mua hàng | Có nhóm theo tên dịch vụ và nhóm khác. Nút từng sản phẩm có tên, giá rút gọn và tồn; danh mục có nút làm mới. |
+| TG-04 | Chọn một sản phẩm | Có giá, tồn, mô tả và lời nhắc nhập số lượng trong khoảng hiển thị. Phiên khảo sát dừng trước bước nhập số lượng. |
+| TG-05 | Lịch sử mua | Có nút chọn đơn và nút tải toàn bộ lịch sử bằng Excel. Tin nhắn nhắc mốc từ 11 đơn. Chưa mở đơn hoặc tải tệp. |
+| TG-06 | Hỗ trợ | Có hướng dẫn liên hệ để tư vấn và bảo hành, cùng hướng dẫn dùng menu Bảo hành. |
+| TG-07 | Bảo hành | Có Báo lỗi, Yêu cầu đổi email (slot) và Lịch sử bảo hành. Chưa gửi yêu cầu. |
+| TG-08 | Ví | Có dòng số dư, nút Nạp vào ví và nút Cập nhật số dư. Chưa mở thao tác nạp hoặc cập nhật. |
+| TG-09 | Ngôn ngữ | Có Tiếng Việt và English. Chưa đổi lựa chọn trong phiên khảo sát. |
+| TG-10 | Hồ sơ | Có màn thông tin khách và tổng giá trị đã giao dịch. |
 
-Không có giao dịch thử. Bằng chứng không chứa buyer key hoặc nội dung các chat khác. REA MCP không được dùng để thu các quan sát này.
+Nguồn IMG: ảnh chụp Telegram Web do người dùng gửi.
 
-| TG-05 | Lịch sử mua | Cho chọn đơn để xem chi tiết. Bot hướng dẫn tải lịch sử Excel khi có từ 11 đơn. Không mở dữ liệu đơn hoặc tải file. |
-| TG-06 | Hỗ trợ | Tin hướng dẫn liên hệ admin để tư vấn và bảo hành. Không mở liên kết hỗ trợ. |
-| TG-07 | Bảo hành | Có nút Lịch sử bảo hành. Không tạo yêu cầu. |
-| TG-08 | Ví | Có dòng số dư và nút Nạp vào ví. Không ghi số dư và không bấm nạp. |
-| TG-09 | Ngôn ngữ | Có nút Tiếng Việt và English, không đổi lựa chọn. |
-| TG-10 | Hồ sơ | Có màn hồ sơ khách và tổng giao dịch. Không lưu tên, ID hoặc số liệu khách. |
+| ID | Bề mặt | Quan sát |
+|---|---|---|
+| IMG-01 | Bàn phím nhanh | Có Sản phẩm, Hỗ trợ, Ví, API và Bảo hành. |
+| IMG-02 | Thẻ nhập hàng | Có lượng thêm, tồn hiện tại, giá, giờ và nút mua. |
+| IMG-03 | Màn liên kết API | Dẫn tới Swagger CanBoSo, mô tả endpoint danh mục và endpoint mua từ ví. |
+
+Phiên quan sát không thực hiện giao dịch. Telegram Explorer trả `NotLoggedInError`; REA MCP không tạo bằng chứng cho các hàng trên.
