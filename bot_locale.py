@@ -122,6 +122,9 @@ ERRORS_EN = {
     "Sản phẩm không có trong giỏ của bạn.": "This product is not in your cart.",
     "Không tìm thấy sản phẩm.": "Product not found.",
     "Không có lịch sử thanh toán trong chế độ chỉ xem.": "Payment history is unavailable in read-only mode.",
+    "Có thể xuất CSV khi bạn có ít nhất 11 đơn. Xem đơn hiện có bằng /orders.": (
+        "CSV export is available once you have at least 11 orders. Use /orders to view your orders."
+    ),
     "Lịch sử vượt giới hạn 10.000 đơn. Dùng /orders để xem theo trang.": (
         "History exceeds 10,000 orders. Use /orders to view one page at a time."
     ),

@@ -1,5 +1,6 @@
 """Telegram Stars checkout in the isolated Telegram test environment."""
 from bot_locale import PAYMENT_STATES, command_args, customer_error, customer_invoice, tr
+from order_export import history_footer
 from purchase import PurchaseResult
 from fulfillment import Fulfillment
 from stars import Stars
@@ -53,14 +54,17 @@ class StarsSandbox:
                 if len(args) > 2:
                     raise ValueError("Dùng /orders <trang>.")
                 page = int(args[1]) if len(args) == 2 else 1
+                orders = self.stars.history(owner, page)
                 lines = [
                     f"{row['order_id']} · {row['amount']} XTR · {tr(locale, *PAYMENT_STATES[row['state']])}"
-                    for row in self.stars.history(owner, page)
+                    for row in orders
                 ]
                 answer = "\n".join(lines) or tr(
                     locale, "Không có đơn Stars ở trang này.", "There are no Stars orders on this page.",
                 )
-                answer += f"\n{tr(locale, 'Trang', 'Page')} {page} · /orders {page + 1} · /orders_export"
+                answer += "\n" + history_footer(
+                    self.stars.shop, owner, page, locale, stars=True, has_orders=bool(orders),
+                )
             except ValueError as error:
                 answer = customer_error(error, locale)
             call("sendMessage", chat_id=owner, text=answer)

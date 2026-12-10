@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from schema import migrate, statements
 from bot_locale import CustomerLanguages, tr
+from order_export import history_footer, order_detail
 from pricing import Pricing
 
 
@@ -307,8 +308,14 @@ def main():
                     continue
                 try:
                     if args == ["/orders_export"]:
-                        call("sendDocument", chat_id=owner, document=export_orders(shop, owner, mode))
+                        document = export_orders(shop, owner, mode, locale)
+                        call("sendDocument", chat_id=owner, document=document)
                         continue
+                    elif args[0] == "/order":
+                        if len(args) == 2:
+                            answer = order_detail(shop, owner, args[1], mode, locale)
+                        else:
+                            answer = tr(locale, "Dùng /order <mã đơn>.", "Use /order <order ID>.")
                     elif len(args) == 2 and args[0] == "/confirm_cart":
                         if mode == "LIVE_READ_ONLY":
                             answer = tr(locale, "Giao dịch đang khóa.", "Purchases are disabled.")
@@ -385,15 +392,16 @@ def mock_reply(shop, owner, args, mode, locale="vi"):
                 raise ValueError("Dùng /orders <trang>.")
             page = int(args[1]) if args[0] == "/orders" and len(args) == 2 else 1
             currency = tr(locale, "đ", "VND")
+            orders = shop.orders(owner, page)
             answer = "\n".join(
                 f'{o["id"]} · {o["total"]:,} {currency} · ' +
                 (tr(locale, "Đã giao thử", "Test delivery complete") if o["delivery"]
                  else tr(locale, "Chờ xác nhận", "Awaiting confirmation"))
-                for o in shop.orders(owner, page)
+                for o in orders
             ) or tr(locale, "Không có đơn hàng ở trang này.", "There are no orders on this page.")
-            answer += f"\n{tr(locale, 'Trang', 'Page')} {page} · /orders {page + 1}"
-            if mode != "LIVE_READ_ONLY":
-                answer += " · /orders_export"
+            answer += "\n" + history_footer(
+                shop, owner, page, locale, checkout=mode != "LIVE_READ_ONLY", has_orders=bool(orders),
+            )
         case _:
             labels = {
                 "LIVE_READ_ONLY": ("Chế độ chỉ xem", "Read-only mode"),
