@@ -18,11 +18,12 @@ from shop import Shop
 
 
 @contextmanager
-def running_admin(shop, mode="MOCK"):
+def running_admin(shop, mode="MOCK", *, balance_fetcher=None):
     password = "test-dashboard-password"
     auth = {"Authorization": "Basic " + base64.b64encode(
         f"admin:{password}".encode()).decode()}
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler_for(shop, password, mode=mode)) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler_for(
+            shop, password, mode=mode, balance_fetcher=balance_fetcher)) as server:
         worker = Thread(target=server.serve_forever)
         worker.start()
         connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
@@ -308,7 +309,7 @@ class AdminTests(unittest.TestCase):
                 status, html = request("GET", "/")
                 self.assertEqual(status, 200)
                 self.assertIn(f"category · {category} · Accounts · 2500 điểm cơ bản", html)
-                self.assertIn("199,000 đ", html)
+                self.assertIn("198,750 đ", html)
 
                 self.assertEqual(request("POST", "/categories/delete", {
                     "csrf": csrf, "id": str(category),
@@ -423,14 +424,87 @@ class AdminTests(unittest.TestCase):
             order, total = shop.checkout(17, 1, 2)
             shop.pay_mock(17, order)
             html = operations(shop, "MOCK")
-            self.assertIn("Biên gộp ước tính từ đơn đã thanh toán", html)
-            self.assertIn(f"<td>1 / 1</td><td>{total:,}</td><td>{cost * 2:,}</td>"
-                          f"<td>{total - cost * 2:,}</td>", html)
+            self.assertIn("Tổng doanh thu và giá vốn API theo cùng tiền tệ", html)
+            self.assertIn("Unavailable", html)
+            self.assertNotIn(f"{total - cost * 2:,}", html)
 
             with closing(shop.connect()) as db, db:
                 db.execute("UPDATE products SET cost=cost+50000 WHERE id=1")
             html = operations(shop, "MOCK")
-            self.assertIn(f"<td>1 / 1</td><td>{total:,}</td><td>{cost * 2:,}</td>", html)
+            self.assertIn(f"<td>VND</td><td>1</td><td>{total:,}</td><td>0</td><td>0</td><td>Unavailable</td>", html)
+
+    def test_profit_dashboard_pairs_confirmed_supplier_cost_per_order_and_currency(self):
+        from admin_web import operations
+        from fulfillment import Fulfillment
+        from stars import Stars
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "paired-profit.sqlite")
+            shop.seed()
+            CustomerCare(shop)
+            Stars(shop, bytes(32))
+            order, total = shop.checkout(17, 1, 2)
+            shop.pay_mock(17, order)
+            stars = Stars(shop, bytes(32))
+            flow = Fulfillment(stars)
+            with closing(shop.connect()) as db, db:
+                db.execute("INSERT INTO stars_invoices(payload,order_id,amount) VALUES ('fixture-unpaid',?,100)",
+                           (order,))
+            flow.bind(17, order, "fixture-sku")
+            with closing(shop.connect()) as db, db:
+                db.execute("INSERT INTO supplier_purchase_charges(order_id,supplier_order,amount,currency) "
+                           "VALUES (?,?,?,'VND')", (order, "SUP-1", "318000"))
+            html = operations(shop, "MOCK")
+            self.assertIn(f"<td>VND</td><td>1</td><td>{total:,}</td><td>1</td>"
+                          f"<td>318,000</td><td>{total-318000:,}</td>", html)
+            self.assertIn("Biên gộp theo ngày UTC", html)
+            self.assertIn("Biên gộp theo tháng UTC", html)
+            self.assertIn("Biên gộp theo sản phẩm", html)
+            self.assertIn("Doanh thu, giá vốn và biên gộp từng đơn", html)
+
+    def test_owner_can_record_manual_supplier_balance_and_threshold(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "supplier-balance-admin.sqlite")
+            shop.seed()
+            with running_admin(shop) as request:
+                status, html = request("GET", "/")
+                self.assertEqual(status, 200)
+                self.assertIn("Liên kết key với tài khoản nạp HitMeow chưa được xác minh", html)
+                csrf = re.search(r'name="csrf" value="([^\"]+)"', html)[1]
+                self.assertEqual(request("POST", "/supplier-balance/manual", {
+                    "csrf": csrf, "amount": "250000", "currency": "VND",
+                    "evidence": "owner checked mock supplier wallet",
+                })[0], 303)
+                self.assertEqual(request("POST", "/supplier-balance/threshold", {
+                    "csrf": csrf, "amount": "100000", "currency": "VND",
+                })[0], 303)
+                status, html = request("GET", "/")
+                self.assertEqual(status, 200)
+                self.assertIn("250,000 VND", html)
+                self.assertIn("100000 VND", html)
+
+    def test_owner_triggered_balance_read_uses_fake_transport_and_labels_key_scope(self):
+        from datetime import datetime, timezone
+        from decimal import Decimal
+        from supplier import SupplierBalance
+
+        fetcher = Mock(return_value=SupplierBalance(
+            "VND", Decimal("750000"), datetime.now(timezone.utc)
+        ))
+        with tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", {"CANBOSO_API_KEY": "fixture-key"}):
+            shop = Shop(Path(folder) / "supplier-balance-api.sqlite")
+            shop.seed()
+            with running_admin(shop, mode="LIVE_READ_ONLY", balance_fetcher=fetcher) as request:
+                status, html = request("GET", "/")
+                self.assertEqual(status, 200)
+                self.assertIn("/supplier-balance/refresh", html)
+                csrf = re.search(r'name="csrf" value="([^\"]+)"', html)[1]
+                self.assertEqual(request("POST", "/supplier-balance/refresh", {"csrf": csrf})[0], 303)
+                fetcher.assert_called_once_with("fixture-key")
+                status, html = request("GET", "/")
+                self.assertEqual(status, 200)
+                self.assertIn("750,000 VND · nguồn BUYER_KEY", html)
+                self.assertIn("HitMeow chưa được xác minh", html)
 
     def test_operations_shows_safe_audit_records_without_freeform_private_values(self):
         from admin_web import operations
@@ -954,7 +1028,7 @@ class AdminTests(unittest.TestCase):
                         self.assertEqual(response.status, 200)
                         html = response.read().decode()
                         self.assertIn('href="/operations"', html)
-                        self.assertIn("<th>VND giả lập</th><td>Đã xác nhận</td><td>1</td><td>180,000 đ</td>", html)
+                        self.assertIn("<th>VND giả lập</th><td>Đã xác nhận</td><td>1</td><td>179,670 đ</td>", html)
                         self.assertIn("Hàng đợi thông báo nhập kho", html)
                         self.assertNotIn("Telegram Stars", html)
                         self.assertNotIn("<script>unsafe", html)
@@ -1014,8 +1088,8 @@ class AdminTests(unittest.TestCase):
                         self.assertEqual(len(shop.catalog()), 2)
                         self.assertEqual(shop.catalog()[1]["stock"], 5)
                         _, updated = shop.checkout(9, 1, 1)
-                        self.assertEqual(updated, 199000)
-                        self.assertEqual(shop.orders(9)[1]["total"], 180000)
+                        self.assertEqual(updated, 198750)
+                        self.assertEqual(shop.orders(9)[1]["total"], 179670)
                     finally:
                         conn.close()
                 finally:

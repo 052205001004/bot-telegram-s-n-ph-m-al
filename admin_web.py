@@ -4,7 +4,9 @@ import hmac
 import io
 import json
 import os
+import re
 import secrets
+from decimal import Decimal, InvalidOperation
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from email import policy
@@ -30,6 +32,8 @@ from restock import Restock
 from reseller import Resellers
 from telegram_admin import TelegramAdmin
 from supplier_health import SupplierHealth
+from supplier_balance import SupplierBalanceBook
+from supplier import fetch_balance
 from order_export import export_admin_orders, export_filters, query_export_rows
 from customer_credit import CustomerCredit
 from refund_approval import RefundApprovals
@@ -1422,37 +1426,149 @@ def audit_sections(db, tables):
 
 
 def gross_contribution_section(db, tables):
-    if "order_cost_snapshots" not in tables:
-        return ""
-    paid = []
+    sales = []
     if "mock_payments" in tables:
-        paid.append("EXISTS (SELECT 1 FROM mock_payments mp WHERE mp.order_id=o.id)")
+        stars_exclusion = ("WHERE NOT EXISTS (SELECT 1 FROM stars_invoices i WHERE i.order_id=o.id "
+                           "AND i.charge_id IS NOT NULL)") if "stars_invoices" in tables else ""
+        sales.extend(dict(row) for row in db.execute("""SELECT o.id AS order_id,p.name AS product,
+            substr(o.created_at,1,10) AS day,substr(o.created_at,1,7) AS month,
+            m.amount AS amount,'VND' AS currency FROM mock_payments m
+            JOIN orders o ON o.id=m.order_id JOIN products p ON p.id=o.product """ + stars_exclusion))
     if "stars_invoices" in tables:
-        refund_filter = (
-            "AND NOT EXISTS (SELECT 1 FROM stars_refunds r "
-            "WHERE r.order_id=i.order_id AND r.state='REFUNDED')"
-            if "stars_refunds" in tables else ""
-        )
-        paid.append(
-            "EXISTS (SELECT 1 FROM stars_invoices i WHERE i.order_id=o.id "
-            "AND i.charge_id IS NOT NULL " + refund_filter + ")"
-        )
-    if not paid:
-        return ""
-    row = db.execute("""
-        SELECT COUNT(*) AS paid_orders,COUNT(c.order_id) AS captured_orders,
-               COALESCE(SUM(CASE WHEN c.order_id IS NOT NULL THEN o.total END),0) AS revenue,
-               COALESCE(SUM(c.total_cost),0) AS cost,
-               COALESCE(SUM(CASE WHEN c.order_id IS NOT NULL THEN o.total-c.total_cost END),0) AS contribution
-        FROM orders o LEFT JOIN order_cost_snapshots c ON c.order_id=o.id
-        WHERE (""" + " OR ".join(paid) + ")").fetchone()
-    return report_table(
-        "Biên gộp ước tính từ đơn đã thanh toán (VND, chưa trừ phí)",
-        ("Có giá vốn / đơn đã trả", "Doanh thu đơn có ảnh chụp", "Giá vốn đã chụp", "Biên gộp ước tính"),
-        [(f"{row['captured_orders']} / {row['paid_orders']}", f"{row['revenue']:,}",
-          f"{row['cost']:,}", f"{row['contribution']:,}")],
-        "Chưa có đơn đã thanh toán.",
+        refunded = ("EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=i.order_id "
+                    "AND r.state='REFUNDED')") if "stars_refunds" in tables else "0"
+        sales.extend(dict(row) for row in db.execute(f"""SELECT o.id AS order_id,p.name AS product,
+            substr(o.created_at,1,10) AS day,substr(o.created_at,1,7) AS month,
+            CASE WHEN {refunded} THEN 0 ELSE i.amount END AS amount,'XTR' AS currency
+            FROM stars_invoices i JOIN orders o ON o.id=i.order_id JOIN products p ON p.id=o.product
+            WHERE i.charge_id IS NOT NULL"""))
+    costs = {}
+    if "supplier_purchase_charges" in tables:
+        costs = {row["order_id"]: (row["currency"], Decimal(row["amount"])) for row in db.execute(
+            "SELECT order_id,currency,amount FROM supplier_purchase_charges")}
+
+    def profit_rows(group_key):
+        grouped = {}
+        for sale in sales:
+            key = group_key(sale)
+            item = grouped.setdefault(key, {"orders": 0, "revenue": Decimal(0),
+                                            "cost_orders": 0, "cost": Decimal(0),
+                                            "pairs": 0, "gross": Decimal(0)})
+            item["orders"] += 1
+            item["revenue"] += Decimal(sale["amount"])
+            actual = costs.get(sale["order_id"])
+            if actual and actual[0] == sale["currency"]:
+                item["cost_orders"] += 1
+                item["cost"] += actual[1]
+                item["pairs"] += 1
+                item["gross"] += Decimal(sale["amount"]) - actual[1]
+        return [(key, value) for key, value in sorted(grouped.items(), key=lambda item: str(item[0]), reverse=True)]
+
+    summary = []
+    currencies = sorted({sale["currency"] for sale in sales} | {currency for currency, _ in costs.values()})
+    for currency in currencies:
+        currency_sales = [sale for sale in sales if sale["currency"] == currency]
+        currency_costs = [(order, value) for order, value in costs.items() if value[0] == currency]
+        revenue_amount = sum((Decimal(sale["amount"]) for sale in currency_sales), Decimal(0))
+        cost_amount = sum((value[1] for _, value in currency_costs), Decimal(0))
+        pairs = [(sale, costs[sale["order_id"]]) for sale in currency_sales
+                 if sale["order_id"] in costs and costs[sale["order_id"]][0] == currency]
+        complete = (len(pairs) == len(currency_sales) == len(currency_costs))
+        gross = sum((Decimal(sale["amount"]) - cost[1] for sale, cost in pairs), Decimal(0))
+        summary.append((currency, len(currency_sales), f"{revenue_amount:,}", len(currency_costs),
+                        f"{cost_amount:,}", f"{gross:,}" if complete else "Unavailable"))
+
+    daily = [(key, value) for key, value in profit_rows(lambda sale: (sale["day"], sale["currency"]))[:30]]
+    monthly = profit_rows(lambda sale: (sale["month"], sale["currency"]))[:24]
+    by_product = profit_rows(lambda sale: (sale["product"], sale["currency"]))[:50]
+    order_rows = []
+    for sale in sorted(sales, key=lambda item: item["day"], reverse=True)[:50]:
+        cost = costs.get(sale["order_id"])
+        same_currency = cost and cost[0] == sale["currency"]
+        order_rows.append(("…" + sale["order_id"][-8:], sale["product"], sale["currency"],
+                           f"{Decimal(sale['amount']):,}",
+                           f"{cost[1]:,} {cost[0]}" if cost else "Unavailable",
+                           f"{Decimal(sale['amount'])-cost[1]:,}" if same_currency else "Unavailable"))
+    if "stars_invoices" in tables and "stars_refunds" in tables:
+        refunds = db.execute("SELECT COUNT(*),COALESCE(SUM(i.amount),0) FROM stars_refunds r "
+                             "JOIN stars_invoices i ON i.order_id=r.order_id WHERE r.state='REFUNDED'").fetchone()
+        refund_text = f"{refunds[0]} lượt · {refunds[1]:,} XTR"
+    else:
+        refund_text = "Chưa có dữ liệu"
+    manual_expenses = "Chưa có dữ liệu"
+    if "financial_events" in tables:
+        expenses = db.execute("SELECT currency,SUM(amount) AS amount FROM financial_events "
+                              "WHERE event_type='SUPPLIER_EXPENSE' GROUP BY currency").fetchall()
+        if expenses:
+            manual_expenses = " · ".join(f"{row['currency']} {row['amount']:,}" for row in expenses)
+    table = report_table(
+        "Tổng doanh thu và giá vốn API theo cùng tiền tệ",
+        ("Tiền tệ", "Đơn thanh toán", "Doanh thu", "Đơn có giá vốn", "Giá vốn API", "Biên gộp cùng đơn"),
+        summary, "Chưa có doanh thu hoặc giá vốn xác nhận.",
     )
+    daily_table = report_table("Biên gộp theo ngày UTC và tiền tệ",
+                               ("Ngày · tiền tệ", "Đơn", "Doanh thu", "Đơn có giá vốn", "Giá vốn", "Biên gộp"),
+                               [(key, value["orders"], f"{value['revenue']:,}", value["cost_orders"],
+                                 f"{value['cost']:,}", f"{value['gross']:,}" if value["orders"] == value["pairs"]
+                                 else "Unavailable") for key, value in daily], "Chưa có doanh thu.")
+    monthly_table = report_table("Biên gộp theo tháng UTC và tiền tệ",
+                                 ("Tháng · tiền tệ", "Đơn", "Doanh thu", "Đơn có giá vốn", "Giá vốn", "Biên gộp"),
+                                 [(key, value["orders"], f"{value['revenue']:,}", value["cost_orders"],
+                                   f"{value['cost']:,}", f"{value['gross']:,}" if value["orders"] == value["pairs"]
+                                   else "Unavailable") for key, value in monthly], "Chưa có doanh thu.")
+    product_table = report_table("Biên gộp theo sản phẩm và tiền tệ",
+                                 ("Sản phẩm · tiền tệ", "Đơn", "Doanh thu", "Đơn có giá vốn", "Giá vốn", "Biên gộp"),
+                                 [(key, value["orders"], f"{value['revenue']:,}", value["cost_orders"],
+                                   f"{value['cost']:,}", f"{value['gross']:,}" if value["orders"] == value["pairs"]
+                                   else "Unavailable") for key, value in by_product], "Chưa có doanh thu.")
+    order_table = report_table("Doanh thu, giá vốn và biên gộp từng đơn",
+                               ("Đơn BWD", "Sản phẩm", "Tiền tệ doanh thu", "Doanh thu", "Giá vốn API", "Biên gộp"),
+                               order_rows, "Chưa có doanh thu.")
+    extras = report_table(
+        "Khoản tài chính riêng, chưa quy đổi",
+        ("Hoàn Stars", "Chi phí nhà cung cấp nhập thủ công", "Chi phí bảo hành", "Phí thanh toán", "Lợi nhuận ròng"),
+        [(refund_text, manual_expenses, "Unavailable · chưa có loại chi phí bảo hành riêng",
+          "Unavailable · chưa có nguồn phí thanh toán", "Unavailable")],
+        "Chưa có khoản tài chính.",
+    )
+    return (table + daily_table + monthly_table + product_table + order_table + extras
+            + "<p>Giá vốn ước tính trong danh mục không dùng làm chi phí thực tế. Biên gộp chỉ hiện khi từng đơn "
+              "có doanh thu và giá vốn API cùng tiền tệ. Doanh thu XTR không được quy đổi sang VND hoặc USD. "
+              "Lợi nhuận ròng không khả dụng khi phí thanh toán và chi phí bảo hành chưa đầy đủ.</p>")
+
+
+def supplier_balance_section(shop, csrf, *, can_refresh=False):
+    book = SupplierBalanceBook(shop)
+    with closing(shop.connect()) as db:
+        threshold = db.execute("SELECT amount,currency FROM supplier_balance_threshold WHERE singleton=1").fetchone()
+        latest = db.execute("SELECT currency FROM supplier_balance_observations ORDER BY id DESC LIMIT 1").fetchone()
+    current = book.assess(0, latest["currency"] if latest else "VND")
+    if current.status == "UNKNOWN":
+        balance_text = ("Chưa có quan sát mới" if current.amount is None else
+                        f"Dữ liệu cũ hoặc khác tiền tệ · {current.amount:,} {current.currency}")
+    else:
+        balance_text = f"{current.amount:,} {current.currency} · nguồn {current.source}"
+    if current.low:
+        balance_text += " · CẢNH BÁO SỐ DƯ THẤP"
+    threshold_text = (f"{threshold['amount']} {threshold['currency']}" if threshold
+                      else "Chưa đặt")
+    age = f"{current.age_seconds} giây" if current.age_seconds is not None else "—"
+    latest = report_table("Số dư nhà cung cấp", ("Quan sát gần nhất", "Tuổi dữ liệu", "Ngưỡng cảnh báo"),
+                          [(balance_text, age, threshold_text)], "Chưa có quan sát.")
+    refresh = (f'<form method="post" action="/supplier-balance/refresh"><input type="hidden" '
+               f'name="csrf" value="{escape(csrf, quote=True)}"><button>Đọc số dư buyer key hiện cấu hình</button></form>'
+               if can_refresh else "")
+    forms = f"""<p>API chỉ trả số dư của buyer key được gửi. Liên kết key với tài khoản nạp HitMeow chưa được xác minh. Nếu balance API chưa dùng được, ghi nhận thủ công theo xác nhận owner. Không tự nạp tiền.</p>
+{refresh}
+<form method="post" action="/supplier-balance/manual"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">
+<label>Số dư đã kiểm tra <input name="amount" inputmode="decimal" maxlength="24" required></label>
+<label>Tiền tệ <select name="currency"><option>VND</option><option>USD</option></select></label>
+<label>Bằng chứng/ghi chú <input name="evidence" maxlength="200" required></label><button>Ghi nhận số dư thủ công</button></form>
+<form method="post" action="/supplier-balance/threshold"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">
+<label>Ngưỡng thấp <input name="amount" inputmode="decimal" maxlength="24" required></label>
+<label>Tiền tệ <select name="currency"><option>VND</option><option>USD</option></select></label>
+<button>Lưu ngưỡng</button></form>"""
+    return latest + forms
 
 
 def delivery_review_section(shop, csrf, *, enabled):
@@ -1769,6 +1885,7 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
         order_rows = order_overview(db, tables)
         charts = dashboard_charts(db, tables, mode)
         payments = payment_section(db, tables)
+        profit = gross_contribution_section(db, tables)
         notifications = notification_section(db, tables, csrf)
         rules = db.execute(
             "SELECT scope, target, basis_points FROM pricing_rules ORDER BY scope,target LIMIT 50"
@@ -1862,8 +1979,11 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
     return admin_page("Quản trị", f"""<section>{cards}</section>
 {charts}
 {payments}
+{profit}
 {notifications}
 {supplier_health_section(shop, mode)}
+        {supplier_balance_section(shop, csrf, can_refresh=(
+            mode in ("LIVE_READ_ONLY", "LIVE_PURCHASE") and bool(os.getenv("CANBOSO_API_KEY"))))}
 {reseller_section(shop, csrf)}
 <h2>Đơn hàng gần đây</h2>
 <table><thead><tr><th>Mã đơn</th><th>Sản phẩm</th><th>Số lượng</th><th>Giá trị</th>
@@ -1888,12 +2008,14 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
 """)
 
 
-def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_customer=None):
+def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_customer=None,
+                balance_fetcher=None):
     if not password:
         raise ValueError("Cần cấu hình ADMIN_PASSWORD.")
     care = CustomerCare(shop)
     TelegramAdmin(shop, (), mock=mode == "MOCK")  # Creates the shared admin action log.
     support_contact = SupportContact(shop)
+    balance_fetcher = balance_fetcher or fetch_balance
     credit_ledger = CustomerCredit(shop)
     refund_approvals = RefundApprovals(shop)
     migrate(shop.path, "admin_finance_confirmations", ((
@@ -2153,6 +2275,8 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
             inventory_paths = ("/internal-inventory/enable", "/internal-inventory/import",
                                "/internal-inventory/expire")
             if self.path not in ("/tickets/close", "/tickets/reply", "/pricing", "/products", "/product-details",
+                                 "/supplier-balance/manual", "/supplier-balance/threshold",
+                                 "/supplier-balance/refresh",
                                  "/financial-events/expense", "/warranty/attachment",
                                  "/categories/create", "/categories/rename", "/categories/delete",
                                  "/categories/assign",
@@ -2185,7 +2309,47 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                 self.respond(403)
                 return
             try:
-                if self.path == "/refunds/request":
+                if self.path == "/supplier-balance/refresh":
+                    if mode not in ("LIVE_READ_ONLY", "LIVE_PURCHASE"):
+                        self.respond(403)
+                        return
+                    key = os.getenv("CANBOSO_API_KEY")
+                    if not key:
+                        self.respond(403)
+                        return
+                    try:
+                        observation = balance_fetcher(key)
+                        SupplierBalanceBook(shop).record_buyer_key(observation)
+                    except Exception:
+                        self.respond(502, admin_page("Số dư nhà cung cấp",
+                                                      "<p>Không đọc được số dư buyer key.</p>"))
+                        return
+                    record_admin_change(shop, "refresh_supplier_balance", 0,
+                                        None)
+                    self.respond(303, headers=(("Location", "/"),))
+                    return
+                elif self.path in ("/supplier-balance/manual", "/supplier-balance/threshold"):
+                    amount_text, = form["amount"]
+                    currency, = form["currency"]
+                    if (not re.fullmatch(r"(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,4})?", amount_text)
+                            or currency not in ("VND", "USD")):
+                        raise ValueError("Số dư hoặc tiền tệ không hợp lệ.")
+                    amount = Decimal(amount_text)
+                    if currency == "VND" and amount != amount.to_integral_value():
+                        raise ValueError("Số dư VND phải là số nguyên.")
+                    balance_book = SupplierBalanceBook(shop)
+                    if self.path.endswith("/manual"):
+                        evidence, = form["evidence"]
+                        balance_book.record_manual(amount, currency, 0, evidence)
+                        record_admin_change(shop, "record_supplier_balance", 0,
+                                            None)
+                    else:
+                        balance_book.set_threshold(amount, currency, 0)
+                        record_admin_change(shop, "set_supplier_balance_threshold", 0,
+                                            None)
+                    self.respond(303, headers=(("Location", "/"),))
+                    return
+                elif self.path == "/refunds/request":
                     order_id, = form["order_id"]
                     reason, = form["reason"]
                     idempotency_key, = form["idempotency_key"]

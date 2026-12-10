@@ -28,6 +28,15 @@ class Fulfillment:
         ), (
             "ALTER TABLE supplier_jobs ADD COLUMN purchasing_at TEXT",
             "UPDATE supplier_jobs SET purchasing_at=datetime('now','-61 seconds') WHERE state='PURCHASING'",
+        ), (
+            """CREATE TABLE supplier_purchase_charges (
+                order_id TEXT PRIMARY KEY REFERENCES supplier_jobs(order_id),
+                supplier_order TEXT NOT NULL UNIQUE,
+                amount TEXT NOT NULL,
+                currency TEXT NOT NULL CHECK(currency IN ('VND','USD')),
+                balance_after TEXT,
+                recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
         )))
 
     def bind(self, owner, order, sku):
@@ -50,7 +59,7 @@ class Fulfillment:
             if saved["sku"] != sku:
                 raise ValueError("Đơn đã gắn với SKU khác.")
 
-    def process_one(self, buy):
+    def process_one(self, buy, purchase_gate=None, balance_book=None):
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
@@ -77,8 +86,18 @@ class Fulfillment:
                 "WHERE order_id=? AND state='WAITING_PAYMENT'", (order,),
             )
 
+        if purchase_gate is not None and not purchase_gate(order, job["sku"], job["qty"]):
+            with closing(self.shop.connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("UPDATE stars_jobs SET state='NEEDS_REVIEW' WHERE order_id=? AND state='QUEUED'",
+                           (order,))
+                db.execute("UPDATE supplier_jobs SET state='NEEDS_REVIEW',purchasing_at=NULL "
+                           "WHERE order_id=? AND state='PURCHASING'", (order,))
+            return "NEEDS_REVIEW"
+
         code = None
         body = None
+        result = None
         try:
             result = buy(job["sku"], job["qty"], order)
             code = result.order_code
@@ -106,6 +125,16 @@ class Fulfillment:
                 "UPDATE supplier_jobs SET state=?, supplier_order=?,purchasing_at=NULL WHERE order_id=?",
                 (state, code, order),
             )
+            if (state == "READY" and result is not None
+                    and result.charged_amount is not None and result.charged_currency is not None):
+                db.execute("""INSERT INTO supplier_purchase_charges
+                    (order_id,supplier_order,amount,currency,balance_after)
+                    VALUES (?,?,?,?,?) ON CONFLICT(order_id) DO NOTHING""",
+                           (order, code, str(result.charged_amount), result.charged_currency,
+                            str(result.balance_after) if result.balance_after is not None else None))
+                if balance_book is not None and result.balance_after is not None:
+                    balance_book.record_purchase_response(result.balance_after,
+                                                          result.charged_currency, db)
             return state
 
     def reconcile(self, order, lookup):

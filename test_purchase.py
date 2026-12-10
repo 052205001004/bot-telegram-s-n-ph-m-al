@@ -1,6 +1,7 @@
 import io
 import json
 import unittest
+from decimal import Decimal
 from unittest.mock import Mock
 
 from purchase import CanBoSoPurchase, PurchaseNeedsReview
@@ -34,6 +35,16 @@ class PurchaseTests(unittest.TestCase):
         self.assertEqual(json.loads(request.data), {"key": "fixture", "product_id": "sku", "quantity": 1})
         self.assertEqual(result.accounts, (("example", "fixture-value"),))
         self.assertNotIn("fixture-value", repr(result))
+
+    def test_completed_response_captures_supplier_charge_without_currency_conversion(self):
+        self.example["payment"] = {"amount": 159000, "currency": "VND", "balance": 841000}
+        self.opener.open.return_value = io.BytesIO(json.dumps(self.example).encode())
+        result = CanBoSoPurchase("fixture", enabled=True, opener=self.opener).buy(
+            "sku", 1, "order-123"
+        )
+        self.assertEqual(result.charged_amount, Decimal("159000"))
+        self.assertEqual(result.charged_currency, "VND")
+        self.assertEqual(result.balance_after, Decimal("841000"))
 
     def test_timeout_and_mismatched_response_fail_closed(self):
         client = CanBoSoPurchase("fixture", enabled=True, opener=self.opener)

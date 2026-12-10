@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from schema import migrate
 from pricing import Pricing
+from supplier_balance import SupplierBalanceBook
 
 
 class SupplierCheckout:
@@ -18,6 +19,7 @@ class SupplierCheckout:
         self.vnd_per_star = vnd_per_star
         self.clock = clock
         self.pricing = Pricing(shop)
+        self.balance = SupplierBalanceBook(shop, clock=clock)
         migrate(shop.path, "supplier_checkout", ((
             """CREATE TABLE supplier_quotes (
                 order_id TEXT PRIMARY KEY REFERENCES orders(id),
@@ -96,6 +98,9 @@ class SupplierCheckout:
         if (selected is None or selected["kind"] != "account"
                 or selected["stock"] is None or selected["stock"] < quantity):
             raise ValueError("Sản phẩm không đủ hàng hoặc chưa hỗ trợ mua tự động.")
+        balance = self.balance.assess(selected["cost"] * quantity, "VND")
+        if balance.status == "INSUFFICIENT":
+            raise ValueError("Số dư nhà cung cấp đã xác nhận không đủ để đặt hàng.")
         order = uuid4().hex
         existing = None
         with closing(self.shop.connect()) as db, db:
@@ -174,5 +179,7 @@ class SupplierCheckout:
                 or not match["active"] or match["kind"] != "account"
                 or match["stock"] is None or match["stock"] < match["qty"]
                 or match["cost"] != match["quoted_cost"] or match["total"] != expected):
+            return False
+        if self.balance.assess(match["quoted_cost"] * match["qty"], "VND").status == "INSUFFICIENT":
             return False
         return self.stars.precheckout(owner, query)

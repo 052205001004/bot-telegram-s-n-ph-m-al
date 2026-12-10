@@ -5,8 +5,10 @@ from schema import migrate
 
 
 def retail(cost, basis_points=1300):
-    raw = max((cost * (10000 + basis_points) + 9999) // 10000, cost + 5000)
-    return ((raw + 999) // 1000) * 1000
+    if (type(cost) is not int or cost < 0 or type(basis_points) is not int
+            or not 0 <= basis_points <= 100000):
+        raise ValueError("Invalid price inputs.")
+    return (cost * (10000 + basis_points) + 9999) // 10000
 
 
 class Pricing:

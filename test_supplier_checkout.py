@@ -42,6 +42,25 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.assertEqual(self.fulfillment.process_one(buy), "READY")
         buy.assert_called_once_with("fixture-sku", 2, order)
 
+    def test_fresh_insufficient_balance_blocks_checkout(self):
+        self.checkout.balance.record_manual(100, "VND", 99, "mock supplier wallet")
+        with self.assertRaisesRegex(ValueError, "Số dư nhà cung cấp"):
+            self.checkout.quote(12, 1, 1)
+
+    def test_unknown_balance_allows_invoice_but_quarantines_paid_purchase(self):
+        event = self.event()
+        self.assertTrue(self.checkout.precheckout(12, event))
+        order = self.stars.paid(12, event)
+        buy = Mock(side_effect=AssertionError("unknown balance must not purchase"))
+        state = self.fulfillment.process_one(
+            buy,
+            purchase_gate=lambda order_id, sku, quantity: self.checkout.balance.can_purchase(
+                order_id, sku, quantity
+            ),
+        )
+        self.assertEqual(state, "NEEDS_REVIEW")
+        buy.assert_not_called()
+
     def test_price_change_and_stock_drop_reject_existing_quote(self):
         event = self.event()
         self.catalog.store([SupplierProduct("fixture-sku", "Fixture", 170000, 4, "account")], 100)
@@ -56,6 +75,7 @@ class SupplierCheckoutTests(unittest.TestCase):
         buy = Mock(return_value=PurchaseResult("fixture-1", "COMPLETED", (("one", "fixture"),)))
         commerce = LiveCommerce(self.stars.shop, self.catalog, fetch, buy, bytes(32), 1000,
                                 clock=lambda: 100)
+        commerce.checkout.balance.record_manual(1_000_000, "VND", 99, "mock supplier balance")
         telegram = Mock()
         message = {"chat": {"type": "private", "id": 12}, "from": {"id": 12}}
         self.assertTrue(commerce.handle({"message": dict(message, text="/buy 1 1")}, telegram))
@@ -160,7 +180,7 @@ class SupplierCheckoutTests(unittest.TestCase):
         rules.set_rule(1, "kind", "account", 2000)
         rules.set_rule(1, "sku", "fixture-sku", 2500)
         text = self.catalog.show(None, None, 1, "", clock=lambda: 100)
-        self.assertIn("199,000 đ", text)
+        self.assertIn("198,750 đ", text)
         self.assertFalse(self.checkout.precheckout(12, event))
         invoice = self.checkout.quote(12, 1, 2)
         self.assertEqual(invoice["prices"][0]["amount"], 398)
@@ -172,7 +192,7 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.checkout.pricing.set_rule(7, "category", category, 2500)
 
         catalog_text = self.catalog.show(None, None, 1, "", clock=lambda: 100)
-        self.assertIn("199,000 đ", catalog_text)
+        self.assertIn("198,750 đ", catalog_text)
         invoice = self.checkout.quote(12, 1, 2)
         self.assertEqual(invoice["prices"][0]["amount"], 398)
         query = dict(currency="XTR", total_amount=398, invoice_payload=invoice["payload"], id="cat-q1")
@@ -180,9 +200,9 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.checkout.pricing.set_rule(7, "category", category, 2600)
         self.assertFalse(self.checkout.precheckout(12, query))
         updated = self.checkout.quote(12, 1, 2)
-        self.assertEqual(updated["prices"][0]["amount"], 402)
+        self.assertEqual(updated["prices"][0]["amount"], 401)
         self.assertTrue(self.checkout.precheckout(12, dict(
-            currency="XTR", total_amount=402, invoice_payload=updated["payload"], id="cat-q2",
+            currency="XTR", total_amount=401, invoice_payload=updated["payload"], id="cat-q2",
         )))
 
         self.stars.shop.categories.unassign("CANBOSO", "fixture-sku")

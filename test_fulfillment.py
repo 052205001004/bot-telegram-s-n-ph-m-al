@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -113,6 +114,7 @@ class FulfillmentTests(unittest.TestCase):
         self.stars.paid(12, self.event)
         with closing(self.shop.connect()) as db, db:
             db.execute("DROP TABLE supplier_observations")
+            db.execute("DROP TABLE supplier_purchase_charges")
             db.execute("DROP TABLE supplier_jobs")
             db.execute("DELETE FROM schema_versions WHERE component='fulfillment'")
             db.execute("""
@@ -163,3 +165,21 @@ class FulfillmentTests(unittest.TestCase):
         self.assertFalse(self.stars.deliver_one(Mock()))
         self.assertIsNone(self.flow.process_one(buy))
         buy.assert_called_once()
+
+    def test_confirmed_supplier_charge_is_saved_separately_from_catalog_estimate(self):
+        from contextlib import closing
+
+        self.flow.bind(12, self.order, "sku")
+        self.stars.precheckout(12, self.event)
+        self.stars.paid(12, self.event)
+        buy = Mock(return_value=PurchaseResult(
+            "S2", "COMPLETED", (("user", "fixture"),), Decimal("1.25"), "USD", Decimal("8.75")
+        ))
+        balance = Mock()
+        self.assertEqual(self.flow.process_one(buy, balance_book=balance), "READY")
+        with closing(self.shop.connect()) as db:
+            charge = db.execute("SELECT * FROM supplier_purchase_charges WHERE order_id=?",
+                                (self.order,)).fetchone()
+        self.assertEqual((charge["supplier_order"], charge["amount"], charge["currency"],
+                          charge["balance_after"]), ("S2", "1.25", "USD", "8.75"))
+        balance.record_purchase_response.assert_called_once_with(Decimal("8.75"), "USD", unittest.mock.ANY)

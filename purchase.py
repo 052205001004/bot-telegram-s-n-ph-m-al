@@ -2,6 +2,7 @@
 import json
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
@@ -17,6 +18,28 @@ class PurchaseResult:
     order_code: str
     state: str
     accounts: tuple = field(default=(), repr=False)
+    charged_amount: Decimal | None = None
+    charged_currency: str | None = None
+    balance_after: Decimal | None = None
+
+
+def _payment(data):
+    payment = data.get("payment")
+    if payment is None:
+        return None, None, None
+    if not isinstance(payment, dict):
+        raise ValueError
+    amount, currency = payment["amount"], payment["currency"]
+    balance = payment.get("balance")
+    parsed_amount = Decimal(amount) if type(amount) in (int, Decimal) else None
+    parsed_balance = Decimal(balance) if type(balance) in (int, Decimal) else None
+    if (parsed_amount is None or not parsed_amount.is_finite() or parsed_amount < 0
+            or currency not in ("VND", "USD")
+            or (balance is not None and (parsed_balance is None
+                                         or not parsed_balance.is_finite()
+                                         or parsed_balance < 0))):
+        raise ValueError
+    return parsed_amount, currency, parsed_balance
 
 
 def parse_purchase(data, product_id, quantity):
@@ -29,6 +52,7 @@ def parse_purchase(data, product_id, quantity):
                 or order.get("productId", product_id) != product_id
                 or type(order["quantity"]) is not int or order["quantity"] != quantity):
             raise ValueError
+        charged_amount, charged_currency, balance_after = _payment(data)
         if order["status"] == "paid":
             return PurchaseResult(code, "PENDING")
         if order["status"] != "completed":
@@ -45,7 +69,8 @@ def parse_purchase(data, product_id, quantity):
             if not isinstance(user, str) or not user or not isinstance(password, str) or not password:
                 raise ValueError
             credentials.append((user, password))
-        return PurchaseResult(code, "COMPLETED", tuple(credentials))
+        return PurchaseResult(code, "COMPLETED", tuple(credentials), charged_amount,
+                              charged_currency, balance_after)
     except (KeyError, TypeError, ValueError, AttributeError):
         raise PurchaseNeedsReview("Không xác minh được kết quả mua CanBoSo.") from None
 
@@ -78,7 +103,7 @@ class CanBoSoPurchase:
                 raw = reply.read(1_048_577)
                 if len(raw) > 1_048_576:
                     raise ValueError
-                data = json.loads(raw)
+                data = json.loads(raw, parse_float=Decimal)
         except HTTPError as error:
             raise PurchaseNeedsReview(f"CanBoSo HTTP {error.code}. Cần đối soát.") from None
         except (URLError, OSError, ValueError):

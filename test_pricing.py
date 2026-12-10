@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from pricing import Pricing
+from pricing import retail
 from shop import Shop
 
 
@@ -15,6 +16,11 @@ class PricingTests(unittest.TestCase):
         self.path = Path(self.folder.name) / "pricing.sqlite"
         self.shop = Shop(self.path)
         self.pricing = self.shop.pricing
+
+    def test_default_markup_is_exactly_thirteen_percent_with_integer_rounding_only(self):
+        self.assertEqual(retail(100_000), 113_000)
+        self.assertEqual(retail(1), 2)
+        self.assertEqual(retail(159_000), 179_670)
 
     def test_category_rule_is_between_sku_and_kind_precedence(self):
         self.pricing.set_rule(1, "shop", "*", 100)
