@@ -36,7 +36,7 @@ The V9.6 check directly fetched the public Swagger HTML and linked `swagger-ui-i
 | Base URL and public routes | Embedded public spec identifies `https://canboso.com` and the four routes listed above, with query/body/header authentication placement. Existing BWD request construction matches fixtures; no authenticated server contract test was made. |
 | Product price and stock | Buyer `Product` schema and products operation are listed publicly; current index did not expose field details. BWD parser/quote use a VND `price.amount` and `availability.available` shape based on the previously captured spec and local fixtures. Live field contract is not re-certified. |
 | Purchase/order history/balance | Public operation names exist for purchase, order history and current buyer wallet balance. No authenticated call was made. BWD stores supplier references and, when returned in a valid purchase fixture, actual charge/currency/balance-after facts. |
-| Delivery and product variants | The local adapter supports only standard account credential delivery. Product promotions and nonempty purchase requirements are retained and fail closed. Public CanBoSo 2.3.0 now confirms slot email/duration input fields, but BWD has no encrypted slot input/result workflow. Warranty/replacement remains absent from the published contract. |
+| Delivery and product variants | Standard account delivery remains unchanged. Eligible slot metadata now uses encrypted email/duration input, strict supplier response matching, and an `invited` status delivery to the correct Telegram user; `waiting_seller` remains owner review. Promotions and unsupported purchase requirements fail closed. Warranty/replacement remains absent from the published contract. |
 | Balance and warning | Owner/manual observation and buyer-key balance observation, freshness, threshold, low-balance warning, checkout gate and post-payment balance update exist. The display is explicitly the configured CanBoSo buyer-key balance until HitMeow linkage is verified. No auto top-up exists. |
 
 ## V9.5 core mock acceptance
@@ -77,10 +77,10 @@ See [`reports/v9/REFERENCE_COMMERCE.md`](v9/REFERENCE_COMMERCE.md) and [`reports
 |---|---|
 | Focused V9.5 acceptance/payment/support/refund | `.venv\Scripts\python.exe -m unittest test_care test_v95_core_business test_stars test_refunds test_refund_approval`: **44/44 passed** in 4.659 s. Earlier supplier/admin focus: **72/72 passed**. |
 | Full source regression | `.venv\Scripts\python.exe -m unittest discover`: **373/373 passed** in 78.436 s on the final source version. |
-| V9.6 report checkpoint regression | `.venv\Scripts\python.exe -m unittest discover -q`: **373/373 passed** in 96.725 s; `compileall`, `git diff --check`, and `docker compose config --quiet` passed. Executable source unchanged. |
+| V9.6 report checkpoint regression | Focused slot/supplier/payment/catalog suite **95/95 passed**; `.venv\Scripts\python.exe -m unittest discover -q`: **381/381 passed** in 227.260 s; `compileall`, `git diff --check`, and `docker compose config --quiet` passed. |
 | Static checks | `compileall`, `git diff --check`, and `docker compose config --quiet` passed. Docker Engine was not started or modified. |
 | Independent accounting review | No blocker. Product aggregation uses stable supplier SKU plus product name; report separates quoted VND spread from XTR proceeds. |
-| Source commit / fetched remote SHA | `4aee56b233f8f5a914b1c5afecd583d14b264753`, pushed to `origin/main`; fetched `HEAD` and `origin/main` are identical. |
+| Source commit / fetched remote SHA | Slot implementation checkpoint `2e105d0998fe8129281125709dbe448939fae2b8`, pushed to `origin/main`; fetched local and remote SHA matched. Earlier supplier source checkpoint `4aee56b233f8f5a914b1c5afecd583d14b264753` remains in history. |
 | Public API contract | Embedded OpenAPI 3.0.3 / Buyer API 2.3.0 directly read from official Swagger initialization script; no authenticated operation was called. |
 | Live HitMeow/CanBoSo verification | Not performed. |
 | V9.6 source comparison | See [`CORE_RESELLER_COMPARISON.md`](CORE_RESELLER_COMPARISON.md); direct reference SHAs and 22-item core ratio are recorded there. |
@@ -88,7 +88,7 @@ See [`reports/v9/REFERENCE_COMMERCE.md`](v9/REFERENCE_COMMERCE.md) and [`reports
 ## Remaining P0/P1 work
 
 - Obtain supplier-side confirmation from HitMeow owner/support that the provided buyer key maps to the intended reseller wallet and confirm the public contract is enabled for this account before live enablement.
-- The public schema now documents slot email/duration fields; BWD slot checkout still needs encrypted customer-input capture and slot-specific fulfillment. Warranty/replacement remains absent. HitMeow key/wallet mapping remains unverified.
+- Slot checkout now supports eligible email/duration requirements and completed+invited responses with encrypted inputs and mock coverage. Catalog `paid + waiting_seller` results remain owner review; no live behavior was exercised. Warranty/replacement remains absent. HitMeow key/wallet mapping remains unverified.
 - Net profit cannot be computed until Stars-to-VND cash realization, payment fees, refunds and complete warranty/operating cost evidence are defined and recorded.
 - Telegram's Terms and Conditions copy and buyer acceptance flow are still required before live digital-goods sales; see the official [payment guidance](https://core.telegram.org/bots/payments-stars).
 - P1/P2 backlog and the V9.1 fixed denominator are preserved; this audit does not mark proprietary functional parity or live readiness complete.

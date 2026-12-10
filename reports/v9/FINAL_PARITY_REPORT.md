@@ -20,10 +20,12 @@ No 99% functional parity claim is supported. The source-present ratio is not a s
 All 20 groups and individual acceptance notes are in `V9.1_REQUIREMENTS.tsv`. Source inventory, function comparison, API comparison, references/licenses, decisions, tests, and blockers are documented in the neighboring V9 reports. The main remaining source or evidence gaps are:
 
 - Multi-item order groups are now source complete for MOCK and coordinated per-item Stars invoices, including partial-payment recovery. One Telegram invoice cannot cover multiple independently fulfilled BWD orders; refunds remain child-order scoped.
-- CanBoSo slot/upgrade-account purchase requirements and broader catalog currency/type parity.
+- Remaining CanBoSo slot completion/upgrade-account purchase requirements and broader catalog currency/type parity.
 - Registry-to-live-checkout wiring and a second supplier contract. Fallback after an uncertain result requires an authoritative terminal/fencing guarantee; no live adapter currently implements that guarantee.
 - Public reseller payment, automatic supplier-cost ingestion and external-balance reconciliation, and supplier warranty replacement.
 - Live Telegram/payment/supplier verification and proprietary reference behavior.
+
+V9.6 follow-up source update: the slot/email/duration portion of `V91-04.01` now has a mock-tested partial implementation at source checkpoint `2e105d0998fe8129281125709dbe448939fae2b8`: encrypted customer input, metadata revalidation and completed+invited response handling. The row remains PARTIAL because catalog `paid + waiting_seller`, upgrade accounts and live supplier behavior are unresolved. The V9.1 offline acceptance numerator remains 26/37; its fixed 40-total/37-applicable denominator is unchanged. Latest full regression is 381/381, recorded in `CORE_RESELLER_COMPARISON.md`.
 
 ## Reference limits and safety
 
