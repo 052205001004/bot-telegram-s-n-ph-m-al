@@ -87,3 +87,5 @@
 - Migration: bảng khách/ticket, đại lý, schema thông báo và nhật ký update đã chuyển sang runner có phiên bản. Fixture DB cũ xác nhận giữ nguyên đăng ký, inbox và trigger nhập hàng.
 
 - Dashboard local tạo/cập nhật sản phẩm mock có xác thực, CSRF và nhật ký. Tăng kho dùng trigger thông báo hiện có. Ở chế độ live không cho sửa dữ liệu nhà cung cấp qua form này.
+
+- Đã khảo sát trực tiếp Telegram Web: /start, menu Mua hàng, danh mục và chi tiết trước nhập số lượng. Chưa khảo sát xác nhận thanh toán, ví, lịch sử, bảo hành và đổi ngôn ngữ.

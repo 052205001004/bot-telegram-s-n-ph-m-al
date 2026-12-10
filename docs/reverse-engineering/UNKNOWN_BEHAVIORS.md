@@ -1,7 +1,8 @@
 # Mục chưa quan sát được ở bot tham chiếu
 
-- Cách phân nhóm, tìm kiếm, chuyển trang và chọn số lượng.
-- Nội dung hướng dẫn, lịch sử ví, hành vi bảo hành và phản hồi lỗi.
-- Lệnh quản trị, hệ thống tồn kho, thời điểm gửi thông báo và xử lý giao dịch.
+- Hành vi sau khi nhập số lượng, xác nhận, hủy và thông báo thanh toán.
+- Phân trang, tìm kiếm và cách đổi ngôn ngữ.
+- Nội dung hồ sơ, lịch sử, ví, hỗ trợ và bảo hành khi bấm nút.
+- Quản trị, hệ thống tồn kho và xử lý sự kiện trùng.
 
-Căn cứ hiện có là ba ảnh được cung cấp và tài liệu API CanBoSo. Chưa khảo sát trực tiếp, chưa dùng REA MCP để lấy bằng chứng.
+Xem EVIDENCE.md cho phần đã xác minh trực tiếp. Các nhóm sản phẩm quan sát được ở bot tham chiếu theo thương hiệu dịch vụ; bộ lọc hiện tại của BWD theo kiểu hàng do CanBoSo công bố.
