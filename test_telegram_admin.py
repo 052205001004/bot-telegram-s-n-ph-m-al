@@ -35,7 +35,7 @@ class AdminTelegramTests(unittest.TestCase):
             shop = Shop(Path(folder) / "admin-locale.sqlite")
             shop.seed()
             admin = TelegramAdmin(shop, [99], mock=True)
-            self.assertIn("BWD administration", admin.reply(99, ["/admin"], locale="en"))
+            self.assertIn("LHBAppPremiumAI Shop administration", admin.reply(99, ["/admin"], locale="en"))
             self.assertEqual(admin.reply(7, ["/admin"], locale="en"),
                              "You do not have administrator access.")
             self.assertEqual(admin.reply(99, ["/admin_customer", "bad"], locale="en"),
@@ -45,9 +45,9 @@ class AdminTelegramTests(unittest.TestCase):
             order, _ = shop.checkout(42, 1, 1)
             self.assertIn("Customer 42 ·", admin.reply(99, ["/admin_customer", "42"], locale="en"))
             self.assertIn("Total ", admin.reply(99, ["/admin_order", order], locale="en"))
-            self.assertIn("BWD administration", admin.reply(99, ["/admin"], locale="en"))
+            self.assertIn("LHBAppPremiumAI Shop administration", admin.reply(99, ["/admin"], locale="en"))
             self.assertEqual(admin.reply(99, ["/admin"], locale="vi").splitlines()[0],
-                             "Quản trị BWD")
+                             "Quản trị LHBAppPremiumAI Shop")
 
     def test_admin_markup_supports_only_existing_bwd_categories(self):
         from product_categories import ProductCategories

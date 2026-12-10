@@ -1,4 +1,19 @@
-# BWD Auto Shop — trạng thái nhiệm vụ hiện tại
+# LHBAppPremiumAI Shop — trạng thái nhiệm vụ hiện tại (source BWD Auto Shop)
+
+## V10 — rebranding, QA and staging readiness
+
+- [x] Inspect latest `main`/`origin/main` and preserve `work/`.
+- [x] Apply owner-provided logo to authenticated local Admin UI and update central VI/EN brand strings.
+- [x] Keep BWD internal schema/IDs and live purchase lock.
+- [x] Inspect Cloudflare/Supabase/Vercel account state without accepting terms or creating resources.
+- [x] Finish full regression (406/406), static checks, local performance evidence, reports.
+- [x] Full regression 406/406 in 261.413 s; compileall, Compose config and diff check passed.
+- [ ] Commit and verify fetched remote SHA.
+- [ ] Rotate exposed HitMeow API key before authenticated read-only supplier verification.
+- [ ] Cloud staging awaits compatible webhook/database/queue boundary and owner terms/billing decision.
+- [ ] Bot activation, Telegram test token, verified owner ID and customer-authored Terms/privacy remain pending.
+
+See the exact gate register in [V10 Final QA](reports/V10_FINAL_QA_REPORT.md) and [deployment checklist](reports/DEPLOYMENT_CHECKLIST.md).
 
 ## V9.7 source follow-up — narrow `upgrade_account` email path
 

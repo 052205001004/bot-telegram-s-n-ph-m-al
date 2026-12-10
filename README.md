@@ -1,4 +1,8 @@
-# BWD Auto Shop
+# LHBAppPremiumAI Shop (source lineage: BWD Auto Shop)
+
+**Mọi ứng dụng Premium – Một nơi duy nhất.**
+
+**All Your Premium Apps in One Place.**
 
 Bản thử nghiệm chạy bằng Python 3.11 và SQLite. Dữ liệu danh mục, thanh toán và mã giao hàng đều là giả lập. Dùng PowerShell trong thư mục dự án:
 

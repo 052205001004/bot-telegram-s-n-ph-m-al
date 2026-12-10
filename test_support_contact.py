@@ -35,8 +35,9 @@ class SupportContactTests(unittest.TestCase):
     def test_defaults_when_environment_is_empty(self):
         support = SupportContact(self.shop, {})
         self.assertEqual(support.get(), {
-            "username": "", "username_display": "", "url": None,
-            "display_name": "BWD Auto Shop Support", "owner_telegram_id": None,
+            "username": "Lehoaibao09", "username_display": "@Lehoaibao09",
+            "url": "https://t.me/Lehoaibao09",
+            "display_name": "LHBAppPremiumAI Shop Support", "owner_telegram_id": None,
         })
 
     def test_username_validation_rejects_urls_spaces_unicode_and_short_values(self):
@@ -104,7 +105,7 @@ class SupportContactTests(unittest.TestCase):
         self.assertIn("Order ID", english)
 
     def test_missing_username_omits_contact_button_but_keeps_customer_navigation(self):
-        text, keyboard = SupportContact(self.shop, {}).customer_panel("en")
+        text, keyboard = SupportContact(self.shop, {"SUPPORT_USERNAME": ""}).customer_panel("en")
         self.assertIn("not configured", text)
         self.assertEqual(len(keyboard), 2)
         self.assertTrue(all("url" not in button for row in keyboard for button in row))

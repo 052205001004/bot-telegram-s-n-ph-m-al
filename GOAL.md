@@ -1,4 +1,12 @@
-# BWD Auto Shop V6
+# LHBAppPremiumAI Shop — V10 continuation from BWD Auto Shop
+
+## V10 active objective
+
+Continue the current source without reset. Rebrand customer-facing surfaces using the owner-provided logo; finish offline QA and security review; verify only authorized, read-only supplier contracts; and deploy staging only after a compatible zero-cost architecture, account terms and required owner credentials are available. Preserve the V9.1 parity denominator, all prior modules, credentials/config, `work/`, and the live-purchase lock. Never equate mock with live verification.
+
+Current report bundle: `reports/V10_FINAL_QA_REPORT.md`, `reports/CORE_RESELLER_WORKFLOW.md`, `reports/CLOUD_COMPATIBILITY_AUDIT.md`, `reports/FREE_TIER_COST_ANALYSIS.md`, `reports/SECURITY_AUDIT.md`, `reports/END_TO_END_TEST_RESULTS.md`, `reports/PERFORMANCE_TEST_RESULTS.md`, `reports/PRODUCTION_READINESS.md`, `reports/DEPLOYMENT_CHECKLIST.md`, `reports/OWNER_ACTION_REQUIRED.md`.
+
+V10 exit is not reached until feasible source/tests/docs are complete and GitHub is remote-verified. Live/cloud gates remain distinct and require real runtime evidence.
 
 ## V9.4 — active priority continuation
 

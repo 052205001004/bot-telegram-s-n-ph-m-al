@@ -55,6 +55,19 @@ def running_admin(shop, mode="MOCK", *, balance_fetcher=None):
 
 
 class AdminTests(unittest.TestCase):
+    def test_brand_logo_is_served_only_after_dashboard_authentication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "brand-logo.sqlite")
+            with running_admin(shop) as request:
+                self.assertEqual(request("GET", "/brand/logo.png", authenticated=False)[0], 401)
+                status, content = request("GET", "/brand/logo.png")
+                self.assertEqual(status, 200)
+                self.assertTrue(content.startswith(b"\x89PNG\r\n\x1a\n"))
+                self.assertEqual(request.last_headers["content-type"], "image/png")
+                _, page = request("GET", "/")
+                self.assertIn("LHBAppPremiumAI Shop", page)
+                self.assertIn('src="/brand/logo.png"', page)
+
     def test_owner_configures_purchase_terms_in_authenticated_settings(self):
         with tempfile.TemporaryDirectory() as folder:
             shop = Shop(Path(folder) / "owner-terms.sqlite")

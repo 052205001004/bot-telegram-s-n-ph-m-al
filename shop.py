@@ -517,7 +517,7 @@ class Shop:
                     )
                     self.refresh_order_group(db, order)
                     return None
-            delivery = "Mã mô phỏng BWD-" + uuid4().hex.upper()
+            delivery = "Mã mô phỏng LHB-" + uuid4().hex.upper()
             db.execute("UPDATE orders SET delivery=? WHERE id=?", (delivery, order))
             self.refresh_order_group(db, order)
             return delivery
@@ -1188,8 +1188,9 @@ def mock_reply(shop, owner, args, mode, locale="vi", *, idempotency_key=None):
                 "MOCK": ("Cửa hàng thử nghiệm", "Test shop"),
             }
             heading = tr(locale, *labels[mode]) if mode in labels else ""
-            shop_name = f"BWD Auto Shop · {heading}" if heading else "BWD Auto Shop"
-            answer = f"{shop_name}\n" + tr(
+            from brand import shop_heading, slogan
+            shop_name = shop_heading(locale, heading)
+            answer = f"{shop_name}\n{slogan(locale)}\n" + tr(
                 locale, "Chọn Danh mục để bắt đầu.", "Choose Catalog to get started.",
             )
     return answer

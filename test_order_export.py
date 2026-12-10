@@ -204,7 +204,7 @@ class OrderExportTests(unittest.TestCase):
     def test_xlsx_multipart_has_real_xlsx_content_type_and_filename(self):
         data, content_type = telegram_xlsx(12, b"xlsx fixture")
         parts = multipart_parts(data, content_type)
-        self.assertEqual(parts[2].get_filename(), "bwd-orders.xlsx")
+        self.assertEqual(parts[2].get_filename(), "lhbapppremiumai-orders.xlsx")
         self.assertEqual(parts[2].get_content_type(),
                          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         self.assertEqual(parts[2].get_payload(decode=True), b"xlsx fixture")
@@ -222,7 +222,7 @@ class OrderExportTests(unittest.TestCase):
         workbook = load_workbook(io.BytesIO(data), data_only=False)
         self.assertEqual(workbook.sheetnames, ["Tổng quan", "Đơn hàng"])
         summary, orders = workbook.worksheets
-        self.assertEqual(summary["A1"].value, "Tổng quan doanh thu")
+        self.assertEqual(summary["A1"].value, "LHBAppPremiumAI Shop · Tổng quan doanh thu")
         self.assertEqual(summary["A4"].value, "VND")
         self.assertEqual(summary["C4"].value, 300000)
         self.assertEqual(summary["A5"].value, "XTR")
@@ -257,7 +257,7 @@ class OrderExportTests(unittest.TestCase):
             parts = multipart_parts(data, content_type)
             self.assertEqual(parts[0].get_payload(decode=True), b"12")
             self.assertEqual(parts[1].get_payload(decode=True), b"true")
-            self.assertEqual(parts[2].get_filename(), "bwd-orders.csv")
+            self.assertEqual(parts[2].get_filename(), "lhbapppremiumai-orders.csv")
             self.assertEqual(parts[2].get_payload(decode=True), file)
             with self.assertRaises(ValueError):
                 export_orders(shop, 12, "LIVE_READ_ONLY")

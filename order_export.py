@@ -11,6 +11,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from bot_locale import PAYMENT_STATES, tr
+from brand import BRAND_NAME
 
 
 MIN_EXPORT_ORDERS = 11
@@ -245,7 +246,7 @@ def build_xlsx(rows, locale="vi", *, include_owner=False):
     summary = workbook.active
     summary.title = "Summary" if english else "Tổng quan"
     orders = workbook.create_sheet("Orders" if english else "Đơn hàng")
-    summary["A1"] = "Revenue summary" if english else "Tổng quan doanh thu"
+    summary["A1"] = f"{BRAND_NAME} · " + ("Revenue summary" if english else "Tổng quan doanh thu")
     summary["A1"].font = Font(bold=True, size=14)
     summary.append([])
     summary.append(["Currency", "Orders", "Revenue"] if english else ["Đơn vị", "Số đơn", "Doanh thu"])
@@ -327,12 +328,12 @@ def export_admin_orders(shop, *, filters=None, format_name="xlsx", locale="vi"):
 
 
 def telegram_csv(chat_id, document):
-    return telegram_document(chat_id, document, "bwd-orders.csv", "text/csv; charset=utf-8")
+    return telegram_document(chat_id, document, "lhbapppremiumai-orders.csv", "text/csv; charset=utf-8")
 
 
 def telegram_xlsx(chat_id, document):
     return telegram_document(
-        chat_id, document, "bwd-orders.xlsx",
+        chat_id, document, "lhbapppremiumai-orders.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
 

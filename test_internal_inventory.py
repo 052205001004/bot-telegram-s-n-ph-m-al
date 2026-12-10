@@ -218,7 +218,7 @@ class InternalInventoryTests(unittest.TestCase):
                 "SELECT COUNT(*) FROM mock_delivery_reviews WHERE order_id=?", (bad_order,),
             ).fetchone()[0], 1)
         next_delivery = bad_worker.fulfill_mock()
-        self.assertTrue(next_delivery.startswith("Mã mô phỏng BWD-"))
+        self.assertTrue(next_delivery.startswith("Mã mô phỏng LHB-"))
         self.assertEqual(self.shop.orders(38)[0]["id"], good_order)
         from shop import mock_reply
         self.assertIn("đối soát", mock_reply(bad_worker, 37, ["/pay", bad_order], "MOCK"))

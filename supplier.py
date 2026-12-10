@@ -205,7 +205,9 @@ def render_catalog(products, price, page=1, query="", *, locale="vi", action=Non
     pages = max(1, (len(filtered) + 7) // 8)
     if not 1 <= page <= pages:
         return tr(locale, f"Chọn trang từ 1 đến {pages}.", f"Choose a page from 1 to {pages}.")
-    lines = [tr(locale, f"Danh mục BWD · Trang {page}/{pages}", f"BWD catalog · Page {page}/{pages}")]
+    from brand import BRAND_NAME
+    lines = [tr(locale, f"{BRAND_NAME} · Danh mục · Trang {page}/{pages}",
+                f"{BRAND_NAME} · Catalog · Page {page}/{pages}")]
     currency = tr(locale, "đ", "VND")
     stock_label = tr(locale, "Tồn kho", "Stock")
     unsupported = tr(locale, "Chưa hỗ trợ mua tự động", "Automatic checkout unavailable")

@@ -1,0 +1,35 @@
+# V10 Final QA Report
+
+Date: 2026-12-11 (Asia/Bangkok). Base source: `e223bbb73ca72081aa9f0aefc33367e040a7425d` on `main`.
+
+## Current status
+
+| Gate | Status | Evidence |
+|---|---|---|
+| SOURCE_CODE_COMPLETE | PARTIAL | Existing V9.7 feature/source matrix retained; this slice updates visible identity only. |
+| REBRANDING_COMPLETE | PARTIAL | LHB name, VI/EN slogan, invoice, catalog heading, support default, Admin headers, Excel heading/filename and authenticated logo route are implemented. Telegram profile/commands and remaining historical docs need owner/runtime configuration or a later sweep. |
+| FINAL_REGRESSION_PASS | PASS | Final `python -m unittest discover -v`: 406/406 in 261.413 s. `compileall`, `docker compose config --quiet`, and `git diff --check` also pass. |
+| END_TO_END_MOCK_PASS | PASS (existing) | `test_v95_core_business.py`, V9.7 tests, and existing mock payment/fulfillment recovery suites. No new live behavior asserted. |
+| HITMEOW_CONTRACT_VERIFIED | PARTIAL | Public CanBoSo Buyer API schema is documented in prior V9.6/V9.7 evidence; the exposed key is not used and HitMeow wallet identity remains unverified. |
+| LIVE_SUPPLIER_READ_VERIFIED | BLOCKED | Current API key was exposed in chat. It must be revoked and replaced; no authenticated calls were made. |
+| LIVE_TELEGRAM_VERIFIED | BLOCKED | No bot token was configured or used. |
+| ADMIN_DASHBOARD_VERIFIED | PARTIAL | Local HTTP tests cover auth, VI/EN pages, and logo route; no public cloud dashboard exists. |
+| PAYMENT_SANDBOX_VERIFIED | PARTIAL | Source mock/test coverage exists; no Telegram test bot/token was configured this run. |
+| DATABASE_MIGRATION_VERIFIED | PARTIAL | Existing SQLite migration suite remains the local source of truth; no Supabase project/schema was created. |
+| FREE_CLOUD_STAGING_DEPLOYED | BLOCKED | No cloud project/resources exist in the inspected accounts; no terms accepted or resources created. |
+| CLOUD_RUNTIME_VERIFIED | NOT RUN | No cloud deployment. |
+| BACKUP_RESTORE_VERIFIED | PARTIAL | Existing local backup/restore tests/docs remain; no cloud backup was created. |
+| CONTROLLED_LIVE_PURCHASE_VERIFIED | NOT AUTHORIZED | Live purchase remains locked. |
+| PRODUCTION_READY | NO | Live integration, durable cloud runtime, customer terms and owner identity remain unverified. |
+
+## Changes in this checkpoint
+
+- Added centralized public-facing brand constants and VI/EN slogans in `brand.py`.
+- Added the owner-provided logo at `assets/brand/logo.png` and an authenticated same-origin Dashboard image route.
+- Updated Telegram welcome/catalog/invoice text, Admin labels and support defaults; internal BWD database/repository identifiers remain unchanged.
+- Added `brand.py` to the bot container module closure.
+- Retained the live purchase lock and existing credentials; the API key disclosed in chat was not copied into files or sent to any service.
+
+## Remaining acceptance work
+
+See `CORE_RESELLER_WORKFLOW.md`, `CLOUD_COMPATIBILITY_AUDIT.md`, `SECURITY_AUDIT.md`, `OWNER_ACTION_REQUIRED.md`, and `DEPLOYMENT_CHECKLIST.md`.

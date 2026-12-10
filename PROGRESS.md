@@ -1,4 +1,12 @@
-# Tiến độ hiện tại — BWD Auto Shop
+# Tiến độ hiện tại — LHBAppPremiumAI Shop (source BWD Auto Shop)
+
+## V10 active checkpoint
+
+- Brand/logo integration and authenticated Dashboard asset route are under verification; internal schema, IDs, existing source and `work/` are preserved.
+- The initial cloud profile check found no Supabase organization or Vercel project. Cloudflare account was accessible, but no app was deployed. Vercel Hobby is not suitable for commercial use.
+- The supplier credential pasted into chat is not used; rotate before any live read. Bot token, owner ID, cloud migration and live staging remain owner/configuration blockers.
+- Final full regression passed **406/406 in 261.413 s**; compileall, Compose config and diff checks pass. A temporary SQLite mock benchmark at 10/50/100 concurrent writes had zero errors but p95 grew to 2,135 ms at concurrency 100.
+- Follow [V10 final QA](reports/V10_FINAL_QA_REPORT.md); update remote SHA after shipping.
 
 ## V9.1 continuation — 2026-12-10 (active)
 

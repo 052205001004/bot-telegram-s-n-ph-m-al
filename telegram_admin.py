@@ -10,6 +10,7 @@ from product_categories import ProductCategories
 from customer_credit import CustomerCredit
 from refund_approval import RefundApprovals
 from support_contact import SupportContact
+from brand import BRAND_NAME
 
 
 
@@ -131,7 +132,7 @@ class TelegramAdmin:
             return text
         if args == ["/admin"] and owner in self.ids:
             stock = "\n/admin_stock <product ID> <stock>" if self.mock else ""
-            return ("BWD administration\n/admin_tickets\n/admin_warranties\n/admin_ticket <ID>\n"
+            return (f"{BRAND_NAME} administration\n/admin_tickets\n/admin_warranties\n/admin_ticket <ID>\n"
                     "/admin_reply <ID> <message>\n/admin_close <ID> [customer reply]\n"
                     "/admin_orders [page]\n/admin_order <order ID>\n/admin_products\n"
                     "/admin_customers [page]\n/admin_customer <Telegram ID>\n"
@@ -413,7 +414,7 @@ class TelegramAdmin:
         match args:
             case ["/admin"]:
                 stock_menu = "\n/admin_stock <mã> <tồn kho>" if self.mock else ""
-                return ("Quản trị BWD\n/admin_tickets\n/admin_warranties\n/admin_ticket <mã>\n"
+                return (f"Quản trị {BRAND_NAME}\n/admin_tickets\n/admin_warranties\n/admin_ticket <mã>\n"
                         "/admin_reply <mã> <nội dung>\n"
                         "/admin_close <mã> [phản hồi cho khách]\n/admin_orders [trang]\n"
                         "/admin_order <mã đơn>\n/admin_products\n/admin_customers [trang]\n"

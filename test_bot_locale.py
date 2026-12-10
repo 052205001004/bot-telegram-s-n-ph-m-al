@@ -100,6 +100,8 @@ class CustomerLanguageTests(unittest.TestCase):
                 message(6, 13, "/start"),
             ])]
             self.assertEqual(len(replies), 5)
+            self.assertIn("LHBAppPremiumAI Shop", replies[0]["text"])
+            self.assertIn("Mọi ứng dụng Premium", replies[0]["text"])
             self.assertIn("Danh mục", labels(replies[0]))
             self.assertEqual(labels(replies[1]), {"Tiếng Việt", "English", "Menu chính"})
             self.assertEqual(replies[2]["text"], "English selected.")
@@ -116,11 +118,16 @@ class CustomerLanguageTests(unittest.TestCase):
                 message(10, 12, "/language vi"),
                 message(11, 12, "Catalog"),
             ])]
-            self.assertIn("BWD catalog", replies[0]["text"])
+            self.assertIn("LHBAppPremiumAI Shop · Catalog", replies[0]["text"])
             self.assertEqual(labels(replies[1]), {"Tiếng Việt", "English", "Main menu"})
             self.assertIn("Choose Catalog", replies[2]["text"])
+            english_db = Path(folder) / "english.sqlite"
+            greeting = poll(english_db, [message(12, 12, "/language en"),
+                                        message(13, 12, "/start")], environment={"SHOP_MODE": "MOCK"})
+            self.assertIn("LHBAppPremiumAI Shop", greeting[1][1]["text"])
+            self.assertIn("All Your Premium Apps", greeting[1][1]["text"])
             self.assertEqual(replies[3]["text"], "Đã chọn Tiếng Việt.")
-            self.assertIn("Danh mục BWD", replies[4]["text"])
+            self.assertIn("LHBAppPremiumAI Shop · Danh mục", replies[4]["text"])
             self.assertEqual(Shop(db).languages.get(12), "vi")
 
     def test_customer_screens_and_commands_use_selected_locale(self):
@@ -128,7 +135,7 @@ class CustomerLanguageTests(unittest.TestCase):
             db = Path(folder) / "shop.sqlite"
             commands = [
                 ("/language en", "English selected."),
-                ("Catalog", "BWD catalog"),
+                ("Catalog", "LHBAppPremiumAI Shop · Catalog"),
                 ("/categories", "Product categories"),
                 ("/search absent", "No products found."),
                 ("/product 1", "Estimated price"),
@@ -172,7 +179,7 @@ class CustomerLanguageTests(unittest.TestCase):
             method, = telegram.call_args.args
             invoice = telegram.call_args.kwargs
             self.assertEqual(method, "sendInvoice")
-            self.assertEqual(invoice["title"], "BWD order")
+            self.assertEqual(invoice["title"], "LHBAppPremiumAI Shop")
             self.assertEqual(invoice["prices"], [{"label": "Order", "amount": 40}])
             self.assertEqual(invoice["currency"], "XTR")
             self.assertTrue(service.handle(message(2, 12, "My orders"), telegram))
@@ -262,7 +269,7 @@ class CustomerLanguageTests(unittest.TestCase):
             snapshot = CatalogSnapshot(shop)
             snapshot.store([SupplierProduct("sku", "Tên gói", 159000, None, "account")], 100)
             result = snapshot.show(None, None, 1, "", clock=lambda: 101, locale="en")
-            self.assertIn("BWD catalog · Page 1/1", result)
+            self.assertIn("LHBAppPremiumAI Shop · Catalog · Page 1/1", result)
             self.assertIn("Tên gói · 179,670 VND · Stock Unknown", result)
             self.assertIn("This catalog is read-only.", result)
 

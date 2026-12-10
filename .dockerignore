@@ -1,6 +1,7 @@
 **
 !Dockerfile
 !shop.py
+!brand.py
 !care.py
 !supplier.py
 !schema.py

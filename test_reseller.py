@@ -189,6 +189,6 @@ class ResellerTests(unittest.TestCase):
             ))
         self.assertEqual(results[0], results[1])
         self.assertEqual(results[0]["status"], "delivered")
-        self.assertIn("BWD-", results[0]["mock_delivery"])
+        self.assertIn("LHB-", results[0]["mock_delivery"])
         self.assertEqual(self.shop.catalog()[0]["stock"], 18)
         self.assertNotIn("mock_delivery", self.api.lookup(self.id, order["id"]))

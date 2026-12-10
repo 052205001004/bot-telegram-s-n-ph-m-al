@@ -9,11 +9,12 @@ import os
 import re
 
 from schema import migrate
+from brand import BRAND_NAME, SUPPORT_USERNAME
 
 
 _USERNAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
 _VI = {
-    "title": "🎧 HỖ TRỢ KHÁCH HÀNG",
+    "title": f"🎧 {BRAND_NAME} · HỖ TRỢ KHÁCH HÀNG",
     "intro": "Nếu sản phẩm gặp lỗi hoặc bạn cần hỗ trợ, vui lòng liên hệ trực tiếp quản trị viên.",
     "contact": "💬 Liên hệ Admin",
     "orders": "📋 Đơn hàng của tôi",
@@ -23,7 +24,7 @@ _VI = {
     "not_configured": "Telegram hỗ trợ chưa được cấu hình.",
 }
 _EN = {
-    "title": "🎧 CUSTOMER SUPPORT",
+    "title": f"🎧 {BRAND_NAME} · CUSTOMER SUPPORT",
     "intro": "If a product has an issue or you need help, contact the administrator directly. Open a ticket with /support <description>.",
     "contact": "💬 Contact Admin",
     "orders": "📋 My Orders",
@@ -41,10 +42,10 @@ class SupportContact:
         self.shop = shop
         self.environ = os.environ if environ is None else environ
         self._default_username = self._validate_username(
-            self.environ.get("SUPPORT_USERNAME", "") or "", allow_empty=True
+            self.environ.get("SUPPORT_USERNAME", SUPPORT_USERNAME) or "", allow_empty=True
         )
         self._owner_id = self._parse_owner_id(self.environ.get("OWNER_TELEGRAM_ID", ""))
-        display_name = self.environ.get("SUPPORT_DISPLAY_NAME", "BWD Auto Shop Support")
+        display_name = self.environ.get("SUPPORT_DISPLAY_NAME", f"{BRAND_NAME} Support")
         self._display_name = self._validate_display_name(display_name)
         migrate(shop.path, "support_contact", ((
             """CREATE TABLE support_contact_settings (

@@ -42,6 +42,8 @@ from order_export import spreadsheet_text
 from refunds import Refunds
 from stars import Stars
 from schema import migrate
+from brand import BRAND_NAME
+from pathlib import Path
 
 
 def ticket_rows(shop):
@@ -1332,6 +1334,16 @@ ADMIN_EN = {
     "Thông tin do BWD quản lý cho từng sản phẩm mẫu.": "BWD-managed metadata for each mock product.",
     "Nhóm BWD (chỉ dùng khi phạm vi là nhóm)": "BWD category (only for category scope)",
     "Không có trạng thái gửi": "No delivery status",
+    "LHBAppPremiumAI Shop · Quản trị": "LHBAppPremiumAI Shop · Administration",
+    "LHBAppPremiumAI Shop · Vận hành": "LHBAppPremiumAI Shop · Operations",
+    "LHBAppPremiumAI Shop · Đại lý": "LHBAppPremiumAI Shop · Resellers",
+    "LHBAppPremiumAI Shop · Khách hàng": "LHBAppPremiumAI Shop · Customers",
+    "LHBAppPremiumAI Shop · Kho mã": "LHBAppPremiumAI Shop · License inventory",
+    "LHBAppPremiumAI Shop · Đơn hàng": "LHBAppPremiumAI Shop · Orders",
+    "LHBAppPremiumAI Shop · Thanh toán": "LHBAppPremiumAI Shop · Payments",
+    "LHBAppPremiumAI Shop · Ví nội bộ": "LHBAppPremiumAI Shop · Internal wallet",
+    "LHBAppPremiumAI Shop · Hoàn tiền": "LHBAppPremiumAI Shop · Refunds",
+    "LHBAppPremiumAI Shop · Cài đặt": "LHBAppPremiumAI Shop · Settings",
     "BWD · Quản trị": "BWD · Administration", "BWD Auto Shop · Quản trị": "BWD Auto Shop · Administration",
     "BWD · Vận hành": "BWD · Operations", "BWD Auto Shop · Vận hành": "BWD Auto Shop · Operations",
     "BWD · Đại lý": "BWD · Resellers", "BWD Auto Shop · Đại lý": "BWD Auto Shop · Resellers",
@@ -1961,9 +1973,11 @@ def admin_page(title, contents):
     )
     return f"""<!doctype html><html lang="vi"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BWD · {title}</title>
+<title>{BRAND_NAME} · {title}</title>
 <style>
 body{{background:#101522;color:#edf0f7;font:16px system-ui;margin:0;padding:24px}}
+.brand-header{{display:flex;align-items:center;gap:14px;margin-bottom:20px}}
+.brand-header img{{width:64px;height:64px;object-fit:contain;border-radius:12px}}
 .layout{{max-width:1300px;margin:auto;display:grid;grid-template-columns:10rem minmax(0,1fr);gap:24px}}
 main{{min-width:0}} section{{display:flex;gap:12px;flex-wrap:wrap}}
 section div{{background:#1d2941;border-radius:12px;padding:18px;flex:1;min-width:150px}}
@@ -1983,7 +1997,7 @@ nav a{{color:#a9cdff;padding:8px}} nav [aria-current]{{background:#1d2941;color:
 button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}}
 </style><div class="layout"><nav aria-label="Quản trị">{navigation}
 <a href="/language?lang=en">English</a><a href="/language?lang=vi">Tiếng Việt</a></nav>
-<main><h1>BWD Auto Shop · {title}</h1>{contents}</main></div></html>"""
+<main><header class="brand-header"><img src="/brand/logo.png" alt="{BRAND_NAME} logo"><h1>{BRAND_NAME} · {title}</h1></header>{contents}</main></div></html>"""
 
 
 def internal_inventory_page(shop, csrf):
@@ -2264,7 +2278,7 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
             self.send_header("Cache-Control", "no-store")
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+                "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'"
             )
             for key, value in headers:
                 self.send_header(key, value)
@@ -2281,7 +2295,15 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
             if self.authorized():
                 parsed = urlsplit(self.path)
                 query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=10)
-                if parsed.path == "/language":
+                if parsed.path == "/brand/logo.png":
+                    logo_path = Path(__file__).resolve().parent / "assets" / "brand" / "logo.png"
+                    try:
+                        logo = logo_path.read_bytes()
+                    except OSError:
+                        self.respond(404)
+                        return
+                    self.respond(200, logo, content_type="image/png")
+                elif parsed.path == "/language":
                     locale = query.get("lang", [""])[0]
                     if locale not in ("vi", "en"):
                         self.respond(400)

@@ -1,4 +1,15 @@
-# Bàn giao phiên BWD Auto Shop
+# Bàn giao phiên LHBAppPremiumAI Shop (source BWD Auto Shop)
+
+## V10 — active checkpoint
+
+- Started from `e223bbb73ca72081aa9f0aefc33367e040a7425d`; `origin/main` matched at kickoff. Preserve the pre-existing untracked `work/` directory.
+- Owner-provided logo is stored in `assets/brand/logo.png`; core display identity, VI/EN slogan, catalog, invoice, XLSX, Telegram/Web Admin and support defaults are in the current change set. Internal identifiers remain BWD-compatible.
+- Cloud accounts were inspected in the designated Chrome profile: Cloudflare authenticated with no app shown; Supabase has no organization; Vercel has no project. No resource, terms acceptance, card, deployment or webhook change occurred.
+- The API key posted in chat is treated as exposed and was not used. Owner must rotate it. Live purchase stays locked.
+- Final full regression: **406/406 in 261.413 s**; `compileall`, `docker compose config --quiet`, and `git diff --check` pass. An earlier run found and fixed one stale XLSX filename assertion. Isolated SQLite mock benchmark: 10/50/100 concurrent writes completed without error, p95 142/823/2,135 ms; it is not a production/cloud benchmark.
+- Redacted secret-pattern scan checked 179 current files and all local Git history; no common token/key patterns found. The key posted in chat is still treated as compromised even though no repository match exists.
+- Update this section with final commit SHA and fetched `origin/main` match after shipping.
+- See V10 reports in `reports/` and [cloud deployment notes](docs/CLOUD_DEPLOYMENT.md).
 
 ## V9.7 source follow-up
 

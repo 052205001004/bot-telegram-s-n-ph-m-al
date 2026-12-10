@@ -1,4 +1,8 @@
-# BWD Auto Shop — hướng dẫn bắt đầu
+# LHBAppPremiumAI Shop — hướng dẫn bắt đầu
+
+Customer-facing branding in this source is LHBAppPremiumAI Shop; internal BWD identifiers and existing data remain compatible. Owner logo: `assets/brand/logo.png`. Official support default: `@Lehoaibao09` (can be explicitly disabled with an empty `SUPPORT_USERNAME`).
+
+V10 current checkpoint: see [final QA](reports/V10_FINAL_QA_REPORT.md), [owner actions](reports/OWNER_ACTION_REQUIRED.md), and [cloud deployment status](reports/CLOUD_COMPATIBILITY_AUDIT.md). The live supplier key disclosed in chat must be rotated; no authenticated supplier calls, bot activation, cloud resources, paid services, or transactions have been performed.
 
 V9.7 source commits `da159c63cc85347ad76e024ff2eb1f817f1a5857` and `e8bd3c0c6b45fcfefd9ea32924be30bcfe69e2bc` add a narrow CanBoSo `upgrade_account` path for one validated email at quantity 1. Inputs are encrypted, `/buy` replay is idempotent, and pending supplier outcomes require valid payment fields before exact order completion plus `deliveredAt`. Focused tests passed 80/80 and the full suite 405/405. This is fixture/mock tested only; account IDs/secrets and multi-account upgrades remain unsupported, and HitMeow/key-wallet linkage is not live verified. The change does not alter the parity denominator or enable live checkout.
 

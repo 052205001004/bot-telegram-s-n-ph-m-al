@@ -3,6 +3,7 @@
 from contextlib import closing
 
 from schema import migrate
+from brand import BRAND_NAME
 
 
 MENU_ROWS = (
@@ -168,9 +169,10 @@ def customer_error(error, locale):
 
 
 def customer_invoice(invoice, locale):
+    invoice = dict(invoice, title=BRAND_NAME)
     if locale == "en":
         invoice = dict(
-            invoice, title="BWD order", description="Digital product",
+            invoice, description="Digital product",
             prices=[dict(price, label="Order") for price in invoice["prices"]],
         )
     return invoice
