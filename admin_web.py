@@ -147,6 +147,56 @@ def report_table(title, columns, rows, empty):
     return f"<h2>{escape(title)}</h2><table><thead><tr>{headers}</tr></thead><tbody>{body}</tbody></table>"
 
 
+def audit_sections(db, tables):
+    sections = []
+    if "admin_actions" in tables:
+        rows = db.execute("""
+            SELECT actor,action,target,value,created_at FROM admin_actions
+            ORDER BY id DESC LIMIT 25
+        """)
+        sections.append(report_table(
+            "Thay đổi quản trị gần đây", ("Người thực hiện", "Thao tác", "Mục", "Giá trị", "Thời điểm UTC"),
+            rows, "Chưa có thao tác quản trị.",
+        ))
+    if "pricing_changes" in tables:
+        rows = db.execute("""
+            SELECT actor,scope,target,basis_points,created_at FROM pricing_changes
+            ORDER BY id DESC LIMIT 25
+        """)
+        sections.append(report_table(
+            "Thay đổi quy tắc giá", ("Người thực hiện", "Phạm vi", "Mục", "Điểm cơ bản", "Thời điểm UTC"),
+            rows, "Chưa có thay đổi quy tắc giá.",
+        ))
+    if "product_changes" in tables:
+        rows = db.execute("""
+            SELECT product,operation,cost,stock,changed_at FROM product_changes
+            ORDER BY id DESC LIMIT 25
+        """)
+        sections.append(report_table(
+            "Thay đổi danh mục giả lập", ("Sản phẩm", "Thao tác", "Giá vốn", "Tồn kho", "Thời điểm UTC"),
+            rows, "Chưa có thay đổi danh mục.",
+        ))
+    if "delivery_review_log" in tables:
+        rows = db.execute("""
+            SELECT order_id,decision,reviewed_at FROM delivery_review_log
+            ORDER BY id DESC LIMIT 25
+        """)
+        sections.append(report_table(
+            "Đối soát gửi gần đây", ("Đơn BWD", "Quyết định", "Thời điểm UTC"), rows,
+            "Chưa có quyết định đối soát.",
+        ))
+    if "supplier_observations" in tables:
+        rows = db.execute("""
+            SELECT order_id,status,checked_at FROM supplier_observations
+            ORDER BY id DESC LIMIT 25
+        """)
+        sections.append(report_table(
+            "Quan sát đơn nhà cung cấp", ("Đơn BWD", "Trạng thái", "Thời điểm UTC"), rows,
+            "Chưa có lần đối chiếu nhà cung cấp.",
+        ))
+    return "".join(sections)
+
+
 def operations(shop, mode):
     with closing(shop.connect()) as db:
         db.execute("BEGIN")
@@ -199,6 +249,7 @@ def operations(shop, mode):
             sections.append(report_table("Tác vụ cần đối soát hoặc đang xử lý (tối đa 50)",
                                          ("Mã đơn BWD", "Công đoạn", "Trạng thái"), jobs,
                                          "Không có tác vụ cần đối soát hoặc đang xử lý."))
+        sections.append(audit_sections(db, tables))
     return admin_page("Vận hành", f'<p>Chế độ {escape(mode)}</p>' + "".join(sections))
 
 

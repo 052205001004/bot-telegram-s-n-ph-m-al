@@ -16,6 +16,52 @@ from shop import Shop
 
 
 class AdminTests(unittest.TestCase):
+    def test_operations_shows_safe_audit_records_without_freeform_private_values(self):
+        from admin_web import operations
+        from fulfillment import Fulfillment
+        from pricing import Pricing
+        from product_admin import ProductAdmin
+        from reseller import Resellers, digest
+        from stars import Stars
+        from telegram_admin import TelegramAdmin
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "audit.sqlite")
+            shop.seed()
+            care = CustomerCare(shop)
+            admin = TelegramAdmin(shop, [901], mock=True)
+            self.assertIn("Đã lưu", admin.reply(901, ["/admin_stock", "1", "21"]))
+            Pricing(shop).set_rule(901, "shop", "*", 1500)
+            ProductAdmin(shop).save(1, "Changed fixture", 110000, 19)
+
+            stars = Stars(shop, bytes(32))
+            fulfillment = Fulfillment(stars)
+            order, _ = shop.checkout(10, 1, 1)
+            invoice = stars.invoice(10, order, 20)
+            payment = dict(currency="XTR", total_amount=20, invoice_payload=invoice["payload"],
+                           id="audit-query", telegram_payment_charge_id="charge-secret-fixture")
+            self.assertTrue(stars.precheckout(10, payment))
+            stars.paid(10, payment)
+            fulfillment.bind(10, order, "audit-sku")
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE stars_jobs SET state='NEEDS_REVIEW' WHERE order_id=?", (order,))
+                db.execute("INSERT INTO supplier_observations(order_id,supplier_order,status) VALUES (?,?,?)",
+                           (order, "provider-order-secret", "PENDING"))
+            stars.review_delivery(order, "confirm-sent", "private-evidence-secret")
+
+            reseller = Resellers(shop)
+            _, token = reseller.issue("audit-agent")
+            html = operations(shop, "STARS_TEST")
+            self.assertIn("Thay đổi quản trị gần đây", html)
+            self.assertIn("Thay đổi quy tắc giá", html)
+            self.assertIn("Thay đổi danh mục giả lập", html)
+            self.assertIn("Đối soát gửi gần đây", html)
+            self.assertIn("Quan sát đơn nhà cung cấp", html)
+            self.assertIn("confirm-sent", html)
+            for secret in (token, digest(token), "charge-secret-fixture", "provider-order-secret",
+                           "private-evidence-secret", invoice["payload"]):
+                self.assertNotIn(secret, html)
+
     def test_operations_lists_customers_and_reseller_metadata(self):
         from admin_web import operations
         from reseller import Resellers, digest
