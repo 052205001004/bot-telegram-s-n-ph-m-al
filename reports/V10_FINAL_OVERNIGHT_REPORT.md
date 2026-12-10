@@ -4,7 +4,7 @@ Date: 2026-12-11 (Asia/Bangkok)
 
 ## Current outcome
 
-Baseline source checkpoint: `d0b8ab6fc4a206bb037e73b287177b6f21dbe95f` (pushed and fetch-verified). This follow-up adds local PostgreSQL runtime coverage and fixes a migration defect; final checkpoint SHA will be recorded after commit.
+Baseline source checkpoint: `d0b8ab6fc4a206bb037e73b287177b6f21dbe95f`. Tested migration/runtime source commit: `f1a1c1e2eff86e79801d3e96395937495e052630`, pushed and fetch-verified against `origin/main`.
 
 The mock migration now passes on an isolated PostgreSQL 16 instance. The first end-to-end attempt exposed a missing `created_at` column in mock inventory; the migration and source assertion were fixed, then the clean database was rebuilt and the complete order/payment/replay/rollback/fulfillment/ledger path passed. Cloud staging acceptance remains blocked. The temporary container and downloaded image were removed; `work/` remains untouched.
 
