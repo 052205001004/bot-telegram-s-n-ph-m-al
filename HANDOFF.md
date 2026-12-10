@@ -1,5 +1,13 @@
 # Bàn giao phiên BWD Auto Shop
 
+## V9.6 current checkpoint (2026-12-11)
+
+Source commit `02d4d5c805ad23a632fd338542ef09e7612d2b35` adds evidence-bound `OPERATING_EXPENSE` in financial-ledger schema v4 and Admin profit reports. Focused ledger/Admin tests passed 45/45; full regression passed 399/399 in 112.184 s; compileall, `git diff --check` and `docker compose config --quiet` passed. Documentation checkpoint and push verification remain. This remains partial net-profit reporting; the V9.6 22-item and V9.1 37-applicable denominators and rates do not change. `work/` is untracked and must remain preserved.
+
+## V9.6 current checkpoint (2026-12-11)
+
+Evidence-bound `OPERATING_EXPENSE` is implemented in financial-ledger schema v4 and Admin profit reports. Focused ledger/Admin tests passed 45/45; full regression passed 399/399 in 112.184 s; compileall, `git diff --check` and `docker compose config --quiet` passed. Source/docs checkpoint commits and push verification remain. This remains partial net-profit reporting; the V9.6 22-item and V9.1 37-applicable denominators and rates do not change. `work/` is untracked and must remain preserved.
+
 ## V9.4 — active priority continuation
 
 - V9.6 direct comparison and acceptance ratios: [`reports/CORE_RESELLER_COMPARISON.md`](reports/CORE_RESELLER_COMPARISON.md). BWD base `55b63c9ed4bf3978916c90545a795a4bb4c7091d`; references pinned: odhasu `9d92b271abb8eb3b27076a6b095b4aa7d6e7fc7e`, TonThong `d4d00bf8600432cc190502b50623f9d58763482f`, Nexora `e850dcb948365dda1a9bafb6a53320504bf4c1bf`.
