@@ -148,7 +148,7 @@ class CustomerLanguageTests(unittest.TestCase):
             cart_buttons = [
                 button for row in replies[6][1]["reply_markup"]["inline_keyboard"] for button in row
             ]
-            self.assertIn("shop:cartbuy:1", [button["callback_data"] for button in cart_buttons])
+        self.assertIn("shop:cartbuy:1:1", [button["callback_data"] for button in cart_buttons])
 
     def test_stars_invoice_and_history_use_selected_locale(self):
         with tempfile.TemporaryDirectory() as folder:

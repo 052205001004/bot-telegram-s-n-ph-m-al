@@ -471,6 +471,68 @@ def delivery_review_section(shop, csrf, *, enabled):
             f"<tbody>{''.join(items)}</tbody></table>")
 
 
+def restock_review_section(shop, csrf):
+    sources = (
+        ("mock", "restock_inbox", "restock_events", "Kho giả lập"),
+        ("canboso", "supplier_restock_inbox", "supplier_restock_events", "CanBoSo"),
+    )
+    pending, history = [], []
+    with closing(shop.connect()) as db:
+        tables = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        for source, inbox, events, label in sources:
+            if inbox not in tables or events not in tables:
+                continue
+            pending.extend((source, label, row) for row in db.execute(
+                f"SELECT i.owner,i.event,i.send_state,e.product,e.name,e.occurred_at "
+                f"FROM {inbox} i JOIN {events} e ON e.id=i.event "
+                "WHERE i.send_state='NEEDS_REVIEW' ORDER BY i.event DESC,i.owner LIMIT 25"
+            ).fetchall())
+            review_table = f"{inbox.removesuffix('_inbox')}_delivery_reviews"
+            if review_table in tables:
+                history.extend((label, row) for row in db.execute(
+                    f"SELECT owner,event,decision,evidence,actor,reviewed_at FROM {review_table} "
+                    "ORDER BY id DESC LIMIT 25"
+                ).fetchall())
+    if not pending and not history:
+        return ""
+    items = []
+    for source, label, row in pending:
+        items.append(
+            f"<tr><td>{label}</td><td>{row['owner']}</td><td>{row['event']}</td>"
+            f"<td>{row['product']} · {escape(row['name'][:120])}</td>"
+            f"<td>{escape(row['occurred_at'])}</td><td><form method='post' action='/restock-review'>"
+            f"<input type='hidden' name='csrf' value='{escape(csrf, quote=True)}'>"
+            f"<input type='hidden' name='source' value='{source}'>"
+            f"<input type='hidden' name='owner' value='{row['owner']}'>"
+            f"<input type='hidden' name='event' value='{row['event']}'>"
+            "<label>نتيجة <select name='action'><option value='confirm-sent'>Đã gửi</option>"
+            "<option value='retry'>Đã xác minh chưa gửi, thử lại</option></select></label>"
+            "<label>Ghi chú <input name='evidence' maxlength='200' required></label>"
+            "<button>Lưu đối soát</button></form></td></tr>"
+        )
+    recent = "".join(
+        f"<tr><td>{label}</td><td>{row['owner']}</td><td>{row['event']}</td>"
+        f"<td>{escape(row['decision'])}</td><td>{escape(row['evidence'])}</td>"
+        f"<td>{row['actor']} · {escape(row['reviewed_at'])}</td></tr>"
+        for label, row in history[:25]
+    )
+    warning = ("Thông báo SENDING quá 60 giây được chuyển sang NEEDS_REVIEW và không tự gửi lại. "
+               "Dừng worker, xác minh Telegram; chỉ chọn thử lại khi đã xác nhận người nhận chưa nhận tin.")
+    review_table = (
+        "<table><thead><tr><th>Nguồn</th><th>Khách</th><th>Mã sự kiện</th><th>Sản phẩm</th>"
+        "<th>Thời gian</th><th>Đối soát</th></tr></thead><tbody>" + "".join(items) + "</tbody></table>"
+        if items else "<p>Không có thông báo cần đối soát.</p>"
+    )
+    history_table = (
+        "<h3>Lịch sử đối soát nhập kho</h3><table><thead><tr><th>Nguồn</th><th>Khách</th>"
+        "<th>Mã sự kiện</th><th>Quyết định</th><th>Ghi chú</th><th>Quản trị · thời gian</th>"
+        "</tr></thead><tbody>" + recent + "</tbody></table>"
+        if recent else ""
+    )
+    return f"<h2>Đối soát thông báo nhập kho</h2><p>{warning}</p>{review_table}{history_table}"
+
+
 def operations(shop, mode, *, csrf="", delivery_review_enabled=False):
     with closing(shop.connect()) as db:
         db.execute("BEGIN")
@@ -526,6 +588,7 @@ def operations(shop, mode, *, csrf="", delivery_review_enabled=False):
         sections.append(gross_contribution_section(db, tables))
         sections.append(audit_sections(db, tables))
     sections.append(delivery_review_section(shop, csrf, enabled=delivery_review_enabled))
+    sections.append(restock_review_section(shop, csrf))
     if "supplier_jobs" in tables:
         sections.append("<p>Đơn nhà cung cấp cần đối soát chỉ được tra cứu theo mã đã biết; "
                         "endpoint hiện có không trả dữ liệu giao nên dashboard không tự hoàn tất đơn.</p>")
@@ -705,7 +768,7 @@ def handler_for(shop, password, *, mode="MOCK"):
             if not self.authorized():
                 return
             reseller_paths = ("/resellers/issue", "/resellers/revoke", "/resellers/rotate")
-            action_paths = ("/delivery-review",)
+            action_paths = ("/delivery-review", "/restock-review")
             if self.path not in ("/tickets/close", "/tickets/reply", "/pricing", "/products", "/product-details",
                                  *reseller_paths, *action_paths):
                 self.respond(404)
@@ -776,6 +839,37 @@ def handler_for(shop, password, *, mode="MOCK"):
                     self.respond(200, admin_page(
                         "Vận hành", f"<p>Đối soát đã lưu: {escape(order)} · {escape(result)}.</p>"
                         + delivery_review_section(shop, csrf, enabled=True)
+                    ))
+                    return
+                elif self.path == "/restock-review":
+                    source, = form["source"]
+                    raw_owner, = form["owner"]
+                    raw_event, = form["event"]
+                    action, = form["action"]
+                    evidence, = form["evidence"]
+                    if (source not in ("mock", "canboso")
+                            or any(not value.isascii() or not value.isdigit() or len(value) > 19
+                                   for value in (raw_owner, raw_event))
+                            or not 0 < int(raw_owner) < 2**63 or not 0 < int(raw_event) < 2**63
+                            or action not in ("confirm-sent", "retry")
+                            or not 1 <= len(evidence.strip()) <= 200):
+                        raise ValueError
+                    if source == "mock":
+                        notifier = Restock(shop)
+                    else:
+                        from supplier_restock import SupplierRestock
+
+                        notifier = SupplierRestock(shop, checkout=False)
+                    try:
+                        result = notifier.review_delivery(
+                            int(raw_owner), int(raw_event), action, evidence, actor=0,
+                        )
+                    except ValueError:
+                        self.respond(409)
+                        return
+                    self.respond(200, admin_page(
+                        "Vận hành", f"<p>Đối soát thông báo đã lưu: {escape(result)}.</p>"
+                        + restock_review_section(shop, csrf)
                     ))
                     return
                 elif self.path == "/product-details":

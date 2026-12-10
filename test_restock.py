@@ -116,6 +116,172 @@ class RestockTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT send_state FROM restock_inbox").fetchone()[0],
                              "NEEDS_REVIEW")
 
+    def test_abandoned_push_moves_to_review_and_can_be_safely_resolved(self):
+        from unittest.mock import Mock
+
+        self.restock.subscribe(1, 1)
+        self.stock(21)
+        with closing(self.shop.connect()) as db, db:
+            event = db.execute("SELECT id FROM restock_events").fetchone()[0]
+            db.execute("UPDATE restock_inbox SET send_state='SENDING',sending_at='2000-01-01 00:00:00'")
+
+        send = Mock()
+        restarted = Restock(Shop(self.shop.path))
+
+        self.assertFalse(restarted.deliver_one(send))
+        send.assert_not_called()
+        with closing(self.shop.connect()) as db:
+            state = db.execute("SELECT send_state FROM restock_inbox").fetchone()[0]
+        self.assertEqual(state, "NEEDS_REVIEW")
+        self.assertEqual(
+            restarted.review_delivery(1, event, "retry", "verified not delivered", actor=99),
+            "PENDING",
+        )
+        self.assertTrue(restarted.deliver_one(send))
+        with closing(self.shop.connect()) as db:
+            review = db.execute(
+                "SELECT decision,evidence,actor FROM restock_delivery_reviews"
+            ).fetchone()
+        self.assertEqual(tuple(review), ("retry", "verified not delivered", 99))
+
+    def test_delivery_retry_requires_an_active_subscription(self):
+        from unittest.mock import Mock
+
+        self.restock.subscribe(1, 1)
+        self.stock(21)
+        self.assertFalse(self.restock.deliver_one(Mock(side_effect=TimeoutError)))
+        with closing(self.shop.connect()) as db:
+            event = db.execute("SELECT id FROM restock_events").fetchone()[0]
+        self.restock.unsubscribe(1, 1)
+
+        with self.assertRaisesRegex(ValueError, "không đăng ký"):
+            self.restock.review_delivery(1, event, "retry", "verified not delivered", actor=99)
+
+        with closing(self.shop.connect()) as db:
+            state = db.execute("SELECT send_state FROM restock_inbox").fetchone()[0]
+        self.assertEqual(state, "NEEDS_REVIEW")
+        self.assertFalse(self.restock.deliver_one(Mock()))
+
+    def test_old_sending_rows_are_migrated_to_review_without_resend(self):
+        from unittest.mock import Mock
+
+        self.restock.subscribe(1, 1)
+        self.stock(21)
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE restock_inbox SET send_state='SENDING'")
+            db.execute("ALTER TABLE restock_inbox DROP COLUMN sending_at")
+            db.execute("DROP TABLE restock_delivery_reviews")
+            db.execute("UPDATE schema_versions SET version=1 WHERE component='restock_delivery'")
+
+        restarted = Restock(Shop(self.shop.path))
+        send = Mock()
+
+        self.assertFalse(restarted.deliver_one(send))
+        send.assert_not_called()
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT send_state FROM restock_inbox").fetchone()[0],
+                             "NEEDS_REVIEW")
+
+    def test_legacy_processing_callback_with_order_is_not_replayed_after_migration(self):
+        from contextlib import closing
+        from unittest.mock import Mock
+        from restock import handle_restock_callback
+
+        owner, message_id, product = 9, 91, 1
+        self.shop.languages.set(owner, "en")
+        self.shop.checkout(owner, product, 1)  # Old callback code had no idempotency key.
+        claimed, _ = self.restock.claim_callback(9, 91, 1)
+        self.assertTrue(claimed)
+        with closing(self.shop.connect()) as db, db:
+            db.execute("ALTER TABLE restock_callback_actions DROP COLUMN processing_at")
+            db.execute("UPDATE schema_versions SET version=1 WHERE component='restock_callback_actions'")
+
+        restarted = Restock(Shop(self.shop.path))
+        claimed, row = restarted.claim_callback(owner, message_id, product)
+
+        self.assertFalse(claimed)
+        self.assertEqual(row["state"], "FAILED")
+        self.assertEqual(row["response"], "legacy:needs-review")
+        query = {
+            "id": "legacy-callback", "from": {"id": owner},
+            "message": {"message_id": message_id, "chat": {"type": "private", "id": owner}},
+            "data": f"restock_buy:{product}",
+        }
+        send = Mock()
+        handle_restock_callback(query, restarted, self.shop, None, "MOCK", send)
+
+        self.assertEqual(len(self.shop.orders(owner)), 1)
+        messages = [call.kwargs["text"] for call in send.call_args_list
+                    if call.args == ("sendMessage",)]
+        self.assertEqual(len(messages), 1)
+        self.assertIn("Check /orders first", messages[0])
+
+    def test_interrupted_mock_button_resumes_same_order_after_restart(self):
+        from unittest.mock import Mock, patch
+        from restock import handle_restock_callback
+
+        owner = 71
+        query = {
+            "id": "callback-crash", "from": {"id": owner},
+            "message": {"message_id": 55, "chat": {"type": "private", "id": owner}},
+            "data": "restock_buy:1",
+        }
+        send = Mock()
+        with patch.object(self.restock, "finish_callback", side_effect=RuntimeError("crash")):
+            with self.assertRaises(RuntimeError):
+                handle_restock_callback(query, self.restock, self.shop, None, "MOCK", send)
+        with closing(self.shop.connect()) as db, db:
+            db.execute(
+                "UPDATE restock_callback_actions SET processing_at='2000-01-01 00:00:00' "
+                "WHERE owner=? AND message_id=55 AND product=1", (owner,),
+            )
+
+        restarted = Restock(Shop(self.shop.path))
+        resumed = Mock()
+        handle_restock_callback(query, restarted, self.shop, None, "MOCK", resumed)
+
+        self.assertEqual(len(self.shop.orders(owner)), 1)
+        messages = [call.kwargs["text"] for call in resumed.call_args_list
+                    if call.args == ("sendMessage",)]
+        self.assertEqual(len(messages), 1)
+        self.assertIn(self.shop.orders(owner)[0]["id"], messages[0])
+
+    def test_interrupted_stars_button_resumes_same_invoice_after_restart(self):
+        from unittest.mock import Mock, patch
+        from restock import handle_restock_callback
+        from stars_sandbox import StarsSandbox
+
+        owner = 72
+        sandbox = StarsSandbox(self.shop, bytes(32), 7)
+        query = {
+            "id": "stars-callback-crash", "from": {"id": owner},
+            "message": {"message_id": 56, "chat": {"type": "private", "id": owner}},
+            "data": "restock_buy:1",
+        }
+        send = Mock()
+        with patch.object(self.restock, "finish_callback", side_effect=RuntimeError("crash")):
+            with self.assertRaises(RuntimeError):
+                handle_restock_callback(query, self.restock, self.shop, sandbox, "STARS_TEST", send)
+        with closing(self.shop.connect()) as db, db:
+            db.execute(
+                "UPDATE restock_callback_actions SET processing_at='2000-01-01 00:00:00' "
+                "WHERE owner=? AND message_id=56 AND product=1", (owner,),
+            )
+
+        restarted_restocker = Restock(Shop(self.shop.path))
+        restarted_sandbox = StarsSandbox(Shop(self.shop.path), bytes(32), 7)
+        resumed = Mock()
+        handle_restock_callback(query, restarted_restocker, self.shop, restarted_sandbox,
+                                "STARS_TEST", resumed)
+
+        self.assertEqual(len(self.shop.orders(owner)), 1)
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM stars_invoices WHERE order_id IN "
+                "(SELECT id FROM orders WHERE owner=?)", (owner,),
+            ).fetchone()[0], 1)
+        self.assertEqual(sum(call.args == ("sendInvoice",) for call in resumed.call_args_list), 1)
+
     def test_supplier_snapshot_generates_separate_opt_in_events(self):
         from unittest.mock import Mock
         from catalog_snapshot import CatalogSnapshot

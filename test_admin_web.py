@@ -633,6 +633,105 @@ class AdminTests(unittest.TestCase):
                     server.shutdown()
                     worker.join()
 
+    def test_restock_review_is_authenticated_csrf_protected_and_audited(self):
+        from restock import Restock
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "restock-review.sqlite")
+            shop.seed()
+            feed = Restock(shop)
+            feed.subscribe(7, 1)
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE products SET stock=21 WHERE id=1")
+                first_event = db.execute("SELECT MAX(id) FROM restock_events").fetchone()[0]
+                db.execute(
+                    "UPDATE restock_inbox SET send_state='NEEDS_REVIEW' "
+                    "WHERE owner=7 AND event=?", (first_event,),
+                )
+
+            with ThreadingHTTPServer(("127.0.0.1", 0), handler_for(shop, "test-password")) as server:
+                worker = Thread(target=server.serve_forever)
+                worker.start()
+                try:
+                    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    auth = {"Authorization": "Basic " + base64.b64encode(
+                        b"admin:test-password").decode()}
+                    try:
+                        conn.request("GET", "/operations")
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 401)
+                        response.read()
+
+                        conn.request("GET", "/operations", headers=auth)
+                        response = conn.getresponse()
+                        html = response.read().decode()
+                        self.assertEqual(response.status, 200)
+                        self.assertIn("/restock-review", html)
+                        self.assertIn("Đối soát thông báo nhập kho", html)
+                        csrf = re.search(r"name='csrf' value='([^']+)'", html)[1]
+                        form = {
+                            "source": "mock", "owner": "7", "event": str(first_event),
+                            "action": "confirm-sent", "evidence": "đã kiểm tra thủ công",
+                        }
+                        conn.request("POST", "/restock-review", urlencode({
+                            **form, "csrf": "wrong",
+                        }), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 403)
+                        response.read()
+
+                        conn.request("POST", "/restock-review", urlencode({
+                            **form, "csrf": csrf,
+                        }), headers=auth)
+                        response = conn.getresponse()
+                        body = response.read().decode()
+                        self.assertEqual(response.status, 200)
+                        self.assertIn("Đối soát thông báo đã lưu: SENT", body)
+                        with closing(shop.connect()) as db:
+                            state = db.execute(
+                                "SELECT send_state FROM restock_inbox WHERE owner=7 AND event=?",
+                                (first_event,),
+                            ).fetchone()[0]
+                            review = db.execute(
+                                "SELECT decision,evidence,actor FROM restock_delivery_reviews "
+                                "WHERE owner=7 AND event=?", (first_event,),
+                            ).fetchone()
+                        self.assertEqual(state, "SENT")
+                        self.assertEqual(tuple(review), ("confirm-sent", "đã kiểm tra thủ công", 0))
+
+                        conn.request("POST", "/restock-review", urlencode({
+                            **form, "csrf": csrf,
+                        }), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 409)
+                        response.read()
+
+                        with closing(shop.connect()) as db, db:
+                            db.execute("UPDATE products SET stock=22 WHERE id=1")
+                            retry_event = db.execute("SELECT MAX(id) FROM restock_events").fetchone()[0]
+                            db.execute(
+                                "UPDATE restock_inbox SET send_state='NEEDS_REVIEW' "
+                                "WHERE owner=7 AND event=?", (retry_event,),
+                            )
+                        conn.request("POST", "/restock-review", urlencode({
+                            "source": "mock", "owner": "7", "event": str(retry_event),
+                            "action": "retry", "evidence": "đã xác nhận chưa gửi", "csrf": csrf,
+                        }), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 200)
+                        response.read()
+                        with closing(shop.connect()) as db:
+                            state = db.execute(
+                                "SELECT send_state FROM restock_inbox WHERE owner=7 AND event=?",
+                                (retry_event,),
+                            ).fetchone()[0]
+                        self.assertEqual(state, "PENDING")
+                    finally:
+                        conn.close()
+                finally:
+                    server.shutdown()
+                    worker.join()
+
     def test_dashboard_marks_supplier_review_without_showing_payment_identifiers(self):
         from admin_web import dashboard
         from fulfillment import Fulfillment

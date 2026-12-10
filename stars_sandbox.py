@@ -83,11 +83,15 @@ class StarsSandbox:
     def payment_update(self, update, call):
         return self.stars.handle_update(update, call)
 
-    def create_invoice(self, owner, product, quantity):
+    def create_invoice(self, owner, product, quantity, *, idempotency_key=None):
         if product != 1 or not 1 <= quantity <= 10:
             raise ValueError("Chọn sản phẩm mẫu số 1 và số lượng từ 1 đến 10.")
-        order, _ = self.shop.checkout(owner, product, quantity)
-        invoice = self.stars.invoice(owner, order, quantity * self.unit_stars)
+        order, _ = self.shop.checkout(
+            owner, product, quantity, idempotency_key=idempotency_key,
+        )
+        invoice = self.stars.invoice_existing(owner, order)
+        if invoice is None:
+            invoice = self.stars.invoice(owner, order, quantity * self.unit_stars)
         self.fulfillment.bind(owner, order, "sandbox-product")
         return invoice
 

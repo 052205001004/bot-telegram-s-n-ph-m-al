@@ -6,6 +6,8 @@ from bot_locale import customer_error, customer_invoice, tr
 from schema import migrate
 from supplier import CatalogError
 
+STALE_CHECKOUT_SECONDS = 60
+
 
 def catalog_keyboard(products, page, query="", *, locale="vi"):
     """Build product buttons for the same eight matching rows shown as text."""
@@ -82,7 +84,7 @@ def product_screen(cart, owner, product, *, checkout, mode, locale="vi"):
     }])
     buttons.append([{
         "text": tr(locale, "Mua ngay", "Buy now"),
-        "callback_data": f"shop:buy:{product}",
+        "callback_data": f"shop:buy:{product}:{quantity}",
         "style": "primary",
     }])
     return text, {"inline_keyboard": buttons}
@@ -146,7 +148,7 @@ def cart_screen(cart, owner, *, checkout, mode, locale="vi"):
             keyboard.append([{
                 "text": tr(locale, f"Mua #{product} · {item.price * quantity:,} {currency}",
                            f"Buy #{product} · {item.price * quantity:,} {currency}"),
-                "callback_data": f"shop:cartbuy:{product}",
+                "callback_data": f"shop:cartbuy:{product}:{quantity}",
                 "style": "primary",
             }])
 
@@ -174,30 +176,71 @@ class TelegramUI:
             "CHECK(state IN ('PROCESSING','CREATED','FAILED'))",
             "ALTER TABLE ui_checkout_intents ADD COLUMN response TEXT",
             "ALTER TABLE ui_checkout_intents ADD COLUMN invoice TEXT",
+        ), (
+            "ALTER TABLE ui_checkout_intents ADD COLUMN processing_at TEXT",
+            "UPDATE ui_checkout_intents SET state='FAILED',response='Yêu cầu cũ bị gián đoạn; mở lại sản phẩm để kiểm tra đơn hàng.' "
+            "WHERE state='PROCESSING'",
+        ), (
+            """CREATE TABLE ui_checkout_requests (
+                owner INTEGER NOT NULL,
+                message_id INTEGER NOT NULL,
+                product INTEGER NOT NULL,
+                quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 99),
+                state TEXT NOT NULL CHECK(state IN ('PROCESSING','CREATED','FAILED')),
+                response TEXT,
+                invoice TEXT,
+                processing_at TEXT,
+                PRIMARY KEY(owner,message_id,product,quantity)
+            )""",
         )))
 
-    def claim_checkout(self, owner, message_id, product):
+    def claim_checkout(self, owner, message_id, product, quantity):
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            result = db.execute(
-                "INSERT OR IGNORE INTO ui_checkout_intents(owner,message_id,product) VALUES (?,?,?)",
-                (owner, message_id, product),
-            )
-            previous = db.execute(
-                "SELECT state,response,invoice FROM ui_checkout_intents "
+            legacy = db.execute(
+                "SELECT state,response,invoice,processing_at FROM ui_checkout_intents "
                 "WHERE owner=? AND message_id=? AND product=?",
                 (owner, message_id, product),
             ).fetchone()
-            return result.rowcount == 1, previous
+            if legacy is not None:
+                return False, legacy
+            result = db.execute(
+                "INSERT OR IGNORE INTO ui_checkout_requests "
+                "(owner,message_id,product,quantity,state,processing_at) "
+                "VALUES (?,?,?,?,'PROCESSING',CURRENT_TIMESTAMP)",
+                (owner, message_id, product, quantity),
+            )
+            previous = db.execute(
+                "SELECT state,response,invoice,processing_at FROM ui_checkout_requests "
+                "WHERE owner=? AND message_id=? AND product=? AND quantity=?",
+                (owner, message_id, product, quantity),
+            ).fetchone()
+            if result.rowcount == 1:
+                return True, previous
+            if previous["state"] == "PROCESSING":
+                recovered = db.execute(
+                    "UPDATE ui_checkout_requests SET processing_at=CURRENT_TIMESTAMP "
+                    "WHERE owner=? AND message_id=? AND product=? AND quantity=? AND state='PROCESSING' "
+                    "AND (processing_at IS NULL OR processing_at<=datetime('now',?))",
+                    (owner, message_id, product, quantity, f"-{STALE_CHECKOUT_SECONDS} seconds"),
+                )
+                if recovered.rowcount == 1:
+                    previous = db.execute(
+                        "SELECT state,response,invoice,processing_at FROM ui_checkout_requests "
+                        "WHERE owner=? AND message_id=? AND product=? AND quantity=?",
+                        (owner, message_id, product, quantity),
+                    ).fetchone()
+                    return True, previous
+            return False, previous
 
-    def finish_checkout(self, owner, message_id, product, state, *, response=None, invoice=None):
+    def finish_checkout(self, owner, message_id, product, quantity, state, *, response=None, invoice=None):
         if state not in ("CREATED", "FAILED"):
             raise ValueError("Invalid checkout intent state.")
         with closing(self.shop.connect()) as db, db:
             return db.execute(
-                "UPDATE ui_checkout_intents SET state=?,response=?,invoice=? "
-                "WHERE owner=? AND message_id=? AND product=? AND state='PROCESSING'",
-                (state, response, invoice, owner, message_id, product),
+                "UPDATE ui_checkout_requests SET state=?,response=?,invoice=?,processing_at=NULL "
+                "WHERE owner=? AND message_id=? AND product=? AND quantity=? AND state='PROCESSING'",
+                (state, response, invoice, owner, message_id, product, quantity),
             ).rowcount == 1
 
     def handle_callback(self, query, sandbox, mode, call):
@@ -214,7 +257,8 @@ class TelegramUI:
         valid_shape = (
             action == "product" and len(parts) == 3
             or action in ("quantity", "add") and len(parts) == 4
-            or action in ("buy", "cartbuy", "cartremove") and len(parts) == 3
+            or action in ("buy", "cartbuy") and len(parts) in (3, 4)
+            or action == "cartremove" and len(parts) == 3
             or action == "cartqty" and len(parts) == 4
         )
         callback_text = None
@@ -322,15 +366,22 @@ class TelegramUI:
             return True
 
         if action == "cartbuy":
-            self.checkout_callback(query, owner, product, sandbox, mode, call, require_cart=True)
+            quantity = self.callback_quantity(parts, locale, call, owner)
+            if quantity is not False:
+                self.checkout_callback(query, owner, product, sandbox, mode, call,
+                                      require_cart=True, displayed_quantity=quantity)
             return True
 
         if action == "buy":
-            self.checkout_callback(query, owner, product, sandbox, mode, call, require_cart=False)
+            quantity = self.callback_quantity(parts, locale, call, owner)
+            if quantity is not False:
+                self.checkout_callback(query, owner, product, sandbox, mode, call,
+                                      require_cart=False, displayed_quantity=quantity)
             return True
         return True
 
-    def checkout_callback(self, query, owner, product, sandbox, mode, call, *, require_cart):
+    def checkout_callback(self, query, owner, product, sandbox, mode, call, *, require_cart,
+                          displayed_quantity):
         locale = self.shop.languages.get(owner)
         if mode == "LIVE_READ_ONLY":
             call("sendMessage", chat_id=owner, text=tr(locale, "Giao dịch đang khóa.", "Purchases are disabled."))
@@ -343,8 +394,14 @@ class TelegramUI:
                          "This old button cannot be confirmed. Open the product again."))
             call("sendMessage", chat_id=owner, text=prompt)
             return
+        if displayed_quantity is None:
+            call("sendMessage", chat_id=owner, text=tr(
+                locale, "Màn hình mua đã cũ. Mở lại sản phẩm hoặc /cart để xác nhận số lượng.",
+                "This purchase screen is outdated. Reopen the product or /cart to confirm quantity.",
+            ))
+            return
 
-        claimed, previous = self.claim_checkout(owner, message_id, product)
+        claimed, previous = self.claim_checkout(owner, message_id, product, displayed_quantity)
         if not claimed:
             if previous["invoice"]:
                 call("sendInvoice", **customer_invoice(json.loads(previous["invoice"]), locale))
@@ -358,33 +415,37 @@ class TelegramUI:
             return
 
         try:
-            if require_cart:
-                quantity = self.cart.quantity(owner, product)
-            else:
-                try:
-                    quantity = self.cart.quantity(owner, product)
-                except ValueError:
-                    quantity = 1
-            item = self.cart.product(product)
-            if item is None or not item.checkout or item.stock is None or item.stock < quantity:
-                raise ValueError("Sản phẩm chưa đủ hàng.")
+            intent_key = f"telegram-ui:{owner}:{message_id}:{product}:{displayed_quantity}"
+            quantity = displayed_quantity
             if mode == "STARS_TEST" and quantity > 10:
                 raise ValueError("Số lượng phải từ 1 đến 10.")
             if sandbox:
-                invoice = sandbox.create_invoice(owner, product, quantity)
-                self.finish_checkout(owner, message_id, product, "CREATED",
+                invoice = sandbox.create_invoice(
+                    owner, product, quantity, idempotency_key=intent_key,
+                )
+                self.finish_checkout(owner, message_id, product, quantity, "CREATED",
                                      invoice=json.dumps(invoice, ensure_ascii=False))
                 call("sendInvoice", **customer_invoice(invoice, locale))
             else:
                 from shop import mock_reply
 
-                answer = mock_reply(self.shop, owner, ["/buy", str(product), str(quantity)], mode, locale)
-                self.finish_checkout(owner, message_id, product, "CREATED", response=answer)
+                answer = mock_reply(
+                    self.shop, owner, ["/buy", str(product), str(quantity)], mode, locale,
+                    idempotency_key=intent_key,
+                )
+                self.finish_checkout(owner, message_id, product, quantity, "CREATED", response=answer)
                 call("sendMessage", chat_id=owner, text=answer)
         except (ValueError, CatalogError) as error:
             answer = self.callback_error(error, locale)
-            self.finish_checkout(owner, message_id, product, "FAILED", response=answer)
+            self.finish_checkout(owner, message_id, product, quantity, "FAILED", response=answer)
             call("sendMessage", chat_id=owner, text=answer)
+
+    @staticmethod
+    def callback_quantity(parts, locale, call, owner):
+        if len(parts) == 3:
+            return None
+        quantity = TelegramUI.parse_quantity(parts[3], locale, call, owner)
+        return quantity if quantity is not None else False
 
     @staticmethod
     def callback_error(error, locale):

@@ -65,6 +65,14 @@ class SupplierCheckoutTests(unittest.TestCase):
         query = dict(event, id="q", **{"from": {"id": 12}})
         commerce.handle({"pre_checkout_query": query}, telegram)
         self.assertTrue(telegram.call_args.kwargs["ok"])
+        self.stars.shop.languages.set(12, "en")
+        stale_query = dict(query, total_amount=179, id="rejected-query")
+        commerce.payment_update({"pre_checkout_query": stale_query}, telegram)
+        self.assertFalse(telegram.call_args.kwargs["ok"])
+        self.assertEqual(
+            telegram.call_args.kwargs["error_message"],
+            "The catalog changed or expired. Create a new invoice.",
+        )
         commerce.handle({"message": dict(message, successful_payment=dict(
             event, telegram_payment_charge_id="fixture-charge"
         ))}, telegram)

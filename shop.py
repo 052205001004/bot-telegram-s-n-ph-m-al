@@ -37,7 +37,16 @@ class Shop:
                     amount INTEGER NOT NULL,
                     confirmed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
-            """)),))
+            """)), (
+            """CREATE TABLE checkout_intents (
+                owner INTEGER NOT NULL,
+                intent_key TEXT NOT NULL CHECK(length(intent_key) BETWEEN 1 AND 200),
+                product INTEGER NOT NULL REFERENCES products(id),
+                qty INTEGER NOT NULL CHECK(qty BETWEEN 1 AND 99),
+                order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
+                PRIMARY KEY(owner, intent_key)
+            )""",
+        )))
         self.pricing = Pricing(self)
         self.languages = CustomerLanguages(self)
         self.order_costs = OrderCostSnapshots(self)
@@ -61,11 +70,25 @@ class Shop:
         with closing(self.connect()) as db:
             return db.execute("SELECT * FROM products ORDER BY id").fetchall()
 
-    def checkout(self, owner, product, qty):
+    def checkout(self, owner, product, qty, *, idempotency_key=None):
         if type(qty) is not int or not 1 <= qty <= 99:
             raise ValueError("Số lượng phải từ 1 đến 99.")
+        if idempotency_key is not None and (
+                not isinstance(idempotency_key, str) or not idempotency_key.strip()
+                or len(idempotency_key) > 200 or any(ord(character) < 32 for character in idempotency_key)):
+            raise ValueError("Khóa yêu cầu không hợp lệ.")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if idempotency_key is not None:
+                prior = db.execute(
+                    "SELECT i.order_id,i.product,i.qty,o.total FROM checkout_intents i "
+                    "JOIN orders o ON o.id=i.order_id WHERE i.owner=? AND i.intent_key=?",
+                    (owner, idempotency_key),
+                ).fetchone()
+                if prior is not None:
+                    if prior["product"] != product or prior["qty"] != qty:
+                        raise ValueError("Khóa yêu cầu đã dùng cho đơn hàng khác.")
+                    return prior["order_id"], prior["total"]
             item = db.execute("SELECT * FROM products WHERE id=?", (product,)).fetchone()
             if item is None or item["stock"] < qty:
                 raise ValueError("Sản phẩm không đủ hàng.")
@@ -75,6 +98,11 @@ class Shop:
                 "INSERT INTO orders VALUES (?, ?, ?, ?, ?, NULL)",
                 (order, owner, product, qty, amount)
             )
+            if idempotency_key is not None:
+                db.execute(
+                    "INSERT INTO checkout_intents(owner,intent_key,product,qty,order_id) "
+                    "VALUES (?,?,?,?,?)", (owner, idempotency_key, product, qty, order),
+                )
             return order, amount
 
     def confirm_mock(self, owner, order, amount=None):
@@ -415,7 +443,7 @@ def main():
                 )
 
 
-def mock_reply(shop, owner, args, mode, locale="vi"):
+def mock_reply(shop, owner, args, mode, locale="vi", *, idempotency_key=None):
     match args:
         case ["/catalog"] | ["Danh", "mục"]:
             stock = tr(locale, "còn", "in stock")
@@ -424,7 +452,9 @@ def mock_reply(shop, owner, args, mode, locale="vi"):
                 for p in shop.catalog()
             ) + tr(locale, "\nĐặt thử bằng /buy <mã> <số lượng>", "\nOrder with /buy <ID> <quantity>.")
         case ["/buy", product, qty]:
-            order, total = shop.checkout(owner, int(product), int(qty))
+            order, total = shop.checkout(
+                owner, int(product), int(qty), idempotency_key=idempotency_key,
+            )
             answer = tr(locale, f"Đơn thử {total:,} đ\nXác nhận giả lập bằng /pay {order}",
                         f"Test order {total:,} VND\nConfirm the simulated payment with /pay {order}")
         case ["/pay", order]:

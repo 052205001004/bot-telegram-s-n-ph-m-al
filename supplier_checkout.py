@@ -31,9 +31,57 @@ class SupplierCheckout:
             )""",
         ),))
 
-    def quote(self, owner, catalog_id, quantity):
+    def _intent(self, db, owner, idempotency_key):
+        return db.execute(
+            "SELECT i.order_id,i.product,i.qty,o.total,q.catalog_id,q.cost AS quoted_cost,"
+            "c.sku,c.cost,c.stock,c.active,c.kind,"
+            "j.sku AS bound_sku,si.amount AS invoice_amount,q.expires,cs.fetched_at "
+            "FROM checkout_intents i "
+            "JOIN orders o ON o.id=i.order_id "
+            "LEFT JOIN supplier_quotes q ON q.order_id=o.id "
+            "LEFT JOIN canboso_products c ON c.id=q.catalog_id "
+            "LEFT JOIN canboso_snapshot cs ON cs.singleton=1 "
+            "LEFT JOIN supplier_jobs j ON j.order_id=o.id "
+            "LEFT JOIN stars_invoices si ON si.order_id=o.id "
+            "WHERE i.owner=? AND i.intent_key=?",
+            (owner, idempotency_key),
+        ).fetchone()
+
+    def resume_intent(self, owner, catalog_id, quantity, idempotency_key):
+        if idempotency_key is None:
+            return None
+        if (not isinstance(idempotency_key, str) or not idempotency_key.strip()
+                or len(idempotency_key) > 200 or any(ord(character) < 32 for character in idempotency_key)):
+            raise ValueError("Khóa yêu cầu không hợp lệ.")
+        with closing(self.shop.connect()) as db:
+            row = self._intent(db, owner, idempotency_key)
+        if row is None:
+            return None
+        if (row["catalog_id"] != catalog_id or row["qty"] != quantity or not row["sku"]):
+            raise ValueError("Khóa yêu cầu đã dùng cho đơn hàng khác.")
+        now = self.clock()
+        if (row["expires"] is None or now >= row["expires"] or row["fetched_at"] is None
+                or not 0 <= now - row["fetched_at"] < 60):
+            raise ValueError("Báo giá đã hết hạn. Hãy mở lại danh mục để tạo hóa đơn mới.")
+        current_total = (self.pricing.resolve(row["cost"], row["sku"], row["kind"])
+                         * quantity) if row["cost"] is not None else None
+        if (not row["active"] or row["kind"] != "account" or row["stock"] is None
+                or row["stock"] < quantity or row["cost"] != row["quoted_cost"]
+                or current_total != row["total"]):
+            raise ValueError("Danh mục hoặc giá đã thay đổi. Hãy mở lại danh mục để tạo hóa đơn mới.")
+        amount = row["invoice_amount"]
+        if amount is None:
+            amount = (row["total"] + self.vnd_per_star - 1) // self.vnd_per_star
+        invoice = self.stars.invoice(owner, row["order_id"], amount)
+        self.fulfillment.bind(owner, row["order_id"], row["bound_sku"] or row["sku"])
+        return invoice
+
+    def quote(self, owner, catalog_id, quantity, *, idempotency_key=None):
         if type(quantity) is not int or not 1 <= quantity <= 99:
             raise ValueError("Số lượng phải từ 1 đến 99.")
+        existing_invoice = self.resume_intent(owner, catalog_id, quantity, idempotency_key)
+        if existing_invoice is not None:
+            return existing_invoice
         fetched, products = self.catalog.read()
         now = self.clock()
         selected = next((p for p in products if p["id"] == catalog_id), None)
@@ -43,31 +91,51 @@ class SupplierCheckout:
                 or selected["stock"] is None or selected["stock"] < quantity):
             raise ValueError("Sản phẩm không đủ hàng hoặc chưa hỗ trợ mua tự động.")
         order = uuid4().hex
+        existing = None
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            total = self.pricing.resolve(
-                selected["cost"], selected["sku"], selected["kind"], db
-            ) * quantity
-            amount = (total + self.vnd_per_star - 1) // self.vnd_per_star
-            link = db.execute(
-                "SELECT product_id FROM supplier_product_links WHERE catalog_id=?", (catalog_id,)
-            ).fetchone()
-            if link:
-                product = link["product_id"]
-                db.execute("UPDATE products SET name=?,cost=?,stock=? WHERE id=?",
-                           (selected["name"], selected["cost"], selected["stock"], product))
-            else:
-                product = db.execute(
-                    "INSERT INTO products(name,cost,stock) VALUES (?,?,?)",
-                    (selected["name"], selected["cost"], selected["stock"]),
-                ).lastrowid
-                db.execute("INSERT INTO supplier_product_links VALUES (?,?)", (catalog_id, product))
-            db.execute("INSERT INTO orders VALUES (?,?,?,?,?,NULL)",
-                       (order, owner, product, quantity, total))
-            db.execute("INSERT INTO supplier_quotes VALUES (?,?,?,?)",
-                       (order, catalog_id, selected["cost"], now + 300))
+            if idempotency_key is not None:
+                existing = self._intent(db, owner, idempotency_key)
+                if existing is not None and (
+                        existing["catalog_id"] != catalog_id or existing["qty"] != quantity
+                        or not existing["sku"]):
+                    raise ValueError("Khóa yêu cầu đã dùng cho đơn hàng khác.")
+                if existing is not None:
+                    order = existing["order_id"]
+                    total = existing["total"]
+                    amount = existing["invoice_amount"]
+                    if amount is None:
+                        amount = (total + self.vnd_per_star - 1) // self.vnd_per_star
+            if existing is None:
+                total = self.pricing.resolve(
+                    selected["cost"], selected["sku"], selected["kind"], db
+                ) * quantity
+                amount = (total + self.vnd_per_star - 1) // self.vnd_per_star
+                link = db.execute(
+                    "SELECT product_id FROM supplier_product_links WHERE catalog_id=?", (catalog_id,)
+                ).fetchone()
+                if link:
+                    product = link["product_id"]
+                    db.execute("UPDATE products SET name=?,cost=?,stock=? WHERE id=?",
+                               (selected["name"], selected["cost"], selected["stock"], product))
+                else:
+                    product = db.execute(
+                        "INSERT INTO products(name,cost,stock) VALUES (?,?,?)",
+                        (selected["name"], selected["cost"], selected["stock"]),
+                    ).lastrowid
+                    db.execute("INSERT INTO supplier_product_links VALUES (?,?)", (catalog_id, product))
+                db.execute("INSERT INTO orders VALUES (?,?,?,?,?,NULL)",
+                           (order, owner, product, quantity, total))
+                db.execute("INSERT INTO supplier_quotes VALUES (?,?,?,?)",
+                           (order, catalog_id, selected["cost"], now + 300))
+                if idempotency_key is not None:
+                    db.execute(
+                        "INSERT INTO checkout_intents(owner,intent_key,product,qty,order_id) "
+                        "VALUES (?,?,?,?,?)", (owner, idempotency_key, product, quantity, order),
+                    )
         invoice = self.stars.invoice(owner, order, amount)
-        self.fulfillment.bind(owner, order, selected["sku"])
+        self.fulfillment.bind(owner, order, (existing["bound_sku"] or existing["sku"])
+                              if existing is not None else selected["sku"])
         return invoice
 
     def precheckout(self, owner, query):

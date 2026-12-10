@@ -4,6 +4,8 @@ from contextlib import closing
 from purchase import PurchaseNeedsReview
 from schema import migrate
 
+STALE_PURCHASE_SECONDS = 60
+
 
 class Fulfillment:
     def __init__(self, stars):
@@ -23,6 +25,9 @@ class Fulfillment:
                 supplier_order TEXT NOT NULL, status TEXT NOT NULL,
                 checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )""",
+        ), (
+            "ALTER TABLE supplier_jobs ADD COLUMN purchasing_at TEXT",
+            "UPDATE supplier_jobs SET purchasing_at=datetime('now','-61 seconds') WHERE state='PURCHASING'",
         )))
 
     def bind(self, owner, order, sku):
@@ -48,6 +53,17 @@ class Fulfillment:
     def process_one(self, buy):
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "UPDATE stars_jobs SET state='NEEDS_REVIEW' WHERE state='QUEUED' AND order_id IN "
+                "(SELECT order_id FROM supplier_jobs WHERE state='PURCHASING' "
+                "AND purchasing_at <= datetime('now',?))",
+                (f"-{STALE_PURCHASE_SECONDS} seconds",),
+            )
+            db.execute(
+                "UPDATE supplier_jobs SET state='NEEDS_REVIEW',purchasing_at=NULL "
+                "WHERE state='PURCHASING' AND purchasing_at <= datetime('now',?)",
+                (f"-{STALE_PURCHASE_SECONDS} seconds",),
+            )
             job = db.execute(
                 "SELECT s.order_id, s.sku, o.qty FROM supplier_jobs s "
                 "JOIN stars_jobs j ON j.order_id=s.order_id JOIN orders o ON o.id=s.order_id "
@@ -56,7 +72,10 @@ class Fulfillment:
             if job is None:
                 return None
             order = job["order_id"]
-            db.execute("UPDATE supplier_jobs SET state='PURCHASING' WHERE order_id=?", (order,))
+            db.execute(
+                "UPDATE supplier_jobs SET state='PURCHASING',purchasing_at=CURRENT_TIMESTAMP "
+                "WHERE order_id=? AND state='WAITING_PAYMENT'", (order,),
+            )
 
         code = None
         body = None
@@ -84,7 +103,7 @@ class Fulfillment:
                     body = None
             state = "READY" if body is not None else "NEEDS_REVIEW"
             db.execute(
-                "UPDATE supplier_jobs SET state=?, supplier_order=? WHERE order_id=?",
+                "UPDATE supplier_jobs SET state=?, supplier_order=?,purchasing_at=NULL WHERE order_id=?",
                 (state, code, order),
             )
             return state

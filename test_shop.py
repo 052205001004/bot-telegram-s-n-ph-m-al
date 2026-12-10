@@ -28,6 +28,18 @@ class ShopTests(unittest.TestCase):
         self.assertEqual(self.shop.catalog()[0]["stock"], 18)
         self.assertEqual(self.shop.orders(11), [])
 
+    def test_checkout_idempotency_reuses_owner_scoped_order_and_rejects_mismatch(self):
+        first = self.shop.checkout(7, 1, 2, idempotency_key="restock:message:product")
+        replay = self.shop.checkout(7, 1, 2, idempotency_key="restock:message:product")
+
+        self.assertEqual(replay, first)
+        self.assertEqual(len(self.shop.orders(7)), 1)
+        self.assertNotEqual(
+            self.shop.checkout(8, 1, 2, idempotency_key="restock:message:product")[0], first[0]
+        )
+        with self.assertRaisesRegex(ValueError, "đơn hàng khác"):
+            self.shop.checkout(7, 1, 1, idempotency_key="restock:message:product")
+
     def test_competing_orders(self):
         first, _ = self.shop.checkout(10, 1, 20)
         second, _ = self.shop.checkout(11, 1, 20)

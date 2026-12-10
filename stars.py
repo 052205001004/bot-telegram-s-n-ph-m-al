@@ -4,6 +4,7 @@ from secrets import token_bytes, token_urlsafe
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from bot_locale import tr
 from schema import migrate
 
 
@@ -84,6 +85,14 @@ class Stars:
                 "prices": [{"label": "Đơn hàng", "amount": amount}],
                 "start_parameter": "bwd-order",
             }
+
+    def invoice_existing(self, owner, order):
+        with closing(self.shop.connect()) as db:
+            row = db.execute(
+                "SELECT i.amount FROM stars_invoices i JOIN orders o ON o.id=i.order_id "
+                "WHERE i.order_id=? AND o.owner=?", (order, owner),
+            ).fetchone()
+        return self.invoice(owner, order, row["amount"]) if row else None
 
     def lookup(self, db, owner, data):
         if data.get("currency") != "XTR" or type(data.get("total_amount")) is not int:
@@ -212,7 +221,10 @@ class Stars:
             accepted = self.precheckout(query["from"]["id"], query)
             answer = {"pre_checkout_query_id": query["id"], "ok": accepted}
             if not accepted:
-                answer["error_message"] = "Đơn hàng không còn khả dụng."
+                locale = self.shop.languages.get(query["from"]["id"])
+                answer["error_message"] = tr(
+                    locale, "Đơn hàng không còn khả dụng.", "This order is no longer available."
+                )
             call("answerPreCheckoutQuery", **answer)
             return True
         message = update.get("message", {})

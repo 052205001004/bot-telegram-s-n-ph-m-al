@@ -60,6 +60,95 @@ class FulfillmentTests(unittest.TestCase):
         ))
         self.assertFalse(self.stars.deliver_one(Mock()))
 
+    def test_abandoned_purchasing_job_moves_to_review_without_purchase_retry(self):
+        from contextlib import closing
+
+        self.flow.bind(12, self.order, "sku")
+        self.assertTrue(self.stars.precheckout(12, self.event))
+        self.stars.paid(12, self.event)
+        with closing(self.shop.connect()) as db, db:
+            db.execute(
+                "UPDATE supplier_jobs SET state='PURCHASING',purchasing_at='2000-01-01 00:00:00' "
+                "WHERE order_id=?", (self.order,),
+            )
+
+        retry = Mock(side_effect=AssertionError("unknown purchase must not be replayed"))
+
+        self.assertIsNone(self.flow.process_one(retry))
+        retry.assert_not_called()
+        with closing(self.shop.connect()) as db:
+            states = db.execute(
+                "SELECT s.state AS supplier,j.state AS payment FROM supplier_jobs s "
+                "JOIN stars_jobs j ON j.order_id=s.order_id WHERE s.order_id=?", (self.order,),
+            ).fetchone()
+        self.assertEqual((states["supplier"], states["payment"]), ("NEEDS_REVIEW", "NEEDS_REVIEW"))
+
+    def test_recent_purchasing_job_is_not_treated_as_abandoned(self):
+        from contextlib import closing
+
+        self.flow.bind(12, self.order, "sku")
+        self.assertTrue(self.stars.precheckout(12, self.event))
+        self.stars.paid(12, self.event)
+        with closing(self.shop.connect()) as db, db:
+            db.execute(
+                "UPDATE supplier_jobs SET state='PURCHASING',purchasing_at=CURRENT_TIMESTAMP "
+                "WHERE order_id=?", (self.order,),
+            )
+
+        retry = Mock(side_effect=AssertionError("active purchase must not be replayed"))
+
+        self.assertIsNone(self.flow.process_one(retry))
+        retry.assert_not_called()
+        with closing(self.shop.connect()) as db:
+            state = db.execute(
+                "SELECT state FROM supplier_jobs WHERE order_id=?", (self.order,),
+            ).fetchone()[0]
+        self.assertEqual(state, "PURCHASING")
+
+    def test_migration_marks_legacy_purchasing_jobs_for_safe_review(self):
+        from contextlib import closing
+
+        self.flow.bind(12, self.order, "sku")
+        self.assertTrue(self.stars.precheckout(12, self.event))
+        self.stars.paid(12, self.event)
+        with closing(self.shop.connect()) as db, db:
+            db.execute("DROP TABLE supplier_observations")
+            db.execute("DROP TABLE supplier_jobs")
+            db.execute("DELETE FROM schema_versions WHERE component='fulfillment'")
+            db.execute("""
+                CREATE TABLE supplier_jobs (
+                    order_id TEXT PRIMARY KEY REFERENCES stars_invoices(order_id),
+                    sku TEXT NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'WAITING_PAYMENT'
+                        CHECK(state IN ('WAITING_PAYMENT','PURCHASING','READY','NEEDS_REVIEW')),
+                    supplier_order TEXT
+                )
+            """)
+            db.execute("""
+                CREATE TABLE supplier_observations (
+                    id INTEGER PRIMARY KEY, order_id TEXT NOT NULL REFERENCES supplier_jobs(order_id),
+                    supplier_order TEXT NOT NULL, status TEXT NOT NULL,
+                    checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            db.execute("INSERT INTO schema_versions VALUES ('fulfillment',2)")
+            db.execute(
+                "INSERT INTO supplier_jobs(order_id,sku,state) VALUES (?,?,'PURCHASING')",
+                (self.order, "sku"),
+            )
+
+        restarted = Fulfillment(Stars(self.shop, bytes(32)))
+        retry = Mock(side_effect=AssertionError("legacy unknown purchase must not be replayed"))
+
+        self.assertIsNone(restarted.process_one(retry))
+        retry.assert_not_called()
+        with closing(self.shop.connect()) as db:
+            states = db.execute(
+                "SELECT s.state AS supplier,j.state AS payment FROM supplier_jobs s "
+                "JOIN stars_jobs j ON j.order_id=s.order_id WHERE s.order_id=?", (self.order,),
+            ).fetchone()
+        self.assertEqual((states["supplier"], states["payment"]), ("NEEDS_REVIEW", "NEEDS_REVIEW"))
+
     def test_known_purchase_reconciliation_does_not_enqueue_delivery(self):
         from purchase import OrderObservation
 

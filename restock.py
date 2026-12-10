@@ -54,6 +54,9 @@ CREATE TABLE restock_callback_actions (
 );
 """
 
+STALE_WORK_SECONDS = 60
+LEGACY_CALLBACK_REVIEW = "legacy:needs-review"
+
 
 class Restock:
     def sql(self, statement):
@@ -63,13 +66,36 @@ class Restock:
         self.shop = shop
         self.checkout = getattr(self, "checkout", True)
         migrate(shop.path, self.sql("restock_schema"), (tuple(statements(self.sql(RESTOCK_SCHEMA))),))
-        migrate(shop.path, self.sql("restock_delivery"), (tuple(self.sql(stmt) for stmt in (
-            """ALTER TABLE restock_inbox ADD COLUMN send_state TEXT NOT NULL DEFAULT 'PENDING'
-               CHECK(send_state IN ('PENDING','SENDING','SENT','NEEDS_REVIEW','CANCELED'))""",
-            "CREATE INDEX restock_pending ON restock_inbox(send_state, event, owner)",
-        )),))
+        migrate(shop.path, self.sql("restock_delivery"), (
+            tuple(self.sql(stmt) for stmt in (
+                """ALTER TABLE restock_inbox ADD COLUMN send_state TEXT NOT NULL DEFAULT 'PENDING'
+                   CHECK(send_state IN ('PENDING','SENDING','SENT','NEEDS_REVIEW','CANCELED'))""",
+                "CREATE INDEX restock_pending ON restock_inbox(send_state, event, owner)",
+            )),
+            tuple(self.sql(stmt) for stmt in (
+                "ALTER TABLE restock_inbox ADD COLUMN sending_at TEXT",
+                "UPDATE restock_inbox SET sending_at=datetime('now','-61 seconds') WHERE send_state='SENDING'",
+            )),
+            tuple(statements(self.sql("""
+                CREATE TABLE restock_delivery_reviews (
+                    id INTEGER PRIMARY KEY,
+                    owner INTEGER NOT NULL,
+                    event INTEGER NOT NULL,
+                    decision TEXT NOT NULL CHECK(decision IN ('confirm-sent','retry')),
+                    evidence TEXT NOT NULL,
+                    actor INTEGER NOT NULL,
+                    reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX restock_reviews_recent ON restock_delivery_reviews(reviewed_at,id);
+            """))),
+        ))
         migrate(shop.path, self.sql("restock_callback_actions"),
-                (tuple(statements(self.sql(RESTOCK_CALLBACK_SCHEMA))),))
+                (tuple(statements(self.sql(RESTOCK_CALLBACK_SCHEMA))), (
+                    self.sql("ALTER TABLE restock_callback_actions ADD COLUMN processing_at TEXT"),
+                    self.sql("UPDATE restock_callback_actions SET state='FAILED',"
+                             "response='legacy:needs-review',processing_at=NULL "
+                             "WHERE state='PROCESSING'"),
+                )))
 
     def subscribe(self, owner: int, product: int) -> None:
         with closing(self.shop.connect()) as db, db:
@@ -92,6 +118,11 @@ class Restock:
     def deliver_one(self, send):
         with closing(self.shop.connect()) as db, db:
             db.execute(self.sql("BEGIN IMMEDIATE"))
+            db.execute(self.sql(
+                "UPDATE restock_inbox SET send_state='NEEDS_REVIEW',sending_at=NULL "
+                "WHERE send_state='SENDING' AND (sending_at IS NULL OR "
+                "sending_at <= datetime('now',?))"
+            ), (f"-{STALE_WORK_SECONDS} seconds",))
             job = db.execute(self.sql("""
                 SELECT e.*, i.owner FROM restock_inbox i JOIN restock_events e ON e.id=i.event
                 JOIN restock_subscriptions s ON s.owner=i.owner AND s.product=e.product
@@ -100,7 +131,8 @@ class Restock:
             """)).fetchone()
             if job is None:
                 return False
-            db.execute(self.sql("UPDATE restock_inbox SET send_state='SENDING' WHERE owner=? AND event=?"),
+            db.execute(self.sql("UPDATE restock_inbox SET send_state='SENDING',sending_at=CURRENT_TIMESTAMP "
+                                "WHERE owner=? AND event=? AND send_state='PENDING'"),
                        (job["owner"], job["id"]))
         try:
             locale = self.shop.languages.get(job["owner"])
@@ -116,29 +148,75 @@ class Restock:
         else:
             result = "SENT"
         with closing(self.shop.connect()) as db, db:
-            db.execute(self.sql("UPDATE restock_inbox SET send_state=? WHERE owner=? AND event=?"),
+            db.execute(self.sql("UPDATE restock_inbox SET send_state=?,sending_at=NULL "
+                                "WHERE owner=? AND event=? AND send_state='SENDING'"),
                        (result, job["owner"], job["id"]))
         return result == "SENT"
+
+    def review_delivery(self, owner, event, action, evidence, *, actor=0):
+        if (action not in ("confirm-sent", "retry") or not isinstance(evidence, str)
+                or not 1 <= len(evidence.strip()) <= 200):
+            raise ValueError("Cần kết quả đối soát và ghi chú từ 1 đến 200 ký tự.")
+        with closing(self.shop.connect()) as db, db:
+            db.execute(self.sql("BEGIN IMMEDIATE"))
+            row = db.execute(self.sql(
+                "SELECT send_state FROM restock_inbox WHERE owner=? AND event=?"
+            ), (owner, event)).fetchone()
+            if row is None or row["send_state"] != "NEEDS_REVIEW":
+                raise ValueError("Thông báo không ở trạng thái cần đối soát.")
+            if action == "retry" and db.execute(self.sql(
+                "SELECT 1 FROM restock_inbox i JOIN restock_events e ON e.id=i.event "
+                "JOIN restock_subscriptions s ON s.owner=i.owner AND s.product=e.product "
+                "WHERE i.owner=? AND i.event=?"
+            ), (owner, event)).fetchone() is None:
+                raise ValueError("Khách hàng hiện không đăng ký nhận thông báo này.")
+            state = "SENT" if action == "confirm-sent" else "PENDING"
+            updated = db.execute(self.sql(
+                "UPDATE restock_inbox SET send_state=?,sending_at=NULL,"
+                "read_at=CASE WHEN ?='PENDING' THEN NULL ELSE read_at END "
+                "WHERE owner=? AND event=? AND send_state='NEEDS_REVIEW'"
+            ), (state, state, owner, event))
+            if updated.rowcount != 1:
+                raise ValueError("Thông báo vừa được xử lý ở nơi khác.")
+            db.execute(self.sql(
+                "INSERT INTO restock_delivery_reviews(owner,event,decision,evidence,actor) "
+                "VALUES (?,?,?,?,?)"
+            ), (owner, event, action, evidence.strip(), actor))
+            return state
 
     def claim_callback(self, owner, message_id, product):
         with closing(self.shop.connect()) as db, db:
             db.execute(self.sql("BEGIN IMMEDIATE"))
             inserted = db.execute(self.sql("""
-                INSERT OR IGNORE INTO restock_callback_actions(owner,message_id,product,state)
-                VALUES (?, ?, ?, 'PROCESSING')
+                INSERT OR IGNORE INTO restock_callback_actions(owner,message_id,product,state,processing_at)
+                VALUES (?, ?, ?, 'PROCESSING',CURRENT_TIMESTAMP)
             """), (owner, message_id, product))
             row = db.execute(self.sql("""
-                SELECT state,response,invoice FROM restock_callback_actions
+                SELECT state,response,invoice,processing_at FROM restock_callback_actions
                 WHERE owner=? AND message_id=? AND product=?
             """), (owner, message_id, product)).fetchone()
-            return inserted.rowcount == 1, row
+            if inserted.rowcount == 1:
+                return True, row
+            if row["state"] == "PROCESSING":
+                recovered = db.execute(self.sql(
+                    "UPDATE restock_callback_actions SET processing_at=CURRENT_TIMESTAMP "
+                    "WHERE owner=? AND message_id=? AND product=? AND state='PROCESSING' "
+                    "AND (processing_at IS NULL OR processing_at <= datetime('now',?))"
+                ), (owner, message_id, product, f"-{STALE_WORK_SECONDS} seconds"))
+                if recovered.rowcount == 1:
+                    row = db.execute(self.sql("""
+                        SELECT state,response,invoice,processing_at FROM restock_callback_actions
+                        WHERE owner=? AND message_id=? AND product=?
+                    """), (owner, message_id, product)).fetchone()
+                    return True, row
+            return False, row
 
     def finish_callback(self, owner, message_id, product, state, *, response=None, invoice=None):
         if state not in ("CREATED", "FAILED"):
             raise ValueError("Invalid restock callback state.")
         with closing(self.shop.connect()) as db, db:
             return db.execute(self.sql("""
-                UPDATE restock_callback_actions SET state=?,response=?,invoice=?
+                UPDATE restock_callback_actions SET state=?,response=?,invoice=?,processing_at=NULL
                 WHERE owner=? AND message_id=? AND product=? AND state='PROCESSING'
             """), (state, response, invoice, owner, message_id, product)).rowcount == 1
 
@@ -240,6 +318,14 @@ def handle_restock_callback(query, restock, shop, sandbox, mode, call):
     if not claimed:
         if previous["invoice"]:
             call("sendInvoice", **customer_invoice(json.loads(previous["invoice"]), locale))
+        elif previous["response"] == LEGACY_CALLBACK_REVIEW:
+            call("sendMessage", chat_id=owner, text=tr(
+                locale,
+                "Nút mua cũ đã bị gián đoạn khi cập nhật. Kiểm tra /orders trước. "
+                "Nếu chưa có đơn, mở lại sản phẩm để thử lần nữa.",
+                "This old purchase button was interrupted during an update. Check /orders first. "
+                "If there is no order, reopen the product to try again.",
+            ))
         elif previous["response"]:
             call("sendMessage", chat_id=owner, text=previous["response"])
         else:
@@ -250,13 +336,17 @@ def handle_restock_callback(query, restock, shop, sandbox, mode, call):
         return True
 
     try:
+        intent_key = f"restock:{message_id}:{product}"
         if sandbox:
-            invoice = sandbox.create_invoice(owner, product, 1)
+            invoice = sandbox.create_invoice(owner, product, 1, idempotency_key=intent_key)
             restock.finish_callback(owner, message_id, product, "CREATED",
                                     invoice=json.dumps(invoice, ensure_ascii=False))
             call("sendInvoice", **customer_invoice(invoice, locale))
         else:
-            answer = mock_reply(shop, owner, ["/buy", str(product), "1"], mode, locale)
+            answer = mock_reply(
+                shop, owner, ["/buy", str(product), "1"], mode, locale,
+                idempotency_key=intent_key,
+            )
             restock.finish_callback(owner, message_id, product, "CREATED", response=answer)
             call("sendMessage", chat_id=owner, text=answer)
     except (ValueError, CatalogError) as error:

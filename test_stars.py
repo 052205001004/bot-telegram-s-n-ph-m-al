@@ -60,6 +60,16 @@ class StarsTests(unittest.TestCase):
         self.assertTrue(self.stars.handle_update(update, call))
         self.assertTrue(self.stars.prepare_delivery(self.order, "Mã thử"))
 
+    def test_precheckout_rejection_uses_customer_language(self):
+        sent = []
+        self.shop.languages.set(12, "en")
+        self.stars.handle_update({"pre_checkout_query": dict(
+            self.query, total_amount=99, **{"from": {"id": 12}}
+        )}, lambda method, **body: sent.append((method, body)))
+
+        self.assertEqual(sent[0][1]["ok"], False)
+        self.assertEqual(sent[0][1]["error_message"], "This order is no longer available.")
+
     def test_delivery_is_encrypted_and_wrong_key_cannot_send(self):
         from contextlib import closing
 

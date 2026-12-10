@@ -1,6 +1,7 @@
 """Opt-in Telegram checkout with a fresh CanBoSo catalog."""
 from time import time
 
+from bot_locale import tr
 from fulfillment import Fulfillment
 from refunds import Refunds
 from stars import Stars
@@ -10,6 +11,7 @@ from supplier_checkout import SupplierCheckout
 
 class LiveCommerce(StarsSandbox):
     def __init__(self, shop, catalog, fetch, buy, key, vnd_per_star, clock=time, admin_ids=()):
+        self.shop = shop
         self.stars = Stars(shop, key)
         self.fulfillment = Fulfillment(self.stars)
         self.refunds = Refunds(self.stars)
@@ -22,11 +24,15 @@ class LiveCommerce(StarsSandbox):
             shop, catalog, self.stars, self.fulfillment, vnd_per_star, clock
         )
 
-    def create_invoice(self, owner, product, quantity):
+    def create_invoice(self, owner, product, quantity, *, idempotency_key=None):
+        if idempotency_key is not None:
+            existing = self.checkout.resume_intent(owner, product, quantity, idempotency_key)
+            if existing is not None:
+                return existing
         fetched, _ = self.catalog.read()
         if fetched is None or not 0 <= self.clock() - fetched < 15:
             raise ValueError("Danh mục đang cập nhật. Hãy thử lại sau.")
-        return self.checkout.quote(owner, product, quantity)
+        return self.checkout.quote(owner, product, quantity, idempotency_key=idempotency_key)
 
     def refresh(self):
         started = self.clock()
@@ -42,7 +48,12 @@ class LiveCommerce(StarsSandbox):
         accepted = accepted and self.checkout.precheckout(query["from"]["id"], query)
         answer = {"pre_checkout_query_id": query["id"], "ok": accepted}
         if not accepted:
-            answer["error_message"] = "Danh mục đã thay đổi hoặc hết hạn. Hãy tạo lại hóa đơn."
+            locale = self.shop.languages.get(query["from"]["id"])
+            answer["error_message"] = tr(
+                locale,
+                "Danh mục đã thay đổi hoặc hết hạn. Hãy tạo lại hóa đơn.",
+                "The catalog changed or expired. Create a new invoice.",
+            )
         call("answerPreCheckoutQuery", **answer)
         return True
 
