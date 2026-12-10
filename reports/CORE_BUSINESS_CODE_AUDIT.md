@@ -79,7 +79,7 @@ See [`reports/v9/REFERENCE_COMMERCE.md`](v9/REFERENCE_COMMERCE.md) and [`reports
 | Full source regression | `.venv\Scripts\python.exe -m unittest discover`: **373/373 passed** in 78.436 s on the final source version. |
 | Static checks | `compileall`, `git diff --check`, and `docker compose config --quiet` passed. Docker Engine was not started or modified. |
 | Independent accounting review | No blocker. Product aggregation uses stable supplier SKU plus product name; report separates quoted VND spread from XTR proceeds. |
-| Commit / fetched remote SHA | Pending final source checkpoint and docs push. |
+| Source commit / fetched remote SHA | `4aee56b233f8f5a914b1c5afecd583d14b264753`, pushed to `origin/main`; fetched `HEAD` and `origin/main` are identical. |
 | Public API contract test | Not performed; interactive Swagger version/fields could not be read and no authenticated key was available. |
 | Live HitMeow/CanBoSo verification | Not performed. |
 | Commit / fetched remote SHA | Pending final verification and push. |
