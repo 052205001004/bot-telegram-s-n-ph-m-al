@@ -197,6 +197,40 @@ def audit_sections(db, tables):
     return "".join(sections)
 
 
+def gross_contribution_section(db, tables):
+    if "order_cost_snapshots" not in tables:
+        return ""
+    paid = []
+    if "mock_payments" in tables:
+        paid.append("EXISTS (SELECT 1 FROM mock_payments mp WHERE mp.order_id=o.id)")
+    if "stars_invoices" in tables:
+        refund_filter = (
+            "AND NOT EXISTS (SELECT 1 FROM stars_refunds r "
+            "WHERE r.order_id=i.order_id AND r.state='REFUNDED')"
+            if "stars_refunds" in tables else ""
+        )
+        paid.append(
+            "EXISTS (SELECT 1 FROM stars_invoices i WHERE i.order_id=o.id "
+            "AND i.charge_id IS NOT NULL " + refund_filter + ")"
+        )
+    if not paid:
+        return ""
+    row = db.execute("""
+        SELECT COUNT(*) AS paid_orders,COUNT(c.order_id) AS captured_orders,
+               COALESCE(SUM(CASE WHEN c.order_id IS NOT NULL THEN o.total END),0) AS revenue,
+               COALESCE(SUM(c.total_cost),0) AS cost,
+               COALESCE(SUM(CASE WHEN c.order_id IS NOT NULL THEN o.total-c.total_cost END),0) AS contribution
+        FROM orders o LEFT JOIN order_cost_snapshots c ON c.order_id=o.id
+        WHERE (""" + " OR ".join(paid) + ")").fetchone()
+    return report_table(
+        "Biên gộp ước tính từ đơn đã thanh toán (VND, chưa trừ phí)",
+        ("Có giá vốn / đơn đã trả", "Doanh thu đơn có ảnh chụp", "Giá vốn đã chụp", "Biên gộp ước tính"),
+        [(f"{row['captured_orders']} / {row['paid_orders']}", f"{row['revenue']:,}",
+          f"{row['cost']:,}", f"{row['contribution']:,}")],
+        "Chưa có đơn đã thanh toán.",
+    )
+
+
 def operations(shop, mode):
     with closing(shop.connect()) as db:
         db.execute("BEGIN")
@@ -249,6 +283,7 @@ def operations(shop, mode):
             sections.append(report_table("Tác vụ cần đối soát hoặc đang xử lý (tối đa 50)",
                                          ("Mã đơn BWD", "Công đoạn", "Trạng thái"), jobs,
                                          "Không có tác vụ cần đối soát hoặc đang xử lý."))
+        sections.append(gross_contribution_section(db, tables))
         sections.append(audit_sections(db, tables))
     return admin_page("Vận hành", f'<p>Chế độ {escape(mode)}</p>' + "".join(sections))
 

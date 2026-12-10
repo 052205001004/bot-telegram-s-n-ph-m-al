@@ -16,6 +16,26 @@ from shop import Shop
 
 
 class AdminTests(unittest.TestCase):
+    def test_operations_reports_only_paid_orders_with_immutable_cost_basis(self):
+        from admin_web import operations
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "margin.sqlite")
+            shop.seed()
+            CustomerCare(shop)
+            cost = shop.catalog()[0]["cost"]
+            order, total = shop.checkout(17, 1, 2)
+            shop.pay_mock(17, order)
+            html = operations(shop, "MOCK")
+            self.assertIn("Biên gộp ước tính từ đơn đã thanh toán", html)
+            self.assertIn(f"<td>1 / 1</td><td>{total:,}</td><td>{cost * 2:,}</td>"
+                          f"<td>{total - cost * 2:,}</td>", html)
+
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE products SET cost=cost+50000 WHERE id=1")
+            html = operations(shop, "MOCK")
+            self.assertIn(f"<td>1 / 1</td><td>{total:,}</td><td>{cost * 2:,}</td>", html)
+
     def test_operations_shows_safe_audit_records_without_freeform_private_values(self):
         from admin_web import operations
         from fulfillment import Fulfillment

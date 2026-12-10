@@ -8,6 +8,7 @@ from uuid import uuid4
 from schema import migrate, statements
 from bot_locale import CustomerLanguages, tr
 from order_export import history_footer, order_detail
+from order_costs import OrderCostSnapshots
 from pricing import Pricing
 
 
@@ -39,6 +40,7 @@ class Shop:
             """)),))
         self.pricing = Pricing(self)
         self.languages = CustomerLanguages(self)
+        self.order_costs = OrderCostSnapshots(self)
 
     def mock_price(self, item, db=None):
         return self.pricing.resolve(item["cost"], f"mock:{item['id']}", None, db)
