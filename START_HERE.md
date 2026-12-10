@@ -33,3 +33,5 @@ Sau khi có cấu hình live hợp lệ, `python review_purchase.py <mã đơn B
 Khai báo ADMIN_IDS với các ID số cách nhau bằng dấu phẩy rồi dùng /admin trong chat riêng. Có xem danh sách yêu cầu, đóng ticket và xem danh mục. Trong MOCK, /admin_stock cập nhật kho mẫu và ghi nhật ký.
 
 Quy tắc giá CanBoSo: admin dùng `/admin_markup shop * 1300`, `/admin_markup kind account 1500` hoặc `/admin_markup sku <SKU> 1700`. 100 điểm cơ bản bằng 1%. Quy tắc SKU ưu tiên hơn nhóm loại hàng rồi mới đến toàn shop. Catalog áp dụng cùng công thức với báo giá và hóa đơn cũ bị từ chối nếu giá thay đổi.
+
+Dashboard local có biểu mẫu Quy tắc giá dùng cùng dữ liệu với bot. Với sản phẩm thử nghiệm ID 1, chọn SKU và nhập `mock:1`. Quy tắc áp dụng cho đơn mới, giá đã lưu ở đơn cũ vẫn giữ nguyên.

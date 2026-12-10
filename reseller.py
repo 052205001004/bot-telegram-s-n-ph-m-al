@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from shop import Shop, price
+from shop import Shop
 
 
 class ApiError(Exception):
@@ -88,7 +88,7 @@ class Resellers:
 
     def products(self, limit=100, offset=0):
         return [
-            {"id": row["id"], "name": row["name"], "stock": row["stock"], "price_vnd": price(row["cost"])}
+            {"id": row["id"], "name": row["name"], "stock": row["stock"], "price_vnd": self.shop.mock_price(row)}
             for row in self.shop.catalog()[offset:offset + limit]
         ]
 
@@ -98,7 +98,7 @@ class Resellers:
         if row is None:
             raise ApiError(404, "Không tìm thấy sản phẩm.")
         return {"id": row["id"], "name": row["name"], "stock": row["stock"],
-                "price_vnd": price(row["cost"])}
+                "price_vnd": self.shop.mock_price(row)}
 
     def checkout(self, key_id, request_key, product, qty):
         if not 8 <= len(request_key) <= 128:
@@ -118,7 +118,7 @@ class Resellers:
             item = db.execute("SELECT * FROM products WHERE id=?", (product,)).fetchone()
             if not item or item["stock"] < qty:
                 raise ApiError(409, "Sản phẩm không đủ hàng.")
-            order, total = uuid4().hex, qty * price(item["cost"])
+            order, total = uuid4().hex, qty * self.shop.mock_price(item, db)
             db.execute(
                 "INSERT INTO orders(id, owner, product, qty, total, delivery) VALUES (?, ?, ?, ?, ?, NULL)",
                 (order, -key_id, product, qty, total)

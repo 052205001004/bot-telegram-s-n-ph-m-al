@@ -48,6 +48,16 @@ class AdminTests(unittest.TestCase):
                             self.assertEqual(response.status, status)
                             response.read()
                         self.assertEqual(care.list(9)[0]["status"], "CLOSED")
+                        for token, status in (("wrong", 403), (csrf, 303)):
+                            conn.request("POST", "/pricing",
+                                         urlencode({"scope": "sku", "target": "mock:1",
+                                                    "points": 2500, "csrf": token}), headers=auth)
+                            response = conn.getresponse()
+                            self.assertEqual(response.status, status)
+                            response.read()
+                        _, updated = shop.checkout(9, 1, 1)
+                        self.assertEqual(updated, 199000)
+                        self.assertEqual(shop.orders(9)[1]["total"], 180000)
                     finally:
                         conn.close()
                 finally:

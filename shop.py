@@ -6,6 +6,7 @@ from math import ceil
 from uuid import uuid4
 
 from schema import migrate
+from pricing import Pricing
 
 
 def price(cost: int) -> int:
@@ -34,6 +35,10 @@ class Shop:
                     confirmed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
             """.split(";") if statement.strip()),))
+        self.pricing = Pricing(self)
+
+    def mock_price(self, item, db=None):
+        return self.pricing.resolve(item["cost"], f"mock:{item['id']}", None, db)
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -60,7 +65,7 @@ class Shop:
             if item is None or item["stock"] < qty:
                 raise ValueError("Sản phẩm không đủ hàng.")
             order = uuid4().hex
-            amount = qty * price(item["cost"])
+            amount = qty * self.mock_price(item, db)
             db.execute(
                 "INSERT INTO orders VALUES (?, ?, ?, ?, ?, NULL)",
                 (order, owner, product, qty, amount)
@@ -284,7 +289,7 @@ def mock_reply(shop, owner, args, mode):
     match args:
         case ["/catalog"] | ["Danh", "mục"]:
             answer = "\n".join(
-                f'{p["id"]}. {p["name"]} · {price(p["cost"]):,} đ · còn {p["stock"]}'
+                f'{p["id"]}. {p["name"]} · {shop.mock_price(p):,} đ · còn {p["stock"]}'
                 for p in shop.catalog()
             ) + "\nĐặt thử bằng /buy <mã> <số lượng>"
         case ["/buy", product, qty]:

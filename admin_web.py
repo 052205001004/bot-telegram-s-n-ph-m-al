@@ -36,6 +36,13 @@ def dashboard(shop, csrf):
                 "SELECT COALESCE(SUM(amount),0) FROM mock_payments"
             ).fetchone()[0]),
         ]
+        rules = db.execute(
+            "SELECT scope, target, basis_points FROM pricing_rules ORDER BY scope,target LIMIT 50"
+        ).fetchall()
+    prices = "".join(
+        f"<li>{escape(r['scope'])} · {escape(r['target'])} · {r['basis_points']} điểm cơ bản</li>"
+        for r in rules
+    )
     cards = "".join(f"<div><b>{value:,}</b><br>{label}</div>" for label, value in stats)
     rows = []
     for row in ticket_rows(shop):
@@ -63,6 +70,14 @@ b{{font-size:1.5rem}} table{{width:100%;border-collapse:collapse}}
 td,th{{text-align:left;padding:10px;border-bottom:1px solid #44516b;overflow-wrap:anywhere}}
 button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}}
 </style><main><h1>BWD Auto Shop · Quản trị</h1><section>{cards}</section>
+<h2>Quy tắc giá</h2>
+<form method="post" action="/pricing">
+<input type="hidden" name="csrf" value="{csrf}">
+<label>Phạm vi <select name="scope"><option value="shop">Toàn shop</option>
+<option value="kind">Loại hàng</option><option value="sku">SKU</option></select></label>
+<label>Mục <input name="target" value="*" maxlength="128" required></label>
+<label>Điểm cơ bản <input name="points" type="number" min="0" max="100000" value="1300" required></label>
+<button>Lưu quy tắc</button></form><ul>{prices}</ul>
 <h2>Yêu cầu mới nhất</h2><table><thead><tr><th>Mã</th><th>Loại</th><th>Nội dung</th>
 <th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
 </main></html>"""
@@ -107,27 +122,37 @@ def handler_for(shop, password):
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path != "/tickets/close":
+            if self.path not in ("/tickets/close", "/pricing"):
                 self.respond(404)
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 1024:
                     raise ValueError
-                form = parse_qs(self.rfile.read(size).decode(), max_num_fields=2)
+                form = parse_qs(self.rfile.read(size).decode(), max_num_fields=4)
                 token, = form["csrf"]
-                identifier, = form["id"]
-                ticket_id = int(identifier)
-                if not 0 < ticket_id < 2**63:
-                    raise ValueError
             except (KeyError, ValueError):
                 self.respond(400)
                 return
             if not hmac.compare_digest(token.encode(), csrf.encode()):
                 self.respond(403)
                 return
-            if not close_ticket(shop, ticket_id):
-                self.respond(404)
+            try:
+                if self.path == "/pricing":
+                    scope, = form["scope"]
+                    target, = form["target"]
+                    points, = form["points"]
+                    shop.pricing.set_rule(0, scope, target, int(points))
+                else:
+                    identifier, = form["id"]
+                    ticket_id = int(identifier)
+                    if not 0 < ticket_id < 2**63:
+                        raise ValueError
+                    if not close_ticket(shop, ticket_id):
+                        self.respond(404)
+                        return
+            except (KeyError, ValueError):
+                self.respond(400)
                 return
             self.respond(303, headers=(("Location", "/"),))
 

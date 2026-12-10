@@ -65,3 +65,5 @@
 - Telegram Admin có allowlist theo ID, quản lý ticket, kho mock và nhật ký thao tác. Đơn Stars đã gửi và chưa hoàn tiền đủ điều kiện mở bảo hành. Chưa có quản lý giá và chưa bật live.
 
 - Quản lý giá CanBoSo qua Telegram admin theo toàn shop, loại hàng của nhà cung cấp hoặc SKU. Có nhật ký, ưu tiên SKU và so lại giá khi pre-checkout. Chưa có giá mặc định tùy biến cho hàng mock hay quản lý quy tắc qua web.
+
+- Web admin có xem/lưu quy tắc giá, bảo vệ bằng đăng nhập và CSRF. Shop mock và API đại lý áp dụng giá mới cho đơn mới.

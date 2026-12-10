@@ -3,7 +3,7 @@ from contextlib import closing
 
 from schema import migrate
 from pricing import Pricing
-from shop import price
+
 
 
 class TelegramAdmin:
@@ -44,7 +44,7 @@ class TelegramAdmin:
                 if not self.mock:
                     return "Danh mục CanBoSo được đồng bộ từ nhà cung cấp."
                 return "\n".join(
-                    f"#{p['id']} · {p['name'][:100]} · {price(p['cost']):,} đ · tồn {p['stock']}"
+                    f"#{p['id']} · {p['name'][:100]} · {self.shop.mock_price(p):,} đ · tồn {p['stock']}"
                     for p in self.shop.catalog()[:15]
                 ) or "Chưa có sản phẩm."
             case ["/admin_markup", scope, target, points]:
