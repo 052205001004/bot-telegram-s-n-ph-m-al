@@ -52,6 +52,20 @@ class SupplierBalanceAlertTests(unittest.TestCase):
         self.assertEqual(send.call_count, 2)
         self.assertEqual(self.states(), ["RECOVERED", "SENT"])
 
+    def test_changed_owner_gets_alert_while_balance_remains_low(self):
+        send = Mock()
+        self.balance.record_manual(900, "VND", 99, "low fixture")
+        self.assertTrue(self.alert.deliver_one(send))
+        new_owner_alert = SupplierBalanceAlert(self.shop, self.balance, 100)
+
+        self.assertTrue(new_owner_alert.deliver_one(send))
+        self.assertFalse(new_owner_alert.deliver_one(send))
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual([call.kwargs["chat_id"] for call in send.call_args_list], [99, 100])
+        with closing(self.shop.connect()) as db:
+            rows = db.execute("SELECT owner_id,state FROM supplier_balance_alert_episodes ORDER BY id").fetchall()
+        self.assertEqual([tuple(row) for row in rows], [(99, "SENT"), (100, "SENT")])
+
     def test_ambiguous_send_is_marked_uncertain_and_not_retried(self):
         self.balance.record_manual(900, "VND", 99, "low fixture")
         send = Mock(side_effect=OSError("ambiguous transport failure"))

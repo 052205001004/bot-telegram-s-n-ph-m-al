@@ -42,11 +42,15 @@ class SupplierBalanceAlert:
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             active = db.execute("SELECT id,state FROM supplier_balance_alert_episodes "
-                                "WHERE state IN ('SENDING','SENT','UNCERTAIN') ORDER BY id DESC LIMIT 1").fetchone()
+                                "WHERE owner_id=? AND currency=? "
+                                "AND state IN ('SENDING','SENT','UNCERTAIN') ORDER BY id DESC LIMIT 1",
+                                (self.owner_id, threshold["currency"])).fetchone()
             if not assessment.low:
                 if active is not None:
                     db.execute("UPDATE supplier_balance_alert_episodes SET state='RECOVERED', "
-                               "finished_at=CURRENT_TIMESTAMP WHERE state IN ('SENDING','SENT','UNCERTAIN')")
+                               "finished_at=CURRENT_TIMESTAMP WHERE owner_id=? AND currency=? "
+                               "AND state IN ('SENDING','SENT','UNCERTAIN')",
+                               (self.owner_id, threshold["currency"]))
                 return False
             if active is not None:
                 if active["state"] == "SENDING":
