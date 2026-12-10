@@ -1344,6 +1344,23 @@ ADMIN_EN = {
     "Giá vốn đã chụp": "Captured cost", "BWD category (chỉ dùng khi phạm vi là nhóm)": "BWD category (only for category scope)",
     "Trang ": "Page ", " hồ sơ": " records", " sự kiện": " events",
     "BWD Auto Shop · ": "BWD Auto Shop · ",
+    "Chưa ghi nhận": "Not recorded", "Khoản tài chính riêng, chưa quy đổi": "Separate financial items, unconverted",
+    "Hoàn Stars": "Stars refunds", "Chi phí nhà cung cấp nhập thủ công": "Manually recorded supplier costs",
+    "Lợi nhuận ròng": "Net profit", "Biên gộp cùng đơn": "Same-order gross margin",
+    "Biên gộp theo ngày UTC và tiền tệ": "Gross margin by UTC day and currency",
+    "Biên gộp theo tháng UTC và tiền tệ": "Gross margin by UTC month and currency",
+    "Biên gộp theo sản phẩm và tiền tệ": "Gross margin by product and currency",
+    "Doanh thu, giá vốn và biên gộp từng đơn": "Revenue, supplier cost and gross margin by order",
+    "Phí ghi nhận": "Recorded fees", "Bảo hành ghi nhận": "Recorded warranty costs",
+    "Phí thanh toán đã ghi nhận": "Recorded payment fees",
+    "Chi phí bảo hành đã ghi nhận": "Recorded warranty costs",
+    "Ghi khoản chi có bằng chứng": "Record evidence-backed expense",
+    "Nhập số tiền dương; sổ ghi thành khoản chi âm. Chỉ ghi sau khi có hóa đơn hoặc bằng chứng đối chiếu.":
+        "Enter a positive amount; the ledger records a negative expense. Use an invoice or reconciliation evidence.",
+    "Loại khoản chi ": "Expense type ", "Chi phí nhập nhà cung cấp": "Supplier purchase cost",
+    "Phí thanh toán": "Payment fee", "Chi phí bảo hành": "Warranty expense",
+    "Giá vốn ước tính trong danh mục không dùng làm chi phí thực tế. Biên gộp chỉ hiện khi từng đơn có doanh thu và giá vốn API cùng tiền tệ. Doanh thu XTR không được quy đổi sang VND hoặc USD. Lợi nhuận ròng không khả dụng khi phí thanh toán và chi phí bảo hành chưa đầy đủ.":
+        "Catalog estimates are not actual costs. Gross margin appears only when each order has revenue and API cost in the same currency. XTR revenue is not converted to VND or USD. Net profit is unavailable while payment fees and warranty costs are incomplete.",
 }
 
 

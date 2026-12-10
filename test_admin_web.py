@@ -91,6 +91,10 @@ class AdminTests(unittest.TestCase):
                 self.assertIn("Payments", html)
                 self.assertIn("Payment records (charge IDs hidden)", html)
                 self.assertIn("Search order/product", html)
+                self.assertIn("Record evidence-backed expense", html)
+                self.assertIn("Expense type", html)
+                self.assertIn("Payment fee", html)
+                self.assertIn("Warranty expense", html)
                 self.assertNotIn("Thanh toán", html)
 
     def test_warranty_attachment_upload_download_and_audit_are_admin_scoped(self):
