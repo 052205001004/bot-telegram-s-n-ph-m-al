@@ -7,7 +7,7 @@ from catalog_ui import render_category_page
 from schema import migrate
 from pricing import Pricing
 from product_categories import ProductCategories
-from supplier import CatalogError, render_catalog
+from supplier import CatalogError, automatic_purchase_supported, render_catalog
 from supplier_health import SupplierHealth
 
 
@@ -33,7 +33,10 @@ class CatalogSnapshot:
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                 fetched_at REAL NOT NULL
             )""",
-        ),))
+        ), (
+            "ALTER TABLE canboso_products ADD COLUMN promotions_json TEXT NOT NULL DEFAULT 'null'",
+            "ALTER TABLE canboso_products ADD COLUMN purchase_requirements_json TEXT NOT NULL DEFAULT 'null'",
+        )))
 
     def store(self, products, fetched_at):
         with closing(self.shop.connect()) as db, db:
@@ -43,11 +46,16 @@ class CatalogSnapshot:
                 return
             db.execute("UPDATE canboso_products SET active=0")
             db.executemany("""
-                INSERT INTO canboso_products(sku, name, cost, stock, kind, active)
-                VALUES (?, ?, ?, ?, ?, 1)
+                INSERT INTO canboso_products(
+                    sku, name, cost, stock, kind, active, promotions_json,
+                    purchase_requirements_json
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
                 ON CONFLICT(sku) DO UPDATE SET name=excluded.name, cost=excluded.cost,
-                    stock=excluded.stock, kind=excluded.kind, active=1
-            """, ((p.sku, p.name, p.cost, p.stock, p.kind) for p in products))
+                    stock=excluded.stock, kind=excluded.kind, active=1,
+                    promotions_json=excluded.promotions_json,
+                    purchase_requirements_json=excluded.purchase_requirements_json
+            """, ((p.sku, p.name, p.cost, p.stock, p.kind,
+                   p.promotions_json, p.purchase_requirements_json) for p in products))
             db.execute("""
                 INSERT INTO canboso_snapshot VALUES (1, ?)
                 ON CONFLICT(singleton) DO UPDATE SET fetched_at=excluded.fetched_at
@@ -73,14 +81,16 @@ class CatalogSnapshot:
             row = db.execute("SELECT fetched_at FROM canboso_snapshot").fetchone()
             if category_id is None:
                 items = db.execute("""
-                    SELECT p.id,p.sku,p.name,p.cost,p.stock,p.kind,a.category_id
+                    SELECT p.id,p.sku,p.name,p.cost,p.stock,p.kind,p.promotions_json,
+                           p.purchase_requirements_json,a.category_id
                     FROM canboso_products p LEFT JOIN product_category_assignments a
                       ON a.catalog='CANBOSO' AND a.product_key=p.sku
                     WHERE p.active=1 ORDER BY p.id
                 """).fetchall()
             else:
                 items = db.execute("""
-                    SELECT p.id,p.sku,p.name,p.cost,p.stock,p.kind,a.category_id
+                    SELECT p.id,p.sku,p.name,p.cost,p.stock,p.kind,p.promotions_json,
+                           p.purchase_requirements_json,a.category_id
                     FROM canboso_products p JOIN product_category_assignments a
                       ON a.catalog='CANBOSO' AND a.product_key=p.sku
                     WHERE p.active=1 AND a.category_id=? ORDER BY p.id
@@ -116,6 +126,10 @@ class CatalogSnapshot:
                 product["cost"], product["product_key"], product["kind"],
                 category_id=product["category_id"],
             )
+            product["automatic_purchase_supported"] = automatic_purchase_supported(
+                product["kind"], product["promotions_json"],
+                product["purchase_requirements_json"],
+            )
             products.append(product)
         answer = render_category_page(
             category, products, page, result["pages"],
@@ -146,7 +160,10 @@ class CatalogSnapshot:
         products = [(f"{row['id']}. {row['name']}" ,
                      self.pricing.resolve(
                          row["cost"], row["sku"], row["kind"], category_id=row["category_id"]
-                     ), row["stock"])
+                     ), row["stock"], automatic_purchase_supported(
+                         row["kind"], row["promotions_json"],
+                         row["purchase_requirements_json"],
+                     ))
                     for row in items if kind is None or row["kind"] == kind]
         action = None
         if checkout and not stale:

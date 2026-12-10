@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -30,6 +31,58 @@ class SnapshotTests(unittest.TestCase):
         restarted.store([updated], 21)
         row = restarted.read()[1][0]
         self.assertEqual((row["id"], row["cost"], row["stock"]), (first, 200000, 3))
+
+    def test_catalog_metadata_roundtrips(self):
+        product = SupplierProduct(
+            "sku-meta", "Metadata item", 1000, 2, "account",
+            '[{"type":"discount"}]', '{"customerEmail":true}',
+        )
+        self.snapshot.store([product], 10)
+        row = self.snapshot.read()[1][0]
+        self.assertEqual(row["promotions_json"], '[{"type":"discount"}]')
+        self.assertEqual(row["purchase_requirements_json"], '{"customerEmail":true}')
+
+    def test_customer_catalog_marks_non_automatic_supplier_items_in_vi_en(self):
+        product = SupplierProduct(
+            "sku-manual", "Needs email", 1000, 2, "account", "[]", '{"customerEmail":true}',
+        )
+        self.snapshot.store([product], 100)
+        vietnamese = self.snapshot.show(None, price, 1, "", clock=lambda: 101)
+        english = self.snapshot.show(None, price, 1, "", clock=lambda: 101, locale="en")
+        self.assertIn("Chưa hỗ trợ mua tự động", vietnamese)
+        self.assertIn("Automatic checkout unavailable", english)
+
+    def test_category_catalog_marks_non_automatic_supplier_items(self):
+        category = self.shop.categories.create("Manual checks")
+        self.shop.categories.assign("CANBOSO", "sku-manual", category)
+        self.snapshot.store([SupplierProduct(
+            "sku-manual", "Needs email", 1000, 2, "account", "[]", '{"customerEmail":true}',
+        )], 100)
+        vietnamese, _ = self.snapshot.category_products_page(category, clock=lambda: 101)
+        english, _ = self.snapshot.category_products_page(category, clock=lambda: 101, locale="en")
+        self.assertIn("Chưa hỗ trợ mua tự động", vietnamese)
+        self.assertIn("Automatic checkout unavailable", english)
+
+    def test_upgrade_from_existing_catalog_v1_preserves_products(self):
+        shop = Shop(self.shop.path.parent / "legacy.sqlite")
+        with closing(shop.connect()) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS schema_versions (component TEXT PRIMARY KEY, version INTEGER NOT NULL)")
+            db.execute("INSERT OR REPLACE INTO schema_versions VALUES ('canboso_catalog', 1)")
+            db.execute("""CREATE TABLE canboso_products (
+                id INTEGER PRIMARY KEY, sku TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                cost INTEGER NOT NULL, stock INTEGER, kind TEXT,
+                active INTEGER NOT NULL CHECK(active IN (0,1)))""")
+            db.execute("""CREATE TABLE canboso_snapshot (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), fetched_at REAL NOT NULL)""")
+            db.execute("INSERT INTO canboso_products VALUES (1,'legacy','Legacy item',100,2,'account',1)")
+            db.execute("INSERT INTO canboso_snapshot VALUES (1, 10)")
+
+        migrated = CatalogSnapshot(shop)
+        _, rows = migrated.read()
+        self.assertEqual((rows[0]["sku"], rows[0]["cost"], rows[0]["stock"]),
+                         ("legacy", 100, 2))
+        self.assertEqual(rows[0]["promotions_json"], "null")
+        self.assertEqual(rows[0]["purchase_requirements_json"], "null")
 
     def test_read_rejects_category_ids_outside_signed_sqlite_range(self):
         for category_id in (0, -1, 2**63, True):

@@ -1,13 +1,12 @@
 # Bàn giao phiên BWD Auto Shop
 
-## V9.4 — complete checkpoint
+## V9.4 — active priority continuation
 
-- Local `main` includes the V9.4 source stack: fresh balance validation at quote/pre-checkout, manual/API balance observation and low threshold, durable owner-only low-balance alert, audited resume only for balance-held orders, pending/completed supplier charge reconciliation, exact 13% default markup, and same-currency per-order/day/month/product gross reporting.
-- Public API contract: the HitMeow screenshot points to CanBoSo Swagger; public Buyer API 2.3.0 documents products, balance, orders, and purchase. Account/key wallet linkage remains unknown. No authenticated supplier request was executed.
-- Focused review passed through `cd6740a6806b2d031102f3e2b26e99d3708d588c`; legacy price/balance test fixtures were corrected in `ee4e32a`. The full offline regression passed **354/354 in 133.671 s**; `py_compile`, `git diff --check`, and `docker compose config --quiet` passed. Final push and exact remote comparison are pending.
-- Not live-ready: catalog/purchase automation is currently VND account products; promotions/requirements/USD/slot/upgrade flows remain unsupported. XTR/VND gross, payment fees, warranty costs and net profit remain unavailable without evidence. See `reports/v9/CORE_RESELLER_WORKFLOW_READY.md`.
-- Source commits `d5e6d66`, `fa718bd`, `786f411`, `f80279f`, test compatibility `ee4e32a`, and documentation checkpoints were pushed. Final fetched `origin/main` equals `e46cc9a7d42118342a667d70218058f25222d587`.
-- V9.4 exit predicate is met for source/mock and public-contract scope. Live blockers remain explicit in the acceptance report: account/key wallet linkage, authenticated supplier behavior, unsupported purchase variants, fees/warranty cost and net profit. Preserve `work/`, config and credentials. No real payment/purchase, credential changes, Bot creation, Docker Engine changes, live Telegram message or deployment.
+- Base: local `main` and fetched `origin/main` matched at `f71bbb51327d4d76089a21a84f9c02944e90a30e`; earlier V9.4 source and documents remain intact.
+- Priority: P0 HitMeow contract/catalog/stock/pricing/payment/purchase/delivery/balance/profit and owner support/refunds; P1 Telegram/Admin/warranty/order history/restock/XLSX/VI-EN; P2 multi-supplier, PostgreSQL/Redis, internal inventory and downstream reseller API. The V9.1 denominator is unchanged.
+- Current P0 source slice retains bounded supplier promotions and purchase requirements, rejects missing required fields, blocks unsupported quote/replay/pre-checkout, and revalidates the paid order against current catalog before supplier purchase. If changed, it enters owner review without calling the supplier.
+- Primary focused suites passed **38/38**; reviewer-expanded supplier/catalog/checkout/fulfillment tests passed **47/47**; P1 catalog UI focused suites passed **63/63**. Final full regression passed **365/365 in 67.788 s**; final independent review passed **79/79**; `py_compile`, `git diff --check`, and `docker compose config --quiet` passed. The Architect review also passed for mock/source scope. Docs checkpoint, push and remote comparison remain.
+- Public Buyer API 2.3.0 evidence and live blockers remain in `reports/v9/CORE_RESELLER_WORKFLOW_READY.md`. Wallet/key linkage, authenticated supplier behavior, unsupported product variants, gateway fees and warranty costs remain unverified/unavailable. The worker checks the latest local snapshot just before the supplier call, but local BWD cannot lock the supplier's remote catalog; an immediate remote change is not atomically preventable. Preserve `work/`, config and credentials; no live transaction or deployment.
 
 ## V9.2 — complete
 

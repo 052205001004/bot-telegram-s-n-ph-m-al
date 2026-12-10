@@ -81,7 +81,9 @@ def render_category_page(category, items, page, pages, *, checkout, locale="vi")
     currency = tr(locale, "đ", "VND")
     for item in items:
         stock = unknown if item["stock"] is None else str(item["stock"])
-        lines.append(f"#{item['id']} · {item['name'][:160]} · {item['price']:,} {currency} · {stock_label} {stock}")
+        support_text = (f" · {tr(locale, 'Chưa hỗ trợ mua tự động', 'Automatic checkout unavailable')}"
+                        if not item.get("automatic_purchase_supported", True) else "")
+        lines.append(f"#{item['id']} · {item['name'][:160]} · {item['price']:,} {currency} · {stock_label} {stock}{support_text}")
     if not items:
         lines.append(tr(locale, "Không tìm thấy sản phẩm.", "No products found."))
     if checkout:

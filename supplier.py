@@ -27,6 +27,19 @@ class SupplierProduct:
     cost: int
     stock: int | None
     kind: str | None
+    promotions_json: str = "[]"
+    purchase_requirements_json: str = "{}"
+
+    @property
+    def automatic_purchase_supported(self):
+        return automatic_purchase_supported(
+            self.kind, self.promotions_json, self.purchase_requirements_json,
+        )
+
+
+def automatic_purchase_supported(kind, promotions_json, purchase_requirements_json):
+    return (kind == "account" and promotions_json == "[]"
+            and purchase_requirements_json == "{}")
 
 
 @dataclass(frozen=True)
@@ -34,6 +47,24 @@ class SupplierBalance:
     currency: str
     amount: Decimal
     updated_at: datetime | None
+
+
+def _metadata_json(value):
+    def normalize(item):
+        if isinstance(item, Decimal):
+            if not item.is_finite():
+                raise ValueError
+            return str(item)
+        if isinstance(item, list):
+            return [normalize(child) for child in item]
+        if isinstance(item, dict):
+            return {key: normalize(child) for key, child in item.items()}
+        return item
+
+    return json.dumps(
+        normalize(value), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        allow_nan=False,
+    )
 
 
 def parse_balance(data):
@@ -94,18 +125,28 @@ def parse_products(data):
         for item in data["products"]:
             ident, name = item["productId"], item["name"]
             cost, stock = item["price"]["amount"], item["availability"].get("available")
+            promotions = item["promotions"]
+            requirements = item["purchaseRequirements"]
             if (not isinstance(ident, str) or not ident or ident in seen
                     or not isinstance(name, str) or not name.strip()
                     or item["price"]["currency"] != "VND"
                     or type(cost) not in (int, Decimal) or not 0 <= cost <= 10**12
                     or cost != int(cost)
-                    or (stock is not None and (type(stock) is not int or stock < 0))):
+                    or (stock is not None and (type(stock) is not int or stock < 0))
+                    or not isinstance(promotions, list)
+                    or not isinstance(requirements, dict)):
                 raise ValueError
             seen.add(ident)
             kind = item.get("productType")
             if kind is not None and kind not in ("account", "slot", "upgrade_account"):
                 raise ValueError
-            products.append(SupplierProduct(ident, name.strip(), int(cost), stock, kind))
+            promotions_json = _metadata_json(promotions)
+            requirements_json = _metadata_json(requirements)
+            if len(promotions_json) > 8192 or len(requirements_json) > 8192:
+                raise ValueError
+            products.append(SupplierProduct(
+                ident, name.strip(), int(cost), stock, kind, promotions_json, requirements_json,
+            ))
         return products
     except (KeyError, TypeError, AttributeError, ValueError, ArithmeticError):
         raise CatalogError("Danh mục nhà cung cấp không đúng định dạng VND.") from None
@@ -138,9 +179,12 @@ def render_catalog(products, price, page=1, query="", *, locale="vi", action=Non
     lines = [tr(locale, f"Danh mục BWD · Trang {page}/{pages}", f"BWD catalog · Page {page}/{pages}")]
     currency = tr(locale, "đ", "VND")
     stock_label = tr(locale, "Tồn kho", "Stock")
-    for name, cost, stock in filtered[(page - 1) * 8:page * 8]:
+    unsupported = tr(locale, "Chưa hỗ trợ mua tự động", "Automatic checkout unavailable")
+    for item in filtered[(page - 1) * 8:page * 8]:
+        name, cost, stock = item[:3]
         stock_text = tr(locale, "Chưa rõ", "Unknown") if stock is None else str(stock)
-        lines.append(f"{name[:160]} · {price(cost):,} {currency} · {stock_label} {stock_text}")
+        support_text = f" · {unsupported}" if len(item) > 3 and not item[3] else ""
+        lines.append(f"{name[:160]} · {price(cost):,} {currency} · {stock_label} {stock_text}{support_text}")
     if not filtered:
         lines.append(tr(locale, "Không tìm thấy sản phẩm.", "No products found."))
     navigation = tr(locale, "Dùng /catalog <trang> hoặc /search <tên>.", "Use /catalog <page> or /search <name>.")

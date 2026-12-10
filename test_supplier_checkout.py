@@ -50,6 +50,53 @@ class SupplierCheckoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Số dư nhà cung cấp"):
             self.checkout.quote(12, 1, 1)
 
+    def test_quote_blocks_supplier_promotions_and_customer_requirements(self):
+        self.catalog.store([SupplierProduct(
+            "fixture-sku", "Fixture", 159000, 4, "account",
+            '[{"type":"discount"}]', '{"customerEmail":true}',
+        )], 100)
+        with self.assertRaisesRegex(ValueError, "chưa hỗ trợ mua tự động"):
+            self.checkout.quote(12, 1, 1)
+        with closing(self.checkout.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 0)
+
+    def test_precheckout_rejects_requirements_added_after_quote(self):
+        event = self.event()
+        self.catalog.store([SupplierProduct(
+            "fixture-sku", "Fixture", 159000, 4, "account", "[]", '{"customerEmail":true}',
+        )], 100)
+        self.assertFalse(self.checkout.precheckout(12, event))
+
+    def test_idempotent_invoice_resume_rejects_new_supplier_requirements(self):
+        self.checkout.quote(12, 1, 1, idempotency_key="supplier-safe-replay")
+        self.catalog.store([SupplierProduct(
+            "fixture-sku", "Fixture", 159000, 4, "account", "[]", '{"customerEmail":true}',
+        )], 100)
+        with self.assertRaisesRegex(ValueError, "Danh mục hoặc giá đã thay đổi"):
+            self.checkout.quote(12, 1, 1, idempotency_key="supplier-safe-replay")
+
+    def test_worker_holds_paid_order_if_supplier_requirements_change(self):
+        event = self.event()
+        self.assertTrue(self.checkout.precheckout(12, event))
+        order = self.stars.paid(12, event)
+        self.catalog.store([SupplierProduct(
+            "fixture-sku", "Fixture", 159000, 4, "account", "[]", '{"customerEmail":true}',
+        )], 100)
+        buy = Mock(side_effect=AssertionError("unsupported supplier order must not be sent"))
+
+        state = self.fulfillment.process_one(
+            buy, balance_book=self.checkout.balance,
+            purchase_guard=self.checkout.purchase_guard,
+        )
+
+        self.assertEqual(state, "NEEDS_REVIEW")
+        buy.assert_not_called()
+        with closing(self.checkout.shop.connect()) as db:
+            states = db.execute("SELECT s.state,s.review_reason,j.state AS payment "
+                                "FROM supplier_jobs s JOIN stars_jobs j USING(order_id) "
+                                "WHERE s.order_id=?", (order,)).fetchone()
+        self.assertEqual(tuple(states), ("NEEDS_REVIEW", "CATALOG_CHANGED", "NEEDS_REVIEW"))
+
     def test_missing_balance_blocks_quote(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

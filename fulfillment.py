@@ -82,7 +82,7 @@ class Fulfillment:
             if saved["sku"] != sku:
                 raise ValueError("Đơn đã gắn với SKU khác.")
 
-    def process_one(self, buy, balance_book=None):
+    def process_one(self, buy, balance_book=None, purchase_guard=None):
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
@@ -124,6 +124,16 @@ class Fulfillment:
                 "review_reason=NULL "
                 "WHERE order_id=? AND state='WAITING_PAYMENT'", (order,),
             )
+
+        if purchase_guard is not None and not purchase_guard(job):
+            with closing(self.shop.connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("UPDATE stars_jobs SET state='NEEDS_REVIEW' "
+                           "WHERE order_id=? AND state='QUEUED'", (order,))
+                db.execute("UPDATE supplier_jobs SET state='NEEDS_REVIEW',purchasing_at=NULL,"
+                           "review_reason='CATALOG_CHANGED' WHERE order_id=? AND state='PURCHASING'",
+                           (order,))
+            return "NEEDS_REVIEW"
 
         code = None
         body = None

@@ -4,7 +4,7 @@ from io import BytesIO
 from unittest.mock import MagicMock, Mock
 
 from shop import price
-from supplier import CatalogError, fetch_balance, parse_balance, parse_catalog, render_catalog
+from supplier import CatalogError, fetch_balance, parse_balance, parse_catalog, parse_products, render_catalog
 
 
 class CatalogTests(unittest.TestCase):
@@ -13,6 +13,7 @@ class CatalogTests(unittest.TestCase):
             "productId": "example", "name": "Gói số",
             "price": {"amount": Decimal("159000.0"), "currency": "VND"},
             "availability": {"available": None},
+            "promotions": [], "purchaseRequirements": {},
         }
         self.payload = {"success": True, "walletCurrency": "VND", "products": [self.item]}
 
@@ -30,6 +31,32 @@ class CatalogTests(unittest.TestCase):
         self.item["price"]["currency"] = "USD"
         with self.assertRaises(CatalogError):
             parse_catalog(self.payload)
+
+    def test_supplier_promotions_and_purchase_requirements_are_preserved(self):
+        self.item["promotions"] = [{"type": "discount", "value": Decimal("0.125")}]
+        self.item["purchaseRequirements"] = {"customerEmail": True}
+        product, = parse_products(self.payload)
+        self.assertEqual(product.promotions_json, '[{"type":"discount","value":"0.125"}]')
+        self.assertEqual(product.purchase_requirements_json, '{"customerEmail":true}')
+        self.assertFalse(product.automatic_purchase_supported)
+
+    def test_supplier_unknown_purchase_metadata_fails_closed(self):
+        self.item["promotions"] = "unknown-shape"
+        with self.assertRaises(CatalogError):
+            parse_products(self.payload)
+
+    def test_supplier_missing_required_metadata_does_not_become_empty(self):
+        del self.item["promotions"]
+        with self.assertRaises(CatalogError):
+            parse_products(self.payload)
+        self.item["promotions"] = []
+        del self.item["purchaseRequirements"]
+        with self.assertRaises(CatalogError):
+            parse_products(self.payload)
+        self.item["promotions"] = []
+        self.item["purchaseRequirements"] = ["unknown-shape"]
+        with self.assertRaises(CatalogError):
+            parse_products(self.payload)
 
     def test_paging(self):
         products = [(f"Gói {i}", 159000, 1) for i in range(9)]

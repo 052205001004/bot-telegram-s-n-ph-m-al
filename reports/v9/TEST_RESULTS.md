@@ -2,8 +2,10 @@
 
 ## V9.4 HitMeow reseller core
 
-- Full offline regression: `.venv\Scripts\python.exe -m unittest -q` — **354 tests passed in 133.671 s**.
-- Changed-module `py_compile`, `git diff --check`, and `docker compose config --quiet` passed. Compose config validation only; no Docker Engine or container was started.
+- Previous core full regression: `.venv\Scripts\python.exe -m unittest -q` — **354 tests passed in 133.671 s**.
+- Priority continuation full regression: `.venv\Scripts\python.exe -m unittest -q` — **365 tests passed in 67.788 s**.
+- Focused metadata/UI/checkout suite passed **63/63**; independent reviewer runs over supplier/catalog/checkout/fulfillment passed **47/47**, then the final full-diff review suite passed **79/79** with no blocking findings. Architect review passed for mock/source scope. Changed-module `py_compile`, `git diff --check`, and `docker compose config --quiet` passed. Compose config validation only; no Docker Engine or container was started.
+- The continuation retains supplier promotions and purchase requirements, rejects missing required metadata, fails closed across quote/replay/pre-checkout, revalidates the paid job before purchase, and labels unsupported products “automatic checkout unavailable” in VI/EN. Existing catalog schema upgrades preserve old rows but mark unseen metadata unknown until refresh.
 - Tests use temporary SQLite databases, synthetic supplier responses and fake HTTP/Telegram transports. No authenticated supplier request, live payment/refund/purchase, or live Telegram send occurred.
 - Source commits: `d5e6d66`, `fa718bd`, `786f411`, `f80279f`; compatibility test fixtures: `ee4e32a`. Independent source review passed at `cd6740a6806b2d031102f3e2b26e99d3708d588c`.
 - The source/documentation checkpoint `611e2d2f62978ca7d90609e4adb71f1fa8d3f97f` and final handoff checkpoint `e46cc9a7d42118342a667d70218058f25222d587` were pushed to `main`; fetch confirmed exact equality with `origin/main` at the final checkpoint.

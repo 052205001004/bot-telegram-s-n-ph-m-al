@@ -263,7 +263,8 @@ class ProductCategories:
                     f"ON a.product_key=p.sku WHERE {where}", params,
                 ).fetchone()[0]
                 row_sql = """
-                    SELECT p.id AS id,p.sku AS product_key,p.name,p.cost,p.stock,p.kind,a.category_id
+                    SELECT p.id AS id,p.sku AS product_key,p.name,p.cost,p.stock,p.kind,
+                           p.promotions_json,p.purchase_requirements_json,a.category_id
                     FROM canboso_products p JOIN product_category_assignments a
                         ON a.product_key=p.sku
                 """

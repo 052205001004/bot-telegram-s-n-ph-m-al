@@ -6,6 +6,7 @@ from uuid import uuid4
 from schema import migrate
 from pricing import Pricing
 from supplier_balance import SupplierBalanceBook
+from supplier import automatic_purchase_supported
 
 
 class SupplierCheckout:
@@ -33,10 +34,41 @@ class SupplierCheckout:
             )""",
         ),))
 
+    def purchase_guard(self, job):
+        """Revalidate the paid quote against the latest supplier snapshot before purchase."""
+        now = self.clock()
+        with closing(self.shop.connect()) as db:
+            row = db.execute("""
+                SELECT q.cost AS quoted_cost,q.expires,o.total,o.qty,c.cost,c.stock,c.kind,c.active,
+                       c.promotions_json,c.purchase_requirements_json,s.fetched_at,a.category_id
+                FROM supplier_quotes q JOIN orders o ON o.id=q.order_id
+                JOIN supplier_jobs j ON j.order_id=q.order_id
+                JOIN canboso_products c ON c.id=q.catalog_id AND c.sku=j.sku
+                LEFT JOIN canboso_snapshot s ON s.singleton=1
+                LEFT JOIN product_category_assignments a
+                  ON a.catalog='CANBOSO' AND a.product_key=c.sku
+                WHERE q.order_id=? AND j.sku=?
+            """, (job["order_id"], job["sku"])).fetchone()
+        if (row is None or row["expires"] is None or now >= row["expires"]
+                or row["fetched_at"] is None or not 0 <= now - row["fetched_at"] < 60
+                or not row["active"] or row["kind"] != "account"
+                or not automatic_purchase_supported(
+                    row["kind"], row["promotions_json"], row["purchase_requirements_json"],
+                )
+                or type(row["stock"]) is not int or row["stock"] < job["qty"]
+                or row["cost"] != row["quoted_cost"]
+                or row["quoted_cost"] != job["quoted_cost"]):
+            return False
+        current_total = self.pricing.resolve(
+            row["cost"], job["sku"], row["kind"], category_id=row["category_id"],
+        ) * job["qty"]
+        return current_total == row["total"]
+
     def _intent(self, db, owner, idempotency_key):
         return db.execute(
             "SELECT i.order_id,i.product,i.qty,o.total,q.catalog_id,q.cost AS quoted_cost,"
-            "c.sku,c.cost,c.stock,c.active,c.kind,"
+            "c.sku,c.cost,c.stock,c.active,c.kind,c.promotions_json,"
+            "c.purchase_requirements_json,"
             "j.sku AS bound_sku,si.amount AS invoice_amount,q.expires,cs.fetched_at,"
             "a.category_id "
             "FROM checkout_intents i "
@@ -73,7 +105,11 @@ class SupplierCheckout:
                              category_id=row["category_id"],
                          )
                          * quantity) if row["cost"] is not None else None
-        if (not row["active"] or row["kind"] != "account" or row["stock"] is None
+        if (not row["active"] or not automatic_purchase_supported(
+                    row["kind"], row["promotions_json"],
+                    row["purchase_requirements_json"],
+                )
+                or row["stock"] is None
                 or row["stock"] < quantity or row["cost"] != row["quoted_cost"]
                 or current_total != row["total"]):
             raise ValueError("Danh mục hoặc giá đã thay đổi. Hãy mở lại danh mục để tạo hóa đơn mới.")
@@ -95,7 +131,10 @@ class SupplierCheckout:
         selected = next((p for p in products if p["id"] == catalog_id), None)
         if fetched is None or not 0 <= now - fetched < 60:
             raise ValueError("Danh mục đã cũ. Hãy tải lại trước khi đặt hàng.")
-        if (selected is None or selected["kind"] != "account"
+        if (selected is None or not automatic_purchase_supported(
+                    selected["kind"], selected["promotions_json"],
+                    selected["purchase_requirements_json"],
+                )
                 or selected["stock"] is None or selected["stock"] < quantity):
             raise ValueError("Sản phẩm không đủ hàng hoặc chưa hỗ trợ mua tự động.")
         balance = self.balance.assess(selected["cost"] * quantity, "VND")
@@ -163,6 +202,7 @@ class SupplierCheckout:
         with closing(self.shop.connect()) as db:
             match = db.execute("""
                 SELECT q.cost AS quoted_cost, q.expires, p.cost, p.stock, p.active, p.kind,
+                       p.promotions_json, p.purchase_requirements_json,
                        o.qty, o.total, p.sku, c.fetched_at, a.category_id
                 FROM stars_invoices i JOIN orders o ON o.id=i.order_id
                 JOIN supplier_quotes q ON q.order_id=o.id
@@ -180,6 +220,10 @@ class SupplierCheckout:
                         * match["qty"]) if match else None
         if (match is None or now >= match["expires"] or not 0 <= now - match["fetched_at"] < 60
                 or not match["active"] or match["kind"] != "account"
+                or not automatic_purchase_supported(
+                    match["kind"], match["promotions_json"],
+                    match["purchase_requirements_json"],
+                )
                 or match["stock"] is None or match["stock"] < match["qty"]
                 or match["cost"] != match["quoted_cost"] or match["total"] != expected):
             return False

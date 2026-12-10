@@ -1,12 +1,12 @@
 # BWD Auto Shop — trạng thái nhiệm vụ hiện tại
 
-## V9.4 — complete
+## V9.4 — active priority continuation
 
-- Ưu tiên hiện tại: luồng reseller HitMeow trên source `main`, giữ nguyên các phase V9.1/V9.2 và mẫu số Feature Matrix.
+- Thứ tự ưu tiên: P0 contract/catalog/tồn kho/giá/thanh toán/mua/giao/số dư/lợi nhuận/hỗ trợ-hoàn tiền; P1 Telegram/Admin/bảo hành/lịch sử đơn/restock/XLSX/VI-EN; P2 multi-supplier/PostgreSQL/Redis/kho nội bộ/API đại lý cấp dưới. Giữ nguyên mọi module, phase V9.1/V9.2 và mẫu số Feature Matrix.
 - Contract công khai CanBoSo Buyer API 2.3.0 đã xác minh; liên kết credential/số dư với ví HitMeow chưa xác minh. Không gọi API có xác thực hoặc giao dịch thật.
 - Đã triển khai source/mock cho balance owner/API observation, ngưỡng và cảnh báo owner, quote/pre-checkout balance gate, hold/resume có audit, purchase charge/reconciliation, pricing đúng 13% và dashboard lợi nhuận theo dữ liệu cùng tiền tệ.
 - Tự động checkout hiện chỉ bao phủ sản phẩm account VND; promotion/purchaseRequirements, USD, slot/upgrade, payment fees, chi phí bảo hành và net profit còn giới hạn. Không xóa các mục khỏi backlog hoặc mẫu số.
-- Independent review và full regression **354/354** đạt; `py_compile`, `git diff --check` và `docker compose config --quiet` cũng đạt. Final commit `e46cc9a7d42118342a667d70218058f25222d587` đã push; fetched `origin/main` khớp chính xác. Giới hạn live và backlog được giữ trong `reports/v9/CORE_RESELLER_WORKFLOW_READY.md`, Feature Matrix và `reports/v9/V9.4_PLAN.md`.
+- Current P0/P1 slice retains supplier promotions and purchase requirements in the catalog snapshot and blocks automated quote, pre-checkout, invoice replay, and worker purchase for products with unsupported metadata. Customer catalog shows VI/EN checkout-unavailable labels. Full regression: **365/365**; independent review passed, shipping remains pending.
 - Không thay credential/config hiện tại, không tạo bot, không mua/nạp tiền thật, không gửi Telegram thật, không sửa Docker Engine hoặc deploy. Giữ nguyên untracked `work/`.
 
 ## V9.2 — complete

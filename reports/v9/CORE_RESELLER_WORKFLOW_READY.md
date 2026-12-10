@@ -24,12 +24,12 @@ The current published schema contains no warranty or replacement operation. Slot
 | Step | Current status | Evidence / limitation |
 |---|---|---|
 | HitMeow API contract | **PUBLIC CONTRACT VERIFIED; ACCOUNT LINK UNVERIFIED** | Screenshot points to CanBoSo Swagger; public Buyer API 2.3.0 includes products, balance, orders and purchase. No credential was used. |
-| Product synchronization | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED; PARTIAL TYPES** | Existing CanBoSo adapter/snapshot supports VND catalog sync. The parser does not retain promotions or `purchaseRequirements`; automated checkout remains account-only. No authenticated synchronization was run. |
+| Product synchronization | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED; PARTIAL TYPES** | VND product name, cost, stock, type, promotions and `purchaseRequirements` are retained in the catalog snapshot. Products with promotions or any purchase requirement are fail-closed from automatic checkout until BWD supports their contract. No authenticated synchronization was run. |
 | Stock synchronization | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Public product schema supplies availability; cached snapshot freshness applies. No live stock was checked. |
 | Pricing | **MOCK TESTED; LIVE UNVERIFIED** | Default is 1,300 basis points, rounded only to an integer VND amount. SKU/category/kind/shop rule precedence remains available. No sales were made. |
-| Customer payment | **MOCK TESTED; LIVE UNVERIFIED** | Stars payment confirmation gates fulfillment. A fresh sufficient supplier-balance observation is required at quote and pre-checkout. No customer charge was taken. |
+| Customer payment | **MOCK TESTED; LIVE UNVERIFIED** | Stars payment confirmation gates fulfillment. A fresh sufficient supplier-balance observation is required at quote and pre-checkout. Products with unsupported supplier promotions/requirements cannot receive an automatic quote. No customer charge was taken. |
 | Supplier balance | **PUBLIC CONTRACT + MOCK TESTED; ACCOUNT LINK UNVERIFIED** | Admin can request a read of the configured CanBoSo buyer key or enter an owner-verified manual observation, set a threshold, and see low-balance status. Missing, stale, mismatched-currency and insufficient balances are distinct. An owner-only alert is queued by the background loop and tested with a fake send callback. No authenticated request or live Telegram message was sent. |
-| Supplier purchase | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Supplier purchase remains after verified payment with the BWD order idempotency key; ambiguous results are not retried. Actual charge/balance evidence is recorded separately; pending charges are promoted only after exact order lookup confirms `completed`. Fresh confirmed insufficient balance creates a balance-only hold that an authenticated owner can resume after a fresh sufficient observation. No supplier POST was sent. |
+| Supplier purchase | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Supplier purchase remains after verified payment with the BWD order idempotency key; ambiguous results are not retried. The paid worker revalidates the latest snapshot, quote cost, stock, type and metadata immediately before calling the supplier; changed or unsupported terms enter owner review without a supplier call. Actual charge/balance evidence is recorded separately; pending charges are promoted only after exact order lookup confirms `completed`. Fresh confirmed insufficient balance creates a balance-only hold that an authenticated owner can resume after a fresh sufficient observation. No supplier POST was sent. |
 | Product delivery | **MOCK TESTED; LIVE UNVERIFIED** | Existing successful-response path queues encrypted delivery; no real supplier payload or Telegram delivery was exercised. |
 | Order tracking | **MOCK/CONTRACT TESTED; LIVE UNVERIFIED** | Public order lookup matches the saved supplier order code and quantity. It does not return delivery credentials; a timeout without a saved supplier order code remains for owner review. |
 | Profit reporting | **MOCK TESTED; LIVE UNVERIFIED; NET UNAVAILABLE** | Dashboard shows per-order/day/month/product revenue and supplier charges. Gross is calculated only for complete same-currency order pairs; XTR is not silently converted to VND/USD. Payment fees and warranty costs are not separately recorded, so net profit remains unavailable. Catalog quote cost is not treated as actual supplier spend. |
@@ -37,6 +37,8 @@ The current published schema contains no warranty or replacement operation. Slot
 | Refund management | **MOCK TESTED; OWNER APPROVAL REQUIRED** | V9.2 ordinary refunds require an explicit owner/admin decision; a customer request does not trigger a refund. No real refund was issued. |
 
 ## Live-opening blockers
+
+The local paid-worker guard rechecks current BWD catalog metadata immediately before submitting a supplier purchase. It cannot atomically lock the remote supplier catalog; a remote change immediately after this check remains outside BWD's control and is not live-verified.
 
 1. The supplier must confirm through its normal account channel that the buyer key and returned balance belong to the intended HitMeow reseller account. Do not infer this from the shared API hostname.
 2. An owner must configure the correct credential through the existing secret-management procedure; source code and reports must not contain the value.
@@ -46,7 +48,7 @@ The current published schema contains no warranty or replacement operation. Slot
 ## Evidence classification
 
 - **Public contract verified:** public Swagger/OpenAPI fields and routes; no authenticated access.
-- **Mock tested:** deterministic local test fixtures and fake transports; not provider behavior. Full offline regression passed **354/354 tests**.
+- **Mock tested:** deterministic local test fixtures and fake transports; not provider behavior. Previous V9.4 offline regression passed **354/354 tests**; the priority continuation regression passes **365/365 tests**.
 - **Live verified:** none for HitMeow account authentication, balance, purchase, delivery, refund or customer payment.
 
 Supplier reference: [CanBoSo Buyer API Swagger](https://canboso.com/api/swagger/).
