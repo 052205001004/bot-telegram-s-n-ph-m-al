@@ -218,6 +218,7 @@ def main():
                 shop, live_catalog, lambda: fetch_products(supplier_key),
                 CanBoSoPurchase(supplier_key, enabled=True).buy,
                 key, int(os.environ.get("LIVE_VND_PER_STAR", "")),
+                admin_ids=admin_ids,
             )
         except ValueError:
             raise SystemExit("Cấu hình khóa giao hàng hoặc tỷ lệ Stars live không hợp lệ.") from None
