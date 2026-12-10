@@ -2,11 +2,13 @@ import base64
 import re
 import tempfile
 import unittest
+from contextlib import closing
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlencode
+from unittest.mock import Mock, patch
 
 from admin_web import handler_for
 from care import CustomerCare
@@ -14,6 +16,86 @@ from shop import Shop
 
 
 class AdminTests(unittest.TestCase):
+    def test_all_time_ledger_separates_mock_and_stars_and_pending_refunds(self):
+        from admin_web import dashboard
+        from stars_sandbox import StarsSandbox
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "report.sqlite")
+            shop.seed()
+            CustomerCare(shop)
+            sandbox = StarsSandbox(shop, bytes(32), 5)
+            for idx, quantity in enumerate((1, 2, 3)):
+                invoice = sandbox.create_invoice(3, 1, quantity)
+                payment = dict(id=f"fixture-{idx}", currency="XTR", total_amount=5 * quantity,
+                               invoice_payload=invoice["payload"], telegram_payment_charge_id=f"test-charge-{idx}")
+                self.assertTrue(sandbox.stars.precheckout(3, payment))
+                order = sandbox.stars.paid(3, payment)
+                self.assertEqual(sandbox.stars.paid(3, payment), order)
+                if idx == 1:
+                    sandbox.refunds.request(order, "confirmed", Mock(return_value=True))
+                if idx == 2:
+                    sandbox.refunds.request(order, "unknown", Mock(side_effect=TimeoutError))
+            sandbox.create_invoice(3, 1, 4)
+            confirmed, total = shop.checkout(6, 1, 1)
+            shop.confirm_mock(6, confirmed)
+            for _ in range(51):
+                shop.checkout(6, 1, 1)
+            html = dashboard(shop, "test")
+            self.assertNotIn(confirmed, html)
+            for channel, state, count, amount in (("VND giả lập", "Đã xác nhận", 1, f"{total:,} đ"),
+                    ("Telegram Stars", "Đã thu (trước hoàn)", 3, "30 XTR"),
+                    ("Telegram Stars", "Đã hoàn", 1, "10 XTR"),
+                    ("Telegram Stars", "Hoàn tiền chờ kết quả", 1, "15 XTR")):
+                self.assertIn(f"<th>{channel}</th><td>{state}</td><td>{count}</td><td>{amount}</td>", html)
+            self.assertNotIn("test-charge-", html)
+            self.assertNotIn(invoice["payload"], html)
+
+    def test_notification_counts_respect_delivery_state_and_source(self):
+        from admin_web import dashboard
+        from catalog_snapshot import CatalogSnapshot
+        from restock import Restock
+        from supplier import SupplierProduct
+        from supplier_restock import SupplierRestock
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "notifications.sqlite")
+            shop.seed()
+            CustomerCare(shop)
+            feed = Restock(shop)
+            snapshot = CatalogSnapshot(shop)
+            supplier_feed = SupplierRestock(shop)
+            snapshot.store([SupplierProduct("sku", "Demo", 30000, 0, "account")], 1)
+            supplier_feed.subscribe(4, 1)
+            snapshot.store([SupplierProduct("sku", "Demo", 30000, 1, "account")], 2)
+            for owner in range(1, 6):
+                feed.subscribe(owner, 1)
+            with closing(shop.connect()) as db, db:
+                db.execute("UPDATE products SET stock=21 WHERE id=1")
+            event = feed.unread(1)[0]["id"]
+            feed.acknowledge(1, event)
+            feed.unsubscribe(2, 1)
+            self.assertTrue(feed.deliver_one(Mock()))
+            self.assertFalse(feed.deliver_one(Mock(side_effect=TimeoutError)))
+            html = dashboard(shop, "test")
+            self.assertIn("<th>Kho giả lập</th><td>1</td><td>0</td><td>1</td><td>1</td>", html)
+            self.assertIn("<th>CanBoSo</th><td>1</td><td>0</td><td>0</td><td>0</td>", html)
+
+    def test_entrypoint_opens_the_selected_shop_database(self):
+        from admin_web import main
+
+        for mode, option in (("MOCK", "SHOP_DB"), ("LIVE_READ_ONLY", "SHOP_DB"),
+                             ("STARS_TEST", "STARS_TEST_DB"), ("LIVE_PURCHASE", "LIVE_SHOP_DB")):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                path = str(Path(folder) / "active.sqlite")
+                with patch.dict("os.environ", {"ADMIN_PASSWORD": "fixture", "SHOP_MODE": mode,
+                                               option: path}, clear=True), patch("admin_web.ThreadingHTTPServer"):
+                    main()
+                with closing(Shop(path).connect()) as db:
+                    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                self.assertIn("tickets", tables)
+                self.assertEqual("restock_inbox" in tables, mode == "MOCK")
+
     def test_ticket_management_requires_auth_and_csrf(self):
         with tempfile.TemporaryDirectory() as folder:
             shop = Shop(Path(folder) / "shop.sqlite")
@@ -31,13 +113,16 @@ class AdminTests(unittest.TestCase):
                         conn.request("GET", "/")
                         response = conn.getresponse()
                         self.assertEqual(response.status, 401)
-                        response.read()
+                        self.assertNotIn("Thanh toán", response.read().decode())
                         auth = {"Authorization": "Basic " + base64.b64encode(
                             b"admin:test-password").decode()}
                         conn.request("GET", "/", headers=auth)
                         response = conn.getresponse()
                         self.assertEqual(response.status, 200)
                         html = response.read().decode()
+                        self.assertIn("<th>VND giả lập</th><td>Đã xác nhận</td><td>1</td><td>180,000 đ</td>", html)
+                        self.assertIn("Hàng đợi thông báo nhập kho", html)
+                        self.assertNotIn("Telegram Stars", html)
                         self.assertNotIn("<script>unsafe", html)
                         self.assertIn("&lt;script&gt;unsafe", html)
                         csrf = re.search(r'name="csrf" value="([^"]+)"', html)[1]

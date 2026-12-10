@@ -28,8 +28,7 @@ def close_ticket(shop, ticket_id):
         ).rowcount)
 
 
-def order_overview(db):
-    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+def order_overview(db, tables):
     has_stars = {"stars_invoices", "stars_jobs", "stars_refunds"} <= tables
     joins = ""
     fields = "NULL AS xtr, NULL AS job, NULL AS refund, NULL AS supplier"
@@ -74,6 +73,51 @@ def order_overview(db):
     return "".join(result)
 
 
+def payment_section(db, tables):
+    mock = db.execute("SELECT COUNT(*), COALESCE(SUM(amount),0) FROM mock_payments").fetchone()
+    rows = [f"<tr><th>VND giả lập</th><td>Đã xác nhận</td><td>{mock[0]:,}</td><td>{mock[1]:,} đ</td></tr>"]
+    if {"stars_invoices", "stars_refunds"} <= tables:
+        payments = db.execute("""
+            SELECT COUNT(i.charge_id), COALESCE(SUM(i.amount),0),
+                   COUNT(*) FILTER (WHERE r.state='REFUNDED'),
+                   COALESCE(SUM(i.amount) FILTER (WHERE r.state='REFUNDED'),0),
+                   COUNT(*) FILTER (WHERE r.state IN ('REQUESTING','NEEDS_REVIEW')),
+                   COALESCE(SUM(i.amount) FILTER (WHERE r.state IN ('REQUESTING','NEEDS_REVIEW')),0)
+            FROM stars_invoices i LEFT JOIN stars_refunds r ON r.order_id=i.order_id
+            WHERE i.charge_id IS NOT NULL
+        """).fetchone()
+        for label, count, amount in (("Đã thu (trước hoàn)", *payments[:2]),
+                                     ("Đã hoàn", *payments[2:4]),
+                                     ("Hoàn tiền chờ kết quả", *payments[4:])):
+            rows.append(f"<tr><th>Telegram Stars</th><td>{label}</td><td>{count:,}</td><td>{amount:,} XTR</td></tr>")
+    return ("<h2>Thanh toán từ khi mở sổ</h2><table><thead><tr><th>Kênh</th><th>Trạng thái</th>"
+            "<th>Số đơn</th><th>Số tiền</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
+
+
+def notification_section(db, tables):
+    rows = []
+    for table, source in (("restock_inbox", "Kho giả lập"), ("supplier_restock_inbox", "CanBoSo")):
+        if table not in tables:
+            continue
+        if "send_state" not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
+            rows.append(f'<tr><th>{source}</th><td colspan="4">Chưa có trạng thái gửi</td></tr>')
+            continue
+        counts = db.execute(f"""
+            SELECT COUNT(*) FILTER (WHERE send_state='PENDING' AND read_at IS NULL),
+                   COUNT(*) FILTER (WHERE send_state='SENDING'),
+                   COUNT(*) FILTER (WHERE send_state='SENT'),
+                   COUNT(*) FILTER (WHERE send_state='NEEDS_REVIEW')
+            FROM {table}
+        """).fetchone()
+        cells = "".join(f"<td>{n:,}</td>" for n in counts)
+        rows.append(f"<tr><th>{source}</th>{cells}</tr>")
+    if not rows:
+        return ""
+    return ("<h2>Hàng đợi thông báo nhập kho</h2><table><thead><tr><th>Nguồn</th><th>Chờ gửi</th>"
+            "<th>Đang gửi</th><th>Đã gửi</th><th>Cần đối soát</th></tr></thead><tbody>" +
+            "".join(rows) + "</tbody></table>")
+
+
 def inventory_section(shop, csrf):
     products = shop.catalog()[:50]
     rows = "".join(
@@ -93,15 +137,17 @@ def inventory_section(shop, csrf):
 
 def dashboard(shop, csrf, *, mock_products=False):
     with closing(shop.connect()) as db:
+        db.execute("BEGIN")
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         stats = [
             ("Khách hàng", db.execute("SELECT COUNT(*) FROM customers").fetchone()[0]),
             ("Đơn hàng", db.execute("SELECT COUNT(*) FROM orders").fetchone()[0]),
-            ("Tồn kho", db.execute("SELECT COALESCE(SUM(stock),0) FROM products").fetchone()[0]),
-            ("Giá trị đơn giả lập đã xác nhận", db.execute(
-                "SELECT COALESCE(SUM(amount),0) FROM mock_payments"
-            ).fetchone()[0]),
         ]
-        order_rows = order_overview(db)
+        if mock_products:
+            stats.append(("Tồn kho giả lập", db.execute("SELECT COALESCE(SUM(stock),0) FROM products").fetchone()[0]))
+        order_rows = order_overview(db, tables)
+        payments = payment_section(db, tables)
+        notifications = notification_section(db, tables)
         rules = db.execute(
             "SELECT scope, target, basis_points FROM pricing_rules ORDER BY scope,target LIMIT 50"
         ).fetchall()
@@ -136,6 +182,8 @@ b{{font-size:1.5rem}} table{{width:100%;border-collapse:collapse}}
 td,th{{text-align:left;padding:10px;border-bottom:1px solid #44516b;overflow-wrap:anywhere}}
 button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}}
 </style><main><h1>BWD Auto Shop · Quản trị</h1><section>{cards}</section>
+{payments}
+{notifications}
 <h2>Đơn hàng gần đây</h2>
 <table><thead><tr><th>Mã đơn</th><th>Sản phẩm</th><th>Số lượng</th><th>Giá trị</th>
 <th>Trạng thái</th></tr></thead><tbody>{order_rows}</tbody></table>
@@ -247,8 +295,14 @@ def main():
     password = os.getenv("ADMIN_PASSWORD")
     if not password:
         raise SystemExit("Cần cấu hình ADMIN_PASSWORD.")
-    shop = Shop(os.getenv("SHOP_DB", "shop.sqlite"))
-    handler = handler_for(shop, password)
+    mode = os.getenv("SHOP_MODE", "MOCK")
+    databases = {"MOCK": ("SHOP_DB", "shop.sqlite"), "LIVE_READ_ONLY": ("SHOP_DB", "shop.sqlite"),
+                 "STARS_TEST": ("STARS_TEST_DB", "stars-test.sqlite"),
+                 "LIVE_PURCHASE": ("LIVE_SHOP_DB", "shop-live.sqlite")}
+    if mode not in databases:
+        raise SystemExit("SHOP_MODE chưa được hỗ trợ.")
+    shop = Shop(os.getenv(*databases[mode]))
+    handler = handler_for(shop, password, mode=mode)
     with ThreadingHTTPServer(("127.0.0.1", 8765), handler) as server:
         server.serve_forever()
 
