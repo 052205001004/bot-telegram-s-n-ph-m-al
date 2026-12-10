@@ -318,7 +318,7 @@ class InternalInventory:
             db.execute("UPDATE products SET stock=? WHERE id=?", (available, product))
             db.execute(
                 "INSERT INTO internal_inventory_audit(product,action,quantity,reason) "
-                "VALUES (?,'REVOKE',?,?)", (product, len(item_ids), reason.strip()),
+                "VALUES (?,'EXPIRE',?,?)", (product, len(item_ids), reason.strip()),
             )
             return changed
 

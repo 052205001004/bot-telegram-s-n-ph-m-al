@@ -9,7 +9,7 @@ The register contains 40 leaf requirements in 20 groups. Three leaves are exclud
 | Measure | Result | Meaning |
 |---|---:|---|
 | Applicable source present | 36/37 (97.3%) | At least some corresponding BWD source exists; partial source counts as present. This is not functional parity. |
-| Complete offline/mock acceptance evidence | 19/37 (51.4%) | Leaves in `V9.1_REQUIREMENTS.tsv` marked `VERIFIED_OFFLINE`; evidence is local tests/fixtures only. |
+| Complete offline/mock acceptance evidence | 24/37 (64.9%) | Leaves in `V9.1_REQUIREMENTS.tsv` marked `VERIFIED_OFFLINE`; evidence is local tests/fixtures only. |
 | Live-verified applicable requirements | 0/37 (0%) | No live Telegram, supplier, payment, or production operation was performed. |
 | Strict parity against the private reference bot | Not calculable | Only screenshots and public contracts are observable; unseen backend behavior cannot be enumerated or scored. |
 
@@ -19,10 +19,10 @@ No 99% functional parity claim is supported. The source-present ratio is not a s
 
 All 20 groups and individual acceptance notes are in `V9.1_REQUIREMENTS.tsv`. Source inventory, function comparison, API comparison, references/licenses, decisions, tests, and blockers are documented in the neighboring V9 reports. The main remaining source or evidence gaps are:
 
-- Multi-item grouped orders and coordinated partial payment/refund recovery.
+- Multi-item order groups are now source complete for MOCK and coordinated per-item Stars invoices, including partial-payment recovery. One Telegram invoice cannot cover multiple independently fulfilled BWD orders; refunds remain child-order scoped.
 - CanBoSo slot/upgrade-account purchase requirements and broader catalog currency/type parity.
 - Registry-to-live-checkout wiring and a second supplier contract. Fallback after an uncertain result requires an authoritative terminal/fencing guarantee; no live adapter currently implements that guarantee.
-- Public reseller payment, full financial reconciliation, warranty attachments/replacement delivery, and complete Web Admin localization.
+- Public reseller payment, automatic supplier-cost ingestion and external-balance reconciliation, and supplier warranty replacement.
 - Live Telegram/payment/supplier verification and proprietary reference behavior.
 
 ## Reference limits and safety
@@ -31,4 +31,4 @@ REA and Telegram-reference analysis is restricted to normal user-visible evidenc
 
 ## Delivery verification
 
-Latest checkpoint regression: **254/254 passed in 44.882 s**; focused supplier/warranty tests **26/26**, Admin Web **28/28**, shop/order-export **26/26**, checkout/Stars/fulfillment **29/29**; all 71 root Python files compile. Grouped Stars checkout remains in progress, so this is not the final delivery report. Source/documentation/remote commit SHAs are appended after final push. See `TEST_RESULTS.md`, `HANDOFF.md`, and the top section of `START_HERE.md`.
+Final offline regression: **290/290 passed in 104.890 s**. This includes explicit private Telegram warranty caption ingress, owner-scoped encrypted storage, bounded 5 MiB downloads and duplicate handling; Web Admin catalog audit across eight pages; and English Telegram Admin fixed replies and dynamic labels. `compileall`, `git diff --check`, and `docker compose config --quiet` passed. AST inventory is 79 Python files/843 symbols. No live service or Docker Engine/container was used. Commit and remote SHA evidence will be recorded after shipping.

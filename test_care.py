@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Event, Thread
 from contextlib import closing
 from threading import Barrier
 
@@ -177,6 +178,43 @@ class CustomerCareTests(unittest.TestCase):
         self.assertTrue(self.care.deliver_warranty_notification(
             lambda method, **kwargs: sent.append((method, kwargs))))
         self.assertEqual(sent[0][1]["protect_content"], True)
+
+    def test_active_warranty_send_cannot_be_reclassified_or_retried(self):
+        order, _ = self.shop.checkout(31, 1, 1)
+        self.shop.pay_mock(31, order)
+        ticket = self.care.create(31, "Active send", order)
+        self.care.transition_warranty(ticket, "IN_REVIEW", 99, "Review started")
+        notice_id = self.care.warranty_notification_queue()[0]["id"]
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE warranty_notifications SET state='SENT' WHERE id<>?", (notice_id,))
+
+        entered = Event()
+        release = Event()
+
+        def blocked_send(*args, **kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("test release timed out")
+
+        result = []
+        sender = Thread(target=lambda: result.append(self.care.deliver_warranty_notification(blocked_send)))
+        sender.start()
+        self.assertTrue(entered.wait(2))
+        with closing(self.shop.connect()) as db, db:
+            db.execute(
+                "UPDATE warranty_notifications SET sending_at='2000-01-01 00:00:00' WHERE id=?", (notice_id,)
+            )
+        self.assertFalse(self.care.deliver_warranty_notification(lambda *a, **k: self.fail("duplicate send")))
+        with self.assertRaisesRegex(ValueError, "vẫn đang chạy"):
+            self.care.review_warranty_notification(notice_id, "retry", "observed", 99)
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute(
+                "SELECT state FROM warranty_notifications WHERE id=?", (notice_id,),
+            ).fetchone()[0], "SENDING")
+        release.set()
+        sender.join(3)
+        self.assertFalse(sender.is_alive())
+        self.assertEqual(result, [True])
 
     def test_expired_warranty_cannot_be_approved(self):
         order, _ = self.shop.checkout(20, 1, 1)

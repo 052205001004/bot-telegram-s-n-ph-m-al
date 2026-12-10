@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from email import policy
 from html import escape
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from email.parser import BytesParser
 from time import time
@@ -57,8 +58,8 @@ def parse_inventory_upload(content_type, body):
         if name == "file":
             if upload is not None:
                 raise ValueError("Chỉ tải lên một tệp mỗi lần.")
-            upload = (part.get_filename() or "", payload)
-        elif name in ("csrf", "product", "codes", "expires_at") and name not in fields:
+            upload = (part.get_filename() or "", part.get_content_type(), payload)
+        elif name in ("csrf", "product", "codes", "expires_at", "ticket", "evidence") and name not in fields:
             if name == "codes":
                 fields[name] = [payload.decode("utf-8")]
             else:
@@ -210,7 +211,7 @@ value="{escape(filters.product_id or '', quote=True)}"></label><button>Lọc</bu
     return admin_page("Đơn hàng", contents)
 
 
-def payments_page(shop, page=1, *, page_size=50, filters=None):
+def payments_page(shop, page=1, *, page_size=50, filters=None, csrf=""):
     page = max(1, min(int(page), 10**9))
     page_size = max(1, min(int(page_size), 100))
     filters = filters if isinstance(filters, dict) else {}
@@ -283,8 +284,44 @@ def payments_page(shop, page=1, *, page_size=50, filters=None):
             """, (*parameters, page_size, (page - 1) * page_size)).fetchall()
         else:
             items = []
+        ledger_items, ledger_count, ledger_totals = [], 0, {}
+        if "financial_events" in tables:
+            ledger_clauses, ledger_parameters = [], []
+            if date_from:
+                ledger_clauses.append("substr(f.created_at,1,10)>=?")
+                ledger_parameters.append(date_from)
+            if date_to:
+                ledger_clauses.append("substr(f.created_at,1,10)<=?")
+                ledger_parameters.append(date_to)
+            if owner:
+                ledger_clauses.append("CAST(o.owner AS TEXT)=?")
+                ledger_parameters.append(owner)
+            if status:
+                ledger_clauses.append("f.event_type=?")
+                ledger_parameters.append(status)
+            if search:
+                ledger_clauses.append("(f.order_id LIKE ? OR p.name LIKE ? OR f.source LIKE ? OR f.reference LIKE ?)")
+                ledger_parameters.extend((f"%{search}%", f"%{search}%", f"%{search}%", f"%{search}%"))
+            ledger_where = " WHERE " + " AND ".join(ledger_clauses) if ledger_clauses else ""
+            ledger_from = ("FROM financial_events f LEFT JOIN orders o ON o.id=f.order_id "
+                           "LEFT JOIN products p ON p.id=o.product")
+            ledger_count = db.execute(
+                f"SELECT COUNT(*) {ledger_from}{ledger_where}", ledger_parameters,
+            ).fetchone()[0]
+            ledger_items = db.execute(
+                f"SELECT f.created_at,f.event_type,f.amount,f.currency,f.source,f.order_id,"
+                f"CASE WHEN f.source LIKE 'TELEGRAM_STARS%' THEN NULL ELSE f.reference END AS reference,"
+                f"o.owner,p.name AS product {ledger_from}{ledger_where} "
+                "ORDER BY f.id DESC LIMIT ? OFFSET ?",
+                (*ledger_parameters, page_size, (page - 1) * page_size),
+            ).fetchall()
+            ledger_totals = {row["currency"]: row["total"] for row in db.execute(
+                f"SELECT f.currency,SUM(f.amount) AS total {ledger_from}{ledger_where} "
+                "GROUP BY f.currency", ledger_parameters,
+            )}
     statuses = ("Đã xác nhận giả lập", "Đã hoàn", "Hoàn cần đối soát", "Đang hoàn tiền",
-                "Đã thanh toán", "Chờ thanh toán")
+                "Đã thanh toán", "Chờ thanh toán", "SALE", "REFUND", "SUPPLIER_EXPENSE",
+                "BALANCE_ADJUSTMENT")
     form = (f'<form method="get" action="/payments"><label>Từ ngày <input type="date" name="date_from" '
             f'value="{escape(date_from, quote=True)}"></label><label>Đến ngày <input type="date" name="date_to" '
             f'value="{escape(date_to, quote=True)}"></label><label>Mã khách <input name="owner" maxlength="20" '
@@ -310,7 +347,33 @@ def payments_page(shop, page=1, *, page_size=50, filters=None):
           f"{row['amount']:,}", row["currency"], row["status"]) for row in items],
         "Chưa có hóa đơn hoặc thanh toán.",
     )
+    ledger_table = report_table(
+        "Sổ sự kiện tài chính (số tiền âm là khoản chi/hoàn)",
+        ("Thời điểm UTC", "Loại", "Số tiền", "Đơn vị", "Nguồn", "Đơn", "Khách", "Sản phẩm", "Tham chiếu"),
+        [(row["created_at"], row["event_type"], f"{row['amount']:,}", row["currency"],
+          row["source"], row["order_id"] or "—", row["owner"] or "—", row["product"] or "—",
+          row["reference"] or "—") for row in ledger_items],
+        "Chưa có sự kiện tài chính.",
+    )
+    ledger_summary = " · ".join(f"{currency}: {total:,}" for currency, total in sorted(ledger_totals.items()))
+    expense_form = ""
+    if csrf:
+        expense_form = (
+            '<h2>Ghi chi phí nhà cung cấp</h2><p>Nhập số tiền dương; sổ ghi thành khoản chi âm. '
+            'Chỉ ghi sau khi có hóa đơn hoặc bằng chứng đối chiếu.</p>'
+            '<form method="post" action="/financial-events/expense">'
+            f'<input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
+            f'<input type="hidden" name="request_id" value="{secrets.token_urlsafe(24)}">'
+            '<label>Mã đơn BWD <input name="order_id" maxlength="128" required></label>'
+            '<label>Chi phí <input name="amount" type="number" min="1" max="1000000000000" required></label>'
+            '<label>Đơn vị <select name="currency"><option>VND</option><option>USD</option></select></label>'
+            '<label>Tham chiếu hóa đơn <input name="reference" maxlength="200"></label>'
+            '<label>Bằng chứng/ghi chú <input name="evidence" maxlength="500" required></label>'
+            '<button>Ghi khoản chi</button></form>'
+        )
     return admin_page("Thanh toán", form + table +
+                      f'<p>Sổ tài chính: {escape(ledger_summary or "chưa có dữ liệu")} · '
+                      f'{ledger_count} sự kiện</p>' + expense_form + ledger_table +
                       f'<p>Trang {page}/{pages} · {total} hồ sơ {" ".join(links)}</p>')
 
 
@@ -870,6 +933,234 @@ def report_table(title, columns, rows, empty):
     return f"<h2>{escape(title)}</h2><table><thead><tr>{headers}</tr></thead><tbody>{body}</tbody></table>"
 
 
+ADMIN_EN = {
+    "Quản trị": "Administration", "Tổng quan": "Overview", "Vận hành": "Operations",
+    "Đại lý": "Resellers", "API đại lý": "Reseller API", "Khách hàng": "Customers",
+    "Kho mã": "License inventory", "Kho mã nội bộ": "Internal inventory",
+    "Đơn hàng": "Orders", "Thanh toán": "Payments", "Cài đặt": "Settings",
+    "Từ ngày": "From", "Đến ngày": "To", "Mã khách": "Customer ID",
+    "Tìm đơn/sản phẩm": "Search order/product", "Trạng thái": "Status",
+    "Tất cả": "All", "Lọc": "Filter", "Xóa lọc": "Clear filters",
+    "Sổ thanh toán (không hiển thị mã charge)": "Payment records (charge IDs hidden)",
+    "Thời điểm UTC": "Time (UTC)", "Đơn": "Order", "Khách": "Customer",
+    "Sản phẩm": "Product", "Số tiền": "Amount", "Đơn vị": "Currency",
+    "Chưa có hóa đơn hoặc thanh toán.": "No invoices or payments.",
+    "Sổ sự kiện tài chính (số tiền âm là khoản chi/hoàn)": "Financial event ledger (negative values are expenses/refunds)",
+    "Loại": "Type", "Nguồn": "Source", "Tham chiếu": "Reference",
+    "Chưa có sự kiện tài chính.": "No financial events.",
+    "Ghi chi phí nhà cung cấp": "Record supplier expense",
+    "Nhập số tiền dương; sổ ghi thành khoản chi âm. Chỉ ghi sau khi có hóa đơn hoặc bằng chứng đối chiếu.":
+        "Enter a positive amount; the ledger records it as an expense. Record only with an invoice or reconciliation evidence.",
+    "Mã đơn BWD": "BWD order ID", "Chi phí": "Expense", "Tham chiếu hóa đơn": "Invoice reference",
+    "Bằng chứng/ghi chú": "Evidence/note", "Ghi khoản chi": "Record expense",
+    "Đang hoàn tiền": "Refund in progress", "Đã hoàn": "Refunded",
+    "Hoàn cần đối soát": "Refund needs review", "Đã thanh toán": "Paid",
+    "Chờ thanh toán": "Awaiting payment", "Đã xác nhận giả lập": "Mock confirmed",
+    "Thay đổi quản trị gần đây": "Recent admin changes", "Người thực hiện": "Actor",
+    "Thao tác": "Action", "Mục": "Item", "Giá trị": "Value", "Thời điểm UTC": "Time (UTC)",
+    "Lịch sử giá gần đây": "Recent pricing changes", "Phạm vi": "Scope", "Mục tiêu": "Target",
+    "Điểm cơ bản": "Basis points", "Chưa có thao tác quản trị.": "No admin actions.",
+    "Chưa có thay đổi giá.": "No pricing changes.", "Sản phẩm CanBoSo": "CanBoSo products",
+    "Chưa có ảnh chụp danh mục.": "No catalog snapshot is available.",
+    "Tìm theo ": "Search by ", "SKU hoặc tên": "SKU or name", "ID hoặc tên": "ID or name",
+    "Tìm": "Search", "Mã": "ID", "Tồn kho": "Stock", "Giá nhập": "Cost",
+    "Giá bán": "Selling price", "ID (0 để tạo mới)": "ID (0 to create)", "Tên": "Name",
+    "Giá vốn": "Cost", "Lưu sản phẩm": "Save product", "Đổi tên": "Rename",
+    "Xóa nhóm": "Delete category", "Lưu nhóm": "Save category",
+    "Quản lý nhóm sản phẩm BWD": "Manage BWD product categories", "Tạo nhóm": "Create category",
+    "Tên nhóm": "Category name", "Nhóm": "Category", "Gán nhóm cho sản phẩm (": "Assign categories to products (",
+    "Tìm mã hoặc tên": "Search ID or name", "Tên nhóm sản phẩm": "Product category",
+    "Khách hàng đã đăng ký": "Registered customers", "Mã khách": "Customer ID",
+    "Ngày tham gia UTC": "Joined (UTC)", "Ticket mở": "Open tickets", "Chưa có khách hàng.": "No customers.",
+    "Tìm theo tiền tố ID": "Search by ID prefix", "Đơn gần đây": "Recent orders",
+    "Khách chưa có đơn.": "This customer has no orders.", "Tổng VND": "Total VND", "Đã giao": "Delivered",
+    "Mô tả": "Description", "Bảo hành": "Warranty", "Hỗ trợ": "Support",
+    "Hiển thị ": "Showing ", " phản hồi mới nhất; còn ": " latest replies; ",
+    " phản hồi cũ hơn.": " older replies.", "Quản trị": "Administration", "Khách": "Customer",
+    "Đóng yêu cầu": "Close ticket", "Phản hồi": "Reply", "Gửi phản hồi": "Send reply",
+    "Cập nhật bảo hành": "Update warranty", "Lý do": "Reason", "Gán phụ trách": "Assign owner",
+    "Hạn ISO-8601 hoặc để trống": "Expiry (ISO-8601) or blank", "Chính sách/nguồn xác minh": "Verified policy/source",
+    "Lưu eligibility": "Save eligibility", "Chưa có tệp bằng chứng.": "No evidence files.",
+    "Bằng chứng mã hóa:": "Encrypted evidence:", "Tệp ảnh/PDF": "Image/PDF file",
+    "Lý do/ghi chú": "Reason/note", "Lưu bằng chứng mã hóa": "Save encrypted evidence",
+    "Đơn hàng gần đây": "Recent orders", "Số lượng": "Quantity", "Giá trị": "Value",
+    "Quy tắc giá": "Pricing rules", "Toàn shop": "Entire shop", "Loại hàng": "Product type",
+    "Nhóm BWD": "BWD category", "SKU": "SKU", "Chọn nhóm": "Select category",
+    "Lưu quy tắc": "Save rule", "Yêu cầu mới nhất": "Latest tickets", "Nội dung": "Content",
+    "Trao đổi": "Conversation", "Thao tác": "Actions", "Hàng đợi thông báo nhập kho": "Restock notification queue",
+    "Chờ gửi": "Pending", "Đang gửi": "Sending", "Đã gửi": "Sent", "Cần đối soát": "Needs review",
+    "Không có trạng thái gửi": "No delivery status", "Đối soát thông báo bảo hành": "Review warranty notifications",
+    "Kết quả gửi không rõ cần được kiểm tra trước khi xác nhận hoặc thử lại.":
+        "An uncertain send result must be reviewed before confirmation or retry.",
+    "ID thông báo": "Notification ID", "Lần gửi": "Send attempt", "Tạo lúc": "Created",
+    "Xác nhận đã gửi": "Confirm sent", "Thử lại": "Retry", "Bằng chứng": "Evidence",
+    "Đối soát giao MOCK": "Review mock delivery", "Không có đơn cần đối soát.": "No orders need review.",
+    "Thu hồi mã khả dụng": "Revoke available codes", "Nhập mã": "Import codes",
+    "Nhập mỗi mã một dòng": "Enter one code per line", "Hết hạn (ISO-8601 kèm múi giờ)": "Expiry (ISO-8601 with timezone)",
+    "Nhập mã đã mã hóa": "Import encrypted codes", "Tồn kho mã khả dụng": "Available code inventory",
+    "Lô và trạng thái": "Batches and status", "ID nội bộ": "Internal ID",
+    "Hiển thị ID nội bộ, không hiển thị giá trị mã. Tối đa 500 dòng gần nhất.":
+        "Shows internal IDs, never code values. Up to the 500 most recent rows.",
+    "ID mã": "Code ID", "Hết hạn": "Expires", "Lý do truy cập": "Access reason",
+    "Kho mã nội bộ chưa bật. Cấu hình INTERNAL_INVENTORY_KEY 32-byte hex rồi khởi động lại.":
+        "Internal inventory is disabled. Configure a 32-byte hex INTERNAL_INVENTORY_KEY and restart.",
+    "Lưu cài đặt": "Save settings", "Cài đặt quản trị": "Admin settings", "Múi giờ": "Timezone",
+    "Đại lý đã đăng ký": "Registered resellers", "Tạo khóa": "Issue key", "Thu hồi": "Revoke",
+    "Xoay khóa": "Rotate key", "Phê duyệt": "Approve", "Tạm ngưng": "Suspend",
+    "Đã hết hạn": "Expired", "Đang hoạt động": "Active", "Đang xem xét": "Under review",
+    "Chờ khách hàng": "Waiting for customer", "Chờ nhà cung cấp": "Waiting for supplier",
+    "Đã duyệt": "Approved", "Bị từ chối": "Rejected", "Đang chờ thay thế": "Replacement pending",
+    "Đang chờ hoàn tiền": "Refund pending", "Đã xử lý": "Resolved", "Đã đóng": "Closed",
+    "Đủ điều kiện": "Eligible", "Không đủ điều kiện": "Not eligible", "Chưa xác định": "Unknown",
+    "VND giả lập": "Mock VND", "Đã xác nhận": "Confirmed", "Số đơn": "Orders",
+    "Kênh": "Channel", "Thanh toán từ khi mở sổ": "Payments since ledger setup",
+    "Chưa có": "None", "Không xác định": "Unknown", "Tổng quan 7 ngày": "7-day overview",
+    "Lưu bằng chứng": "Save evidence", "Hoàn tiền": "Refund", "Đang xử lý": "Processing",
+    "Tiếng Việt": "Vietnamese", "Quản lý khóa Reseller API": "Manage Reseller API keys",
+    "Khóa chỉ hiện một lần khi tạo hoặc xoay. Bảng không hiển thị token hay hash.":
+        "Keys are shown once when issued or rotated. Tokens and hashes are never displayed in tables.",
+    "Tên đại lý": "Reseller name", "Cấp khóa": "Issue key", "Lượt trong phút hiện tại": "Requests this minute",
+    "Hồ sơ": "Profile", "Dùng gần nhất": "Last used", "Hồ sơ đăng ký tự phục vụ": "Self-service applications",
+    "Ngày tạo": "Created", "ID đơn": "Order ID", "Stock giả lập": "Mock stock",
+    "Mock VND đã xác nhận · 7 ngày UTC gần nhất": "Confirmed mock VND · last 7 UTC days",
+    "None thanh toán Mock VND trong 7 ngày gần nhất.": "No mock VND payments in the last 7 days.",
+    "Orders theo trạng thái": "Orders by status", "None đơn hàng.": "No orders.",
+    "Stock thấp nhất · tối đa 8 sản phẩm": "Lowest stock · up to 8 products",
+    " sản phẩm": " products", " khách": " customers",
+    "0 đ": "0 VND", "Kho giả lập": "Mock inventory", "Không có thông báo cần đối soát.": "No notifications need review.",
+    "50 khách đăng ký gần nhất": "50 most recent customers", "None khách đăng ký.": "No registered customers.",
+    "50 khóa đại lý cấp gần nhất": "50 most recently issued reseller keys",
+    "Chưa cấp khóa đại lý.": "No reseller keys have been issued.",
+    "Biên gộp ước tính từ đơn đã thanh toán (VND, chưa trừ phí)":
+        "Estimated gross margin from paid orders (VND, before fees)",
+    "Có giá vốn / đơn đã trả": "Orders with cost / paid", "Doanh thu đơn có ảnh chụp": "Revenue with captured cost",
+    "Cost đã chụp": "Captured cost", "Biên gộp ước tính": "Estimated gross margin",
+    "Thay đổi quy tắc giá": "Pricing rule changes", "None thay đổi quy tắc giá.": "No pricing rule changes.",
+    "Thay đổi danh mục giả lập": "Mock catalog changes", "None thay đổi danh mục.": "No catalog changes.",
+    "Thay đổi thông tin sản phẩm": "Product detail changes", "None thay đổi thông tin sản phẩm.": "No product detail changes.",
+    "Chi tiết chỉ có trạng thái; nội dung giao và mã thanh toán không hiển thị.":
+        "Only order status is shown; delivery content and payment identifiers are hidden.",
+    "Chờ đối soát": "Needs review", "Refund chờ đối soát": "Refund needs review", "Refunded tiền": "Refunded",
+    "ID sản phẩm": "Product ID", "Xuất kết quả:": "Export results:", " đơn": " orders", " hồ sơ": " profiles",
+    "Sổ tài chính: chưa có dữ liệu · ": "Financial ledger: no data · ", " events": " events",
+    "Chỉ hiển thị mode và các cổng tắc không bí mật; trang này không sửa cấu hình.":
+        "Displays only the mode and non-secret feature switches; this page does not edit configuration.",
+    "Settings runtime (chỉ đọc)": "Runtime settings (read-only)", "Cấu hình": "Setting",
+    "Chế độ cửa hàng": "Shop mode", "Cho phép mua trực tiếp": "Live purchase enabled",
+    "Gửi thông báo nhập kho giả lập": "Send mock restock notifications",
+    "Gửi thông báo nhập kho CanBoSo": "Send CanBoSo restock notifications",
+    "Internal inventory (chỉ MOCK)": "Internal inventory (MOCK only)", "Tắt": "Off",
+    "Chờ thanh toán": "Awaiting payment", "Đã thanh toán": "Paid", "Đã giao": "Delivered",
+    "Refund đang xử lý": "Refund in progress", "Refund cần đối soát": "Refund needs review",
+    "Đã xác nhận giả lập": "Mock confirmed", "Đã hoàn": "Refunded",
+    "Mã sản phẩm": "Product ID", "Xuất kết quả: CSV": "Export: CSV",
+    "Quản lý khách hàng": "Customer management", "Danh mục": "Catalog", "Giá trị đơn": "Order value",
+    "Không phân nhóm": "Uncategorized", "Chi tiết sản phẩm · thông tin sản phẩm mẫu": "Product details · mock product metadata",
+    "Thông tin do BWD quản lý cho từng sản phẩm mẫu.": "BWD-managed metadata for each mock product.",
+    "Thời hạn": "Duration", "Chính sách bảo hành": "Warranty policy", "Lưu thông tin": "Save details",
+    "Category và ánh xạ do BWD sở hữu; dữ liệu catalog CanBoSo chỉ được đọc.":
+        "Categories and mappings are owned by BWD; CanBoSo catalog data is read-only.",
+    "BWD category (chỉ dùng khi phạm vi là nhóm)": "BWD category (only for category scope)",
+    "Chế độ MOCK": "MOCK mode", "Page 1/1 · 1 sản phẩm": "Page 1/1 · 1 product",
+    "Page 1/1 · 0 khách": "Page 1/1 · 0 customers", "Page 1/1 · 0 đơn": "Page 1/1 · 0 orders",
+    "Stock giả lập": "Mock stock", "Mock VND đã xác nhận · 7 ngày UTC gần nhất": "Confirmed mock VND · last 7 UTC days",
+    "None thanh toán Mock VND trong 7 ngày gần nhất.": "No mock VND payments in the last 7 days.",
+    "Orders theo trạng thái": "Orders by status", "None đơn hàng.": "No orders.",
+    "Stock thấp nhất · tối đa 8 sản phẩm": "Lowest stock · up to 8 products",
+    "None khách đăng ký.": "No registered customers.", "Cost đã chụp": "Captured cost",
+    "None thay đổi quy tắc giá.": "No pricing rule changes.", "None thay đổi danh mục.": "No catalog changes.",
+    "None thay đổi thông tin sản phẩm.": "No product detail changes.",
+    "Quản lý khóa Reseller API": "Manage Reseller API keys",
+    "Hoàn tiền chờ đối soát": "Refund needs review", "Đã hoàn tiền": "Refunded",
+    "Chỉ hiển thị mode và các công tắc không bí mật; trang này không sửa cấu hình.":
+        "Displays only the mode and non-secret feature switches; this page does not edit configuration.",
+    "Cài đặt runtime (chỉ đọc)": "Runtime settings (read-only)",
+    "Kho mã nội bộ (chỉ MOCK)": "Internal inventory (MOCK only)",
+    "Category và ánh xạ do BWD sở hữu; dữ liệu catalog CanBoSo chỉ được đọc.":
+        "Categories and mappings are owned by BWD; CanBoSo catalog data is read-only.",
+    "BWD category (chỉ dùng khi phạm vi là nhóm)": "BWD category (only for category scope)",
+    "Không phân nhóm": "Uncategorized", "Thời hạn": "Duration", "Chính sách bảo hành": "Warranty policy",
+    "Lưu thông tin": "Save details",
+    "Tồn kho giả lập": "Mock stock",
+    "VND giả lập đã xác nhận · 7 ngày UTC gần nhất": "Confirmed mock VND · last 7 UTC days",
+    "Chưa có thanh toán VND giả lập trong 7 ngày gần nhất.": "No mock VND payments in the last 7 days.",
+    "Telegram Stars đã thu · 7 ngày UTC gần nhất": "Telegram Stars collected · last 7 UTC days",
+    "Chưa có thanh toán Stars trong 7 ngày gần nhất.": "No Stars payments in the last 7 days.",
+    "Đơn hàng theo trạng thái": "Orders by status", "Chưa có đơn hàng.": "No orders.",
+    "Tồn kho thấp nhất · tối đa 8 sản phẩm": "Lowest stock · up to 8 products",
+    "Chưa có số liệu tồn kho.": "No stock data.", "Kho giả lập": "Mock inventory",
+    "Quản lý khóa API đại lý": "Manage Reseller API keys",
+    "Khóa chỉ hiện một lần khi tạo hoặc xoay. Bảng không hiển thị token hay hash.":
+        "Keys are shown once when issued or rotated. Tokens and hashes are never displayed in tables.",
+    "Chưa có khách đăng ký.": "No registered customers.",
+    "Chưa cấp khóa đại lý.": "No reseller keys issued.", "ID khóa": "Key ID",
+    "Ngày đăng ký (UTC)": "Registration date (UTC)", "Đơn đã tạo": "Orders created",
+    "Yêu cầu đang mở": "Open tickets", "Thay đổi danh mục giả lập": "Mock catalog changes",
+    "Chưa có thay đổi danh mục.": "No catalog changes.", "Chưa có thay đổi quy tắc giá.": "No pricing rule changes.",
+    "Chưa có thay đổi thông tin sản phẩm.": "No product detail changes.",
+    "Tên đại lý": "Reseller name", "Cấp khóa": "Issue key", "Lượt trong phút hiện tại": "Requests this minute",
+    "Chưa đồng bộ danh mục.": "Catalog has not been synced.",
+    "Chưa có sản phẩm để chỉnh sửa.": "No products available to edit.",
+    "Chi tiết sản phẩm · thông tin sản phẩm mẫu": "Product details · mock product metadata",
+    "Thông tin do BWD quản lý cho từng sản phẩm mẫu.": "BWD-managed metadata for each mock product.",
+    "Nhóm BWD (chỉ dùng khi phạm vi là nhóm)": "BWD category (only for category scope)",
+    "Không có trạng thái gửi": "No delivery status",
+    "BWD · Quản trị": "BWD · Administration", "BWD Auto Shop · Quản trị": "BWD Auto Shop · Administration",
+    "BWD · Vận hành": "BWD · Operations", "BWD Auto Shop · Vận hành": "BWD Auto Shop · Operations",
+    "BWD · Đại lý": "BWD · Resellers", "BWD Auto Shop · Đại lý": "BWD Auto Shop · Resellers",
+    "BWD · Khách hàng": "BWD · Customers", "BWD Auto Shop · Khách hàng": "BWD Auto Shop · Customers",
+    "BWD · Kho mã": "BWD · License inventory", "BWD Auto Shop · Kho mã": "BWD Auto Shop · License inventory",
+    "BWD · Đơn hàng": "BWD · Orders", "BWD Auto Shop · Đơn hàng": "BWD Auto Shop · Orders",
+    "BWD · Thanh toán": "BWD · Payments", "BWD Auto Shop · Thanh toán": "BWD Auto Shop · Payments",
+    "BWD · Cài đặt": "BWD · Settings", "BWD Auto Shop · Cài đặt": "BWD Auto Shop · Settings",
+    "Từ ngày ": "From ", "Đến ngày ": "To ", "Trạng thái ": "Status ",
+    "Tên đại lý ": "Reseller name ", "Chưa có hồ sơ.": "No applications.",
+    "Mã đơn": "Order ID", "Mã khách": "Customer ID", "Mã sản phẩm": "Product ID",
+    "Tìm theo ID hoặc tên": "Search by ID or name", "Tìm theo tiền tố ID": "Search by ID prefix",
+    "Gán nhóm cho sản phẩm (1)": "Assign categories to products (1)", "Tìm mã hoặc tên": "Search ID or name",
+    "Quản lý nhóm sản phẩm BWD · MOCK": "Manage BWD product categories · MOCK",
+    "Nhóm và ánh xạ do BWD sở hữu; dữ liệu catalog CanBoSo chỉ được đọc.":
+        "Categories and mappings are owned by BWD; CanBoSo catalog data is read-only.",
+    "ID (0 để tạo mới)": "ID (0 to create)", "Tên ": "Name ", "Giá vốn ": "Cost ",
+    "Tồn kho ": "Stock ", "Phạm vi ": "Scope ", "Mục ": "Target ",
+    "Nhóm BWD (chỉ dùng khi phạm vi là nhóm) ": "BWD category (only for category scope) ",
+    "Điểm cơ bản ": "Basis points ", "Xuất kết quả:": "Export results:",
+    "Mã khách ": "Customer ID ", "Tìm đơn/sản phẩm ": "Search order/product ",
+    "Mã đơn BWD ": "BWD order ID ", "Chi phí ": "Expense ", "Đơn vị ": "Currency ",
+    "Tham chiếu hóa đơn ": "Invoice reference ", "Bằng chứng/ghi chú ": "Evidence/note ",
+    "Tạo lúc (UTC)": "Created (UTC)", "Sổ tài chính: chưa có dữ liệu · 0 sự kiện": "Financial ledger: no data · 0 events",
+    "Sổ tài chính: chưa có dữ liệu · 0 events": "Financial ledger: no data · 0 events",
+    "Trang 1/1 · 0 khách": "Page 1/1 · 0 customers", "Trang 1/1 · 0 đơn": "Page 1/1 · 0 orders",
+    "Trang 1/1 · 0 hồ sơ": "Page 1/1 · 0 records",
+    "Trang 1/1 · 0 hồ sơ ": "Page 1/1 · 0 records ",
+    "Giá vốn đã chụp": "Captured cost", "BWD category (chỉ dùng khi phạm vi là nhóm)": "BWD category (only for category scope)",
+    "Trang ": "Page ", " hồ sơ": " records", " sự kiện": " events",
+    "BWD Auto Shop · ": "BWD Auto Shop · ",
+}
+
+
+def translate_admin_html(body):
+    """Translate exact known UI text nodes; leave dynamic and user-supplied text intact."""
+    import re
+
+    def translate_node(match):
+        value = match.group(1)
+        return ">" + ADMIN_EN.get(value, value) + "<"
+
+    body = re.sub(r">([^<>]*)<", translate_node, body)
+    body = body.replace('<html lang="vi">', '<html lang="en">')
+    return body
+
+
+def admin_translation_missing_keys(body):
+    """Report catalogued Vietnamese text nodes still visible in an English page."""
+    import re
+
+    nodes = re.findall(r">([^<>]*)<", body)
+    return tuple(sorted({node for node in nodes
+                         if node in ADMIN_EN and ADMIN_EN[node] != node}))
+
+
 def audit_sections(db, tables):
     sections = []
     if "admin_actions" in tables:
@@ -1193,7 +1484,8 @@ nav a{{color:#a9cdff;padding:8px}} nav [aria-current]{{background:#1d2941;color:
 @media(max-width:700px){{.layout{{display:block}}nav{{position:static;display:flex}}body{{padding:12px}}}}
 @media(max-width:480px){{.bar-chart li{{grid-template-columns:minmax(70px,1fr) minmax(40px,1fr)}}.bar-chart li strong{{grid-column:1/-1}}}}
 button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}}
-</style><div class="layout"><nav aria-label="Quản trị">{navigation}</nav>
+</style><div class="layout"><nav aria-label="Quản trị">{navigation}
+<a href="/language?lang=en">English</a><a href="/language?lang=vi">Tiếng Việt</a></nav>
 <main><h1>BWD Auto Shop · {title}</h1>{contents}</main></div></html>"""
 
 
@@ -1345,6 +1637,21 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
                 f'<input type="hidden" name="id" value="{ident}"><label>Hạn ISO-8601 hoặc để trống <input name="expires_at" maxlength="40" value="{escape(row["expires_at"] or "", quote=True)}"></label>'
                 f'<label>Chính sách/nguồn xác minh <input name="reason" maxlength="200" required></label><button>Lưu eligibility</button></form>'
             )
+            if shop.warranty_attachments is not None:
+                attachments = shop.warranty_attachments.list_for_owner(row["owner"], ident)
+                listed = " · ".join(
+                    f'<a href="/warranty-attachments/{item["id"]}?evidence=Warranty+review">'
+                    f'{escape(item["filename"])} · {item["size"]:,} B</a>' for item in attachments
+                ) or "Chưa có tệp bằng chứng."
+                action += (
+                    f"<p>Bằng chứng mã hóa: {listed}</p>"
+                    '<form method="post" action="/warranty/attachment" enctype="multipart/form-data">'
+                    f'<input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
+                    f'<input type="hidden" name="ticket" value="{ident}">'
+                    '<label>Tệp ảnh/PDF <input type="file" name="file" accept="image/jpeg,image/png,image/webp,application/pdf" required></label>'
+                    '<label>Lý do/ghi chú <input name="evidence" maxlength="200" required></label>'
+                    '<button>Lưu bằng chứng mã hóa</button></form>'
+                )
         rows.append(
             f"<tr><td>{ident}</td><td>{kind}</td><td>{escape(row['body'])}</td>"
             f"<td>{escape(row['warranty_status'] or row['status'])} · {escape(row['eligibility'] or '—')} · "
@@ -1404,6 +1711,14 @@ def handler_for(shop, password, *, mode="MOCK"):
 
     class Handler(BaseHTTPRequestHandler):
         def respond(self, status, body="", headers=(), content_type="text/html; charset=utf-8"):
+            if isinstance(body, str) and content_type.startswith("text/html"):
+                cookie = SimpleCookie()
+                try:
+                    cookie.load(self.headers.get("Cookie", ""))
+                except Exception:
+                    cookie = SimpleCookie()
+                if cookie.get("bwd_admin_lang") and cookie["bwd_admin_lang"].value == "en":
+                    body = translate_admin_html(body)
             data = body if isinstance(body, bytes) else body.encode()
             self.send_response(status)
             self.send_header("Content-Type", content_type)
@@ -1428,7 +1743,14 @@ def handler_for(shop, password, *, mode="MOCK"):
             if self.authorized():
                 parsed = urlsplit(self.path)
                 query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=10)
-                if parsed.path == "/":
+                if parsed.path == "/language":
+                    locale = query.get("lang", [""])[0]
+                    if locale not in ("vi", "en"):
+                        self.respond(400)
+                        return
+                    self.respond(303, "", (("Location", "/"),
+                                             ("Set-Cookie", f"bwd_admin_lang={locale}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000")))
+                elif parsed.path == "/":
                     inventory_query = query.get("inventory_q", [""])[0]
                     inventory_page = query.get("inventory_page", ["1"])[0]
                     category_query = query.get("category_q", [""])[0]
@@ -1516,11 +1838,32 @@ def handler_for(shop, password, *, mode="MOCK"):
                     payment_filters = {key: query.get(key, [""])[0]
                                        for key in ("date_from", "date_to", "owner", "search", "status")}
                     try:
-                        html = payments_page(shop, int(page), filters=payment_filters)
+                        html = payments_page(shop, int(page), filters=payment_filters, csrf=csrf)
                     except ValueError as error:
                         self.respond(400, admin_page("Thanh toán", f"<p>{escape(str(error))}</p>"))
                         return
                     self.respond(200, html)
+                elif parsed.path.startswith("/warranty-attachments/"):
+                    if shop.warranty_attachments is None:
+                        self.respond(404)
+                        return
+                    raw_id = parsed.path.removeprefix("/warranty-attachments/")
+                    evidence = query.get("evidence", [""])[0]
+                    if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 19:
+                        self.respond(404)
+                        return
+                    try:
+                        attachment = shop.warranty_attachments.read_admin(
+                            int(raw_id), actor=0, evidence=evidence,
+                        )
+                    except ValueError:
+                        self.respond(404)
+                        return
+                    filename = quote(attachment["filename"])
+                    self.respond(200, attachment["data"], (
+                        ("Content-Disposition", f"attachment; filename*=UTF-8''{filename}"),
+                        ("X-Content-Type-Options", "nosniff"),
+                    ), content_type=attachment["mime_type"])
                 else:
                     self.respond(404)
 
@@ -1535,6 +1878,7 @@ def handler_for(shop, password, *, mode="MOCK"):
             inventory_paths = ("/internal-inventory/enable", "/internal-inventory/import",
                                "/internal-inventory/expire")
             if self.path not in ("/tickets/close", "/tickets/reply", "/pricing", "/products", "/product-details",
+                                 "/financial-events/expense", "/warranty/attachment",
                                  "/categories/create", "/categories/rename", "/categories/delete",
                                  "/categories/assign",
                                  *reseller_paths, *action_paths, *inventory_paths):
@@ -1542,18 +1886,19 @@ def handler_for(shop, password, *, mode="MOCK"):
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                size_limit = 2_500_000 if self.path == "/internal-inventory/import" else 8192
+                size_limit = (2_500_000 if self.path == "/internal-inventory/import" else
+                              5_500_000 if self.path == "/warranty/attachment" else 8192)
                 if not 0 < size <= size_limit:
                     raise ValueError
                 body = self.rfile.read(size)
                 content_type = self.headers.get("Content-Type", "")
                 upload = None
                 if content_type.lower().startswith("multipart/form-data"):
-                    if self.path != "/internal-inventory/import":
+                    if self.path not in ("/internal-inventory/import", "/warranty/attachment"):
                         raise ValueError
                     form, upload = parse_inventory_upload(content_type, body)
                 else:
-                    form = parse_qs(body.decode(), keep_blank_values=True, max_num_fields=6)
+                    form = parse_qs(body.decode(), keep_blank_values=True, max_num_fields=12)
                 token, = form["csrf"]
             except (KeyError, ValueError):
                 self.respond(400)
@@ -1586,8 +1931,8 @@ def handler_for(shop, password, *, mode="MOCK"):
                         message = f"Đã thu hồi {changed} mã đang khả dụng."
                     else:
                         expires_at, = form.get("expires_at", [""])
-                        if upload and upload[1]:
-                            filename, data = upload
+                        if upload and upload[2]:
+                            filename, _mime_type, data = upload
                             extension = filename.rsplit(".", 1)[-1].casefold() if "." in filename else ""
                             if extension == "csv":
                                 count = shop.internal_inventory.import_csv(product, data, expires_at=expires_at)
@@ -1608,6 +1953,33 @@ def handler_for(shop, password, *, mode="MOCK"):
                         message = f"Đã nhập {count} mã; nội dung mã không được ghi vào audit."
                     self.respond(200, admin_page("Kho mã", f"<p>{escape(message)}</p>" +
                                                  internal_inventory_contents(shop, csrf)))
+                    return
+                elif self.path == "/warranty/attachment":
+                    if shop.warranty_attachments is None or upload is None:
+                        self.respond(403)
+                        return
+                    raw_ticket, = form["ticket"]
+                    evidence, = form["evidence"]
+                    filename, mime_type, data = upload
+                    if (not raw_ticket.isascii() or not raw_ticket.isdigit() or len(raw_ticket) > 19
+                            or not 0 < int(raw_ticket) < 2**63
+                            or not 1 <= len(evidence.strip()) <= 200 or not data):
+                        raise ValueError("Tệp hoặc thông tin hồ sơ không hợp lệ.")
+                    ticket_id = int(raw_ticket)
+                    with closing(shop.connect()) as db:
+                        ticket = db.execute(
+                            "SELECT owner FROM warranty_cases WHERE ticket_id=?", (ticket_id,),
+                        ).fetchone()
+                    if ticket is None:
+                        raise ValueError("Không tìm thấy hồ sơ bảo hành.")
+                    attachment_id = shop.warranty_attachments.add(
+                        ticket["owner"], ticket_id, filename, mime_type, data, actor=0,
+                    )
+                    record_admin_change(shop, "add_warranty_attachment", ticket_id,
+                                        f"attachment {attachment_id}: {evidence.strip()[:120]}")
+                    self.respond(200, dashboard(
+                        shop, csrf, mock_products=products is not None, mode=mode,
+                    ))
                     return
                 elif self.path == "/warranty/state":
                     raw_id, = form["id"]
@@ -1653,6 +2025,38 @@ def handler_for(shop, password, *, mode="MOCK"):
                         return
                     record_admin_change(shop, "warranty_notification_review", notification_id,
                                         f"{decision}:{result}")
+                elif self.path == "/financial-events/expense":
+                    request_id, = form["request_id"]
+                    order_id, = form["order_id"]
+                    raw_amount, = form["amount"]
+                    currency, = form["currency"]
+                    reference, = form.get("reference", [""])
+                    evidence, = form["evidence"]
+                    if (not 16 <= len(request_id) <= 100
+                            or any(not (character.isascii() and (character.isalnum() or character in "_-"))
+                                   for character in request_id)
+                            or not 1 <= len(order_id) <= 128
+                            or not raw_amount.isascii() or not raw_amount.isdigit() or len(raw_amount) > 13
+                            or not 1 <= int(raw_amount) <= 1_000_000_000_000
+                            or currency not in ("VND", "USD") or len(reference) > 200
+                            or not 1 <= len(evidence.strip()) <= 500):
+                        raise ValueError("Thông tin chi phí hoặc bằng chứng không hợp lệ.")
+                    with closing(shop.connect()) as db:
+                        if db.execute("SELECT 1 FROM orders WHERE id=?", (order_id,)).fetchone() is None:
+                            raise ValueError("Không tìm thấy đơn BWD được tham chiếu.")
+                    values = shop.financial_ledger.event_values(
+                        idempotency_key="admin-expense:" + request_id,
+                        event_type="SUPPLIER_EXPENSE", amount=-int(raw_amount), currency=currency,
+                        source="ADMIN_WEB", order_id=order_id, reference=reference.strip() or None,
+                        actor=0, evidence=evidence.strip(),
+                    )
+                    with closing(shop.connect()) as db, db:
+                        db.execute("BEGIN IMMEDIATE")
+                        shop.financial_ledger.record_in(db, values)
+                    record_admin_change(shop, "supplier_expense", order_id,
+                                        f"{currency} {-int(raw_amount)} · {evidence.strip()[:120]}")
+                    self.respond(200, payments_page(shop, csrf=csrf))
+                    return
                 elif self.path == "/resellers/issue":
                     label, = form["label"]
                     label = label.strip()
@@ -1957,6 +2361,12 @@ def main():
     if mode not in databases:
         raise SystemExit("SHOP_MODE chưa được hỗ trợ.")
     shop = Shop(os.getenv(*databases[mode]))
+    attachment_key = os.getenv("WARRANTY_ATTACHMENT_KEY")
+    if attachment_key:
+        try:
+            shop.configure_warranty_attachments(bytes.fromhex(attachment_key))
+        except ValueError:
+            raise SystemExit("WARRANTY_ATTACHMENT_KEY cần là 64 ký tự hex.") from None
     inventory_key = os.getenv("INTERNAL_INVENTORY_KEY")
     if mode == "MOCK" and inventory_key:
         try:

@@ -45,3 +45,29 @@ Test data used temporary SQLite databases and synthetic codes. No Telegram trans
 - Focused supplier/warranty tests after the final malformed-claim regression: **26 passed**.
 - Final full regression after the order-group schema/model draft and payment filters: `.venv\Scripts\python.exe -m unittest -q` — **254 passed in 44.882 s**.
 - Focused affected suites: supplier/warranty 26 passed; Admin Web 28 passed; shop/order export 26 passed; checkout/Stars/fulfillment 29 passed. Compile-all and `git diff --check` are rerun during the final shipping check. No Docker Engine, live API, payment or supplier was used.
+
+## V9.1 continuation verification
+
+- `test_supplier_providers`: **8 passed** using fake CanBoSo responses, local mock provider and synthetic encrypted inventory. No live provider call was made.
+- `test_reseller test_care`: **26 passed**, including legacy expiry migration and active warranty notification send guard/heartbeat.
+- `test_internal_inventory`: **12 passed**, including the corrected EXPIRE audit action.
+- `test_shop test_stars test_telegram_ui test_fulfillment test_supplier_checkout test_refunds`: **66 passed**, covering group checkout, sequential Stars invoice coordination and resume.
+- `test_financial_ledger test_admin_web test_refunds test_stars`: **46 passed**, covering atomic sales/refunds, masked charge references, and CSRF/idempotent evidence-bound expense entry.
+- `test_supplier_registry`: **9 passed** after quarantine was changed to ignore in-process active provider calls.
+- Last complete full run after provider adapter, group checkout, ledger integration and reseller/warranty fixes: **277 tests passed in 57.879 s**. After adding the expense route, one full run passed 277 before the final test was added; the next run reached 278 tests but exposed the active-call quarantine race. The fix is now covered by the focused 9-test suite; record the final full-run result below after rerun.
+- AST scan: **75 root Python files and 798 symbols**. `test_docker_config test_schema` passed 4 tests. `compileall` and `git diff --check` passed before the final supplier race fix; rerun before shipping.
+- After that run, Admin Web received the VI/EN cookie selector/common payment translation, encrypted warranty attachment storage/configuration, and authenticated multipart upload/download. Final complete regression: `.venv\Scripts\python.exe -m unittest -q` — **283 tests passed in 58.058 s**.
+- Final static/config checks: `.venv\Scripts\python.exe -m compileall -q -x "^work\\" .`, `git diff --check`, and `docker compose config --quiet` all passed. Current AST inventory: **77 root Python files, 817 class/function/method symbols**.
+- Encrypted attachment tests use synthetic PNG bytes and temporary SQLite. Telegram `getFile`, live bot, supplier POST, real payment, Docker Engine, and deploy were not exercised.
+- Shipping SHA and remote comparison are appended below after push.
+
+## V9.1 continuation final verification
+
+- Full regression after Telegram warranty ingress and Admin locale/audit changes: `.venv\Scripts\python.exe -m unittest -q` — **290 passed in 104.890 s**.
+- Focused Admin Web and Telegram Admin suites: **48 passed in 24.662 s**. The HTTP audit checks eight primary admin pages; exact-node translation preserves user-entered product/message text. Telegram Admin English tests cover help, fixed errors, localized warranty actions and customer/order summaries.
+- Focused customer localization run: `.venv\Scripts\python.exe -m unittest -q test_bot_locale test_care test_telegram_ui test_wallet test_order_export` — **71 passed in 41.920 s**, covering language persistence, menu/catalog/cart, Stars and order history, wallet, restock, reseller API, support/warranty and generic English errors.
+- Warranty attachment/storage/Telegram ingress plus Docker closure tests: **9 passed**. Fake Bot API file metadata/download transports verified owner isolation, explicit caption opt-in, signature/size checks and safe duplicate persistence.
+- Current AST inventory: **79 root Python files and 843 class/function/method symbols**. Regenerated `FUNCTION_LEVEL_COMPARISON.md` and the fixed 40-row/20-group register: 37 applicable, 23 offline-verified, 36 source-present, 0 live-verified.
+- `.venv\Scripts\python.exe -m compileall -q -x "^work\\" .`, `git diff --check`, and `docker compose config --quiet` passed. Compose config was validated without starting Docker Engine or a container.
+- Telegram docs checked against Bot API **10.5** (changelog dated 2026-11-22) and official `getFile`: the documented download limit is 20 MB; BWD intentionally enforces 5 MiB. The bot uses Python's standard-library HTTPS adapter, not an installed Telegram client library.
+- No live Telegram `getFile`, supplier POST, payment, deployment, Docker Engine or production database operation occurred.

@@ -12,6 +12,7 @@ from order_costs import OrderCostSnapshots
 from pricing import Pricing
 from product_categories import ProductCategories
 from catalog_ui import render_category_page
+from financial_ledger import FinancialLedger
 
 
 def price(cost: int) -> int:
@@ -82,11 +83,19 @@ class Shop:
             )""",
             "CREATE INDEX order_group_items_order_idx ON order_group_items(order_id)",
         )))
+        self.financial_ledger = FinancialLedger(self)
         self.pricing = Pricing(self)
         self.categories = ProductCategories(self)
         self.languages = CustomerLanguages(self)
         self.order_costs = OrderCostSnapshots(self)
         self.internal_inventory = None
+        self.warranty_attachments = None
+
+    def configure_warranty_attachments(self, key):
+        from warranty_attachments import WarrantyAttachments
+
+        self.warranty_attachments = WarrantyAttachments(self, key)
+        return self.warranty_attachments
 
     def configure_internal_inventory(self, key):
         if os.getenv("SHOP_MODE", "MOCK") != "MOCK":
@@ -345,6 +354,11 @@ class Shop:
                     raise ValueError("Tồn kho đã thay đổi; nhóm đơn chưa được xác nhận.")
                 db.execute("INSERT INTO mock_payments(order_id,amount) VALUES (?,?)",
                            (row["order_id"], row["total"]))
+                self.financial_ledger.record_in(db, self.financial_ledger.event_values(
+                    idempotency_key=f"mock-sale:{row['order_id']}", event_type="SALE",
+                    amount=row["total"], currency="VND", source="MOCK_PAYMENT",
+                    order_id=row["order_id"], reference=row["order_id"],
+                ))
             db.execute("UPDATE order_groups SET state='PAID' WHERE id=?", (group_id,))
 
     def refresh_order_group(self, db, order_id):
@@ -432,6 +446,11 @@ class Shop:
                 "INSERT INTO mock_payments(order_id, amount) VALUES (?, ?)",
                 (order, row["total"])
             )
+            self.financial_ledger.record_in(db, self.financial_ledger.event_values(
+                idempotency_key=f"mock-sale:{order}", event_type="SALE",
+                amount=row["total"], currency="VND", source="MOCK_PAYMENT",
+                order_id=order, reference=order,
+            ))
 
     def fulfill_mock(self, order=None):
         with closing(self.connect()) as db, db:
@@ -578,6 +597,7 @@ def main():
     from supplier import render_catalog
     from bot_locale import command_args, customer_error, customer_invoice, language_reply, main_keyboard
     from telegram_ui import TelegramUI, cart_screen, catalog_keyboard, product_screen
+    from warranty_telegram import download_telegram_file, ingest_warranty_message
 
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST", "LIVE_PURCHASE"):
@@ -603,6 +623,12 @@ def main():
             shop.configure_internal_inventory(bytes.fromhex(os.environ["INTERNAL_INVENTORY_KEY"]))
         except ValueError:
             raise SystemExit("INTERNAL_INVENTORY_KEY cần là 64 ký tự hex.") from None
+    attachment_key = os.getenv("WARRANTY_ATTACHMENT_KEY")
+    if attachment_key:
+        try:
+            shop.configure_warranty_attachments(bytes.fromhex(attachment_key))
+        except ValueError:
+            raise SystemExit("WARRANTY_ATTACHMENT_KEY cần là 64 ký tự hex.") from None
     if not live_sales:
         shop.seed()
     care = CustomerCare(shop)
@@ -751,6 +777,14 @@ def main():
                 owner = message.get("from", {}).get("id")
                 if chat.get("type") != "private" or type(owner) is not int or chat.get("id") != owner:
                     continue
+                attachment_reply = ingest_warranty_message(
+                    shop.warranty_attachments, owner, message,
+                    lookup_file=lambda file_id: call("getFile", file_id=file_id),
+                    download_file=lambda file_path: download_telegram_file(token, file_path),
+                )
+                if attachment_reply is not None:
+                    call("sendMessage", chat_id=owner, text=attachment_reply)
+                    continue
                 args = command_args(message.get("text", ""))
                 if not args:
                     continue
@@ -824,7 +858,7 @@ def main():
                                 continue
                             answer = mock_reply(shop, owner, ["/buy", str(product), str(quantity)], mode, locale)
                     elif args and args[0] in admin.commands:
-                        answer = admin.reply(owner, args)
+                        answer = admin.reply(owner, args, locale=locale)
                     elif mode == "LIVE_READ_ONLY" and args and args[0] in ("/buy", "/pay"):
                         answer = tr(locale, "Giao dịch đang khóa. Bạn có thể xem danh mục.",
                                     "Purchases are disabled. You can browse the catalog.")

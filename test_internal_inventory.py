@@ -110,6 +110,10 @@ class InternalInventoryTests(unittest.TestCase):
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM internal_inventory_audit WHERE product=?", (self.product,),
             ).fetchone()[0], 4)
+            self.assertEqual(db.execute(
+                "SELECT action FROM internal_inventory_audit WHERE product=? ORDER BY id DESC LIMIT 1",
+                (self.product,),
+            ).fetchone()[0], "EXPIRE")
 
     def test_v1_inventory_migration_preserves_encrypted_items(self):
         path = Path(self.shop.path).with_name("legacy-inventory.sqlite")

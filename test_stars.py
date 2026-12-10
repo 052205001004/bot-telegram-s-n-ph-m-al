@@ -27,6 +27,7 @@ class StarsTests(unittest.TestCase):
         self.assertFalse(self.stars.precheckout(12, dict(self.query, id="other-query")))
         for _ in range(2):
             self.assertEqual(self.stars.paid(12, self.query), self.order)
+        self.assertEqual(self.shop.financial_ledger.totals("XTR"), {"SALE": 100})
         with self.assertRaises(ValueError):
             self.stars.paid(12, dict(self.query, telegram_payment_charge_id="other-charge"))
         restarted = Stars(self.shop, bytes(32))

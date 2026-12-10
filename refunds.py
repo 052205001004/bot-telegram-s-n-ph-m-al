@@ -21,7 +21,7 @@ class Refunds:
             if old is not None:
                 return old["state"]
             row = db.execute(
-                "SELECT i.charge_id,o.owner,j.state AS delivery,s.state AS supplier "
+                "SELECT i.charge_id,i.amount,o.owner,j.state AS delivery,s.state AS supplier "
                 "FROM stars_invoices i JOIN orders o ON o.id=i.order_id "
                 "JOIN stars_jobs j ON j.order_id=i.order_id "
                 "LEFT JOIN supplier_jobs s ON s.order_id=i.order_id WHERE i.order_id=?",
@@ -49,6 +49,12 @@ class Refunds:
                 "UPDATE stars_refunds SET state=? WHERE order_id=? AND state='REQUESTING'",
                 ("REFUNDED" if confirmed else "NEEDS_REVIEW", order),
             )
+            if confirmed:
+                self.shop.financial_ledger.record_in(db, self.shop.financial_ledger.event_values(
+                    idempotency_key=f"stars-refund:{order}", event_type="REFUND",
+                    amount=-row["amount"], currency="XTR", source="TELEGRAM_STARS_REFUND",
+                    order_id=order, reference=row["charge_id"],
+                ))
             return db.execute(
                 "SELECT state FROM stars_refunds WHERE order_id=?", (order,)
             ).fetchone()[0]
@@ -68,5 +74,10 @@ class Refunds:
                 "VALUES (?, 'REFUNDED', 'Telegram refunded_payment') "
                 "ON CONFLICT(order_id) DO UPDATE SET state='REFUNDED'", (order,),
             )
+            self.shop.financial_ledger.record_in(db, self.shop.financial_ledger.event_values(
+                idempotency_key=f"stars-refund:{order}", event_type="REFUND",
+                amount=-invoice["amount"], currency="XTR", source="TELEGRAM_STARS_REFUND",
+                order_id=order, reference=charge,
+            ))
             db.execute("UPDATE stars_jobs SET body=NULL WHERE order_id=? AND state='READY'", (order,))
             return order

@@ -36,6 +36,8 @@ class RefundTests(unittest.TestCase):
         self.assertIsNone(self.fulfillment.process_one(buy))
         buy.assert_not_called()
         self.assertEqual(self.stars.history(7)[0]["state"], "REFUND_REFUNDED")
+        self.assertEqual(self.stars.shop.financial_ledger.totals("XTR"),
+                         {"REFUND": -20, "SALE": 20})
 
     def test_unknown_refund_holds_order(self):
         call = Mock(side_effect=TimeoutError)

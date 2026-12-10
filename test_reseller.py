@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
@@ -136,6 +137,23 @@ class ResellerTests(unittest.TestCase):
             self.api.authenticate("Bearer " + replacement)
         with self.assertRaisesRegex(ValueError, "chưa được duyệt"):
             self.api.rotate_profile_key(owner)
+
+    def test_legacy_keys_receive_grace_expiry_and_missing_expiry_fails_closed(self):
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE reseller_keys SET expires_at=NULL WHERE id=?", (self.id,))
+            db.execute("UPDATE schema_versions SET version=3 WHERE component='reseller'")
+
+        migrated = Resellers(self.shop, limit=4)
+        with closing(self.shop.connect()) as db:
+            expiry = db.execute("SELECT expires_at FROM reseller_keys WHERE id=?", (self.id,)).fetchone()[0]
+        self.assertIsNotNone(expiry)
+        self.assertGreater(expiry, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+        self.assertEqual(migrated.authenticate("Bearer " + self.token), self.id)
+
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE reseller_keys SET expires_at=NULL WHERE id=?", (self.id,))
+        with self.assertRaises(ApiError):
+            migrated.authenticate("Bearer " + self.token)
 
     def test_products_returns_deterministic_sql_pages_without_loading_full_catalog(self):
         with closing(self.shop.connect()) as db, db:

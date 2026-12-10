@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from care import CustomerCare, customer_reply
 from shop import Shop
@@ -9,6 +10,45 @@ from telegram_admin import TelegramAdmin
 
 
 class AdminTelegramTests(unittest.TestCase):
+    def test_english_admin_covers_warranty_and_reply_success_messages(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "admin-english-actions.sqlite")
+            shop.seed()
+            admin = TelegramAdmin(shop, [99], mock=True)
+            self.assertEqual(admin.reply(99, ["/admin_reseller_approve", "bad"], locale="en"),
+                             "Usage: /admin_reseller_approve <Telegram ID>.")
+            with patch.object(admin.care, "transition_warranty", return_value="OPEN"), \
+                 patch.object(admin.care, "assign_warranty"), \
+                 patch.object(admin.care, "set_warranty_expiry", return_value="ELIGIBLE"), \
+                 patch.object(admin.care, "append_admin_message", return_value=True):
+                self.assertEqual(admin.reply(99, ["/admin_warranty_state", "5", "OPEN", "review"],
+                                             locale="en"), "Updated warranty case #5: OPEN.")
+                self.assertEqual(admin.reply(99, ["/admin_warranty_assign", "5", "7", "review"],
+                                             locale="en"), "Assigned warranty case #5 to administrator 7.")
+                self.assertEqual(admin.reply(99, ["/admin_warranty_expiry", "5", "none", "policy"],
+                                             locale="en"), "Recorded warranty policy for case #5: ELIGIBLE.")
+                self.assertEqual(admin.reply(99, ["/admin_reply", "5", "Thanks"], locale="en"),
+                                 "Reply sent for ticket #5.")
+
+    def test_admin_reply_uses_selected_language_and_preserves_untranslated_user_values(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "admin-locale.sqlite")
+            shop.seed()
+            admin = TelegramAdmin(shop, [99], mock=True)
+            self.assertIn("BWD administration", admin.reply(99, ["/admin"], locale="en"))
+            self.assertEqual(admin.reply(7, ["/admin"], locale="en"),
+                             "You do not have administrator access.")
+            self.assertEqual(admin.reply(99, ["/admin_customer", "bad"], locale="en"),
+                             "Usage: /admin_customer <Telegram ID>.")
+            care = CustomerCare(shop)
+            care.register(42)
+            order, _ = shop.checkout(42, 1, 1)
+            self.assertIn("Customer 42 ·", admin.reply(99, ["/admin_customer", "42"], locale="en"))
+            self.assertIn("Total ", admin.reply(99, ["/admin_order", order], locale="en"))
+            self.assertIn("BWD administration", admin.reply(99, ["/admin"], locale="en"))
+            self.assertEqual(admin.reply(99, ["/admin"], locale="vi").splitlines()[0],
+                             "Quản trị BWD")
+
     def test_admin_markup_supports_only_existing_bwd_categories(self):
         from product_categories import ProductCategories
 

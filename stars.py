@@ -170,6 +170,11 @@ class Stars:
             db.execute(
                 "UPDATE stars_invoices SET charge_id=?, paid_at=CURRENT_TIMESTAMP WHERE order_id=?", (charge, row["order_id"])
             )
+            self.shop.financial_ledger.record_in(db, self.shop.financial_ledger.event_values(
+                idempotency_key=f"stars-sale:{row['order_id']}", event_type="SALE",
+                amount=row["amount"], currency="XTR", source="TELEGRAM_STARS",
+                order_id=row["order_id"], reference=charge,
+            ))
             db.execute("INSERT INTO stars_jobs(order_id) VALUES (?)", (row["order_id"],))
             self.shop.refresh_order_group(db, row["order_id"])
             return row["order_id"]

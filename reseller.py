@@ -75,6 +75,9 @@ class Resellers:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )""",
                 "CREATE INDEX reseller_profile_events_owner ON reseller_profile_events(owner,id)",
+            ), (
+                # Legacy keys get a defined 90-day grace period from upgrade time.
+                "UPDATE reseller_keys SET expires_at=datetime('now','+90 days') WHERE expires_at IS NULL",
             )))
 
     @staticmethod
@@ -238,7 +241,8 @@ class Resellers:
                 "WHERE k.hash=? AND k.revoked=0",
                 (digest(authorization[7:]),)
             ).fetchone()
-            if (row is None or (row["expires_at"] is not None and row["expires_at"] <= datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+            if (row is None or row["expires_at"] is None
+                    or row["expires_at"] <= datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
                     or (row["profile_owner"] is not None and row["profile_status"] != "APPROVED")):
                 raise ApiError(401, "Khóa đại lý không hợp lệ.")
             try:

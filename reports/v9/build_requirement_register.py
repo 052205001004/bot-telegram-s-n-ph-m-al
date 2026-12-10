@@ -9,8 +9,8 @@ OUT = Path(__file__).with_name("V9.1_REQUIREMENTS.tsv")
 OFFLINE_VERIFIED = {
     "V91-02.01", "V91-02.02", "V91-03.01", "V91-03.02", "V91-04.02",
     "V91-06.01", "V91-07.01", "V91-07.02", "V91-08.01", "V91-10.01",
-    "V91-11.01", "V91-14.01", "V91-14.02", "V91-16.01", "V91-17.01",
-    "V91-17.02", "V91-19.01", "V91-20.01", "V91-20.02",
+    "V91-11.01", "V91-11.02", "V91-14.01", "V91-14.02", "V91-16.01", "V91-17.01",
+    "V91-13.01", "V91-13.02", "V91-15.01", "V91-15.02", "V91-17.02", "V91-19.01", "V91-20.01", "V91-20.02",
 }
 
 SOURCE_SYMBOLS = {
@@ -22,7 +22,7 @@ SOURCE_SYMBOLS = {
     "V91-03.02": "InternalInventory.reserve/allocate, Shop.confirm_mock/fulfill_mock",
     "V91-04.01": "SupplierProduct, SupplierCheckout.quote/precheckout, CanBoSoPurchase.buy",
     "V91-04.02": "CustomerCare.create_slot_email_change/create/transition_warranty",
-    "V91-05.01": "wallet_reply, Stars.history, Refunds.request, CustomerCare.messages",
+    "V91-05.01": "FinancialLedger.record/record_in/totals, Shop.confirm_mock/group, Stars.paid, Refunds.request/reconcile_event, admin_web.payments_page",
     "V91-05.02": "NOT_APPLICABLE: wallet_reply has no external top-up operation",
     "V91-06.01": "Stars.invoice/precheckout/paid/handle_update",
     "V91-06.02": "Refunds.request/reconcile_event, Stars.review_delivery",
@@ -35,15 +35,15 @@ SOURCE_SYMBOLS = {
     "V91-10.01": "Refunds.request",
     "V91-10.02": "Refunds.reconcile_event, Stars.review_delivery, admin_web.payments_page",
     "V91-11.01": "CustomerCare.create/warranty_case/transition_warranty/assign_warranty/set_warranty_expiry/warranty_history",
-    "V91-11.02": "CustomerCare.deliver_warranty_notification/review_warranty_notification; attachment store missing",
+    "V91-11.02": "CustomerCare.deliver_warranty_notification/review_warranty_notification; WarrantyAttachments.add/read_admin/delete_admin; warranty_telegram.ingest_warranty_message/download_telegram_file; admin_web multipart/download routes",
     "V91-12.01": "No supplier warranty/replacement operation published in CanBoSo Buyer API 2.3.0",
     "V91-12.02": "CustomerCare.warranty_history/transition_warranty, TelegramAdmin.reply",
-    "V91-13.01": "Cart.items/set, Shop.checkout_group",
-    "V91-13.02": "Shop.confirm_mock_group/order_group/refresh_order_group; Stars/UI coordination in progress",
+    "V91-13.01": "Cart.items/set, Shop.checkout_group/confirm_mock_group; price/stock atomicity",
+    "V91-13.02": "Shop.order_group/refresh_order_group; TelegramUI grouped Stars invoices, partial resume and owner history",
     "V91-14.01": "order_export.export_orders/export_xlsx_orders/export_admin_orders",
     "V91-14.02": "order_export._safe_cell/csv_rows/xlsx_workbook",
     "V91-15.01": "CustomerLanguages.get/set, bot_locale.tr/MENU_ROWS/ERRORS_EN",
-    "V91-15.02": "TelegramAdmin.reply and admin_web.dashboard lack locale resolver",
+    "V91-15.02": "admin_web.ADMIN_EN/translate_admin_html/admin_translation_missing_keys/cookie selector; telegram_admin.ADMIN_REPLY_EN/translate_admin_reply; TelegramAdmin.customer_line/order_line/reseller_line/subscriber_line(locale)",
     "V91-16.01": "admin_web.dashboard/handler_for, inventory_section/category_section/reseller_section",
     "V91-16.02": "admin_web.payments_page/operations/audit_sections",
     "V91-17.01": "test_shop/test_supplier/test_stars/test_internal_inventory integration suites",
@@ -76,7 +76,7 @@ GROUPS = [
         ("Manual slot/warranty request without asking for OTP/password", "care.py", "test_care.py", "IMPLEMENTED", "No supplier account mutation is claimed."),
     ]),
     ("Wallet and financial ledger", "BWD source contract and Telegram Stars rules", [
-        ("Customer payment history, transaction ledger, expenses and reconciliation", "wallet.py,care.py,refunds.py", "test_wallet.py,test_care.py,test_refunds.py", "PARTIAL", "History exists; full immutable supplier-expense/balance-adjustment ledger is incomplete."),
+        ("Customer payment history, transaction ledger, expenses and reconciliation", "financial_ledger.py,wallet.py,shop.py,stars.py,refunds.py,admin_web.py", "test_financial_ledger.py,test_stars.py,test_refunds.py,test_admin_web.py", "PARTIAL", "Append-only VND/XTR sale/refund ledger and evidence-bound supplier expense entry; automated supplier cost and balance feed reconciliation remain partial."),
         ("External VND wallet top-up or SePay/VietQR substitute for bot digital-goods payment", "wallet.py,stars.py", "Telegram digital-goods payment policy scope", "NOT_APPLICABLE", "No independently approved compliant wallet-top-up use case; Telegram Stars remains payment path."),
     ]),
     ("Payment reconciliation", "Telegram Stars Bot API contract and BWD ledger", [
@@ -85,7 +85,7 @@ GROUPS = [
     ]),
     ("Self-service reseller keys", "BWD OpenAPI and key-lifecycle reference comparison", [
         ("Registration, approval, profile key creation and one-time protected display", "reseller.py,care.py,telegram_admin.py", "test_reseller.py,test_care.py,test_telegram_admin.py", "MOCK_ONLY", "Application lifecycle is local and mock scoped."),
-        ("Rotation, revocation, expiry, scopes, rate limits and usage audit", "reseller.py", "test_reseller.py,test_admin_web.py", "MOCK_ONLY", "Legacy keys remain compatible; no public service deployment."),
+        ("Rotation, revocation, expiry, scopes, rate limits and usage audit", "reseller.py", "test_reseller.py,test_admin_web.py", "MOCK_ONLY", "Existing null-expiry keys receive a documented 90-day migration grace; no public service deployment."),
     ]),
     ("Reseller checkout/fulfillment", "BWD reseller OpenAPI 1.1", [
         ("Catalog, pricing, owner scoped order, idempotency and order lookup", "reseller.py,docs/reseller-openapi.yaml", "test_reseller.py", "MOCK_ONLY", "Loopback API only."),
@@ -101,27 +101,27 @@ GROUPS = [
     ]),
     ("Full warranty lifecycle", "Reference screenshots + BWD business rules", [
         ("Eligibility, explicit expiry, assignment, status, replies, resolution/reopen/history", "care.py,telegram_admin.py,admin_web.py", "test_care.py,test_telegram_admin.py,test_admin_web.py", "IMPLEMENTED", "Local manual workflow; expiry is UNKNOWN until policy recorded."),
-        ("Attachments, customer notice, and complete duplicate/retry-safe delivery", "care.py,admin_web.py", "test_care.py,test_admin_web.py", "PARTIAL", "Outbox/review exists; attachment storage is missing; Telegram not live-tested."),
+        ("Attachments, customer notice, and complete duplicate/retry-safe delivery", "care.py,admin_web.py,warranty_attachments.py,warranty_telegram.py", "test_care.py,test_admin_web.py,test_warranty_attachments.py,test_warranty_telegram.py", "MOCK_ONLY", "Encrypted owner-scoped attachments support explicit Telegram caption ingress and Admin upload/download; bounded downloads and duplicate storage are tested offline. No live Telegram request was made."),
     ]),
     ("Supplier warranty", "CanBoSo Buyer API 2.3.0 published operations", [
         ("Published warranty/replacement operation adapter", "supplier.py", "test_supplier.py; Swagger operation inventory", "EXTERNAL_BLOCKER", "No warranty/replacement operation in published Buyer API."),
         ("Manual supplier reference, customer status and replacement audit", "care.py,telegram_admin.py", "test_care.py,test_telegram_admin.py", "PARTIAL", "Manual tracking exists; external replacement delivery is unavailable."),
     ]),
     ("Multi-item checkout", "BWD cart and Stars invoice source; reference commerce designs", [
-        ("Multiple item quantities and stock/price validation", "cart.py,supplier_checkout.py", "test_cart.py,test_supplier_checkout.py", "PARTIAL", "Cart supports multiple SKUs, checkout creates separate orders."),
-        ("Order group, combined invoice, partial fulfillment/refund allocation", "shop.py,stars.py,refunds.py", "test_shop.py,test_stars.py,test_refunds.py", "PARTIAL", "Single-product-per-order model retained."),
+        ("Multiple item quantities and stock/price validation", "cart.py,shop.py,supplier_checkout.py", "test_cart.py,test_shop.py,test_supplier_checkout.py", "MOCK_ONLY", "Group checkout revalidates all child prices and stock atomically in MOCK; no live combined payment."),
+        ("Order group, combined invoice, partial fulfillment/refund allocation", "shop.py,stars.py,telegram_ui.py,refunds.py", "test_shop.py,test_stars.py,test_telegram_ui.py,test_refunds.py", "MOCK_ONLY", "Durable group uses coordinated per-child Stars invoices, resumes unpaid children and scopes history; Telegram has no single multi-order invoice, refunds remain child-scoped."),
     ]),
     ("Excel order export", "V9.1 mandatory feature criteria", [
         ("Customer/admin CSV/XLSX filters, scope and revenue summary", "order_export.py,shop.py,admin_web.py", "test_order_export.py,test_admin_web.py", "IMPLEMENTED", "Runtime routes and output covered by offline tests."),
         ("XLSX types/readback, Unicode, formula defense and secret exclusion", "order_export.py", "test_order_export.py", "IMPLEMENTED", "Generated workbook reload and formula payloads tested."),
     ]),
     ("Vietnamese/English localization", "BWD language selection and user-facing command map", [
-        ("Telegram customer menus, orders, wallet, API, warranty and errors", "bot_locale.py,care.py,telegram_ui.py", "test_bot_locale.py,test_care.py,test_telegram_ui.py", "PARTIAL", "Language preference persists; complete per-string inventory still has gaps."),
-        ("Admin notifications/dashboard and missing-key audit", "admin_web.py,telegram_admin.py", "test_admin_web.py,test_telegram_admin.py", "PARTIAL", "Web dashboard remains Vietnamese-only; no locale dictionary."),
+        ("Telegram customer menus, orders, wallet, API, warranty and errors", "bot_locale.py,care.py,telegram_ui.py", "test_bot_locale.py,test_care.py,test_telegram_ui.py,test_wallet.py,test_order_export.py", "IMPLEMENTED", "Offline tests cover localized language selection, catalog/cart, Stars and order history, wallet, restock, reseller API, warranty/support and safe generic English errors; private-reference parity is not inferred."),
+        ("Admin notifications/dashboard and missing-key audit", "admin_web.py,telegram_admin.py", "test_admin_web.py,test_telegram_admin.py", "IMPLEMENTED", "English selection audits eight Web pages and all fixed Telegram Admin replies; dynamic labels have English renderers while user-provided values remain unchanged."),
     ]),
     ("Admin dashboard", "V9.1 dashboard coverage scope", [
         ("Auth, CSRF, overview, products, categories, inventory, pricing, reseller and export", "admin_web.py", "test_admin_web.py", "IMPLEMENTED", "Local HTTP routes; no deployed browser workflow."),
-        ("Payments/refunds/warranty/search/filter/pagination/audit/failed jobs", "admin_web.py,care.py,refunds.py", "test_admin_web.py,test_refunds.py", "PARTIAL", "Warranty notifications now reviewable; other operational views are incomplete."),
+        ("Payments/refunds/warranty/search/filter/pagination/audit/failed jobs", "admin_web.py,care.py,refunds.py,financial_ledger.py", "test_admin_web.py,test_refunds.py", "PARTIAL", "Payment filters and financial event view/manual evidence-bound expenses are present; some failed-job and warranty workflows remain limited."),
     ]),
     ("Integration tests", "V9.1 local/mock test matrix", [
         ("Telegram update, repository, adapter, pricing/payment/fulfillment and inventory boundaries", "test_shop.py,test_supplier.py,test_stars.py,test_internal_inventory.py", "unittest local/mock fakes", "IMPLEMENTED", "Not sandbox/live transport proof."),
@@ -155,7 +155,7 @@ def build():
                 "offline_evidence": ("VERIFIED_OFFLINE" if f"V91-{group_number:02d}.{leaf_number:02d}" in OFFLINE_VERIFIED
                                      else "NOT_APPLICABLE" if status == "NOT_APPLICABLE"
                                      else "PARTIAL_OR_NOT_VERIFIED"),
-                "test_result": "254-test full regression; see TEST_RESULTS.md" if f"V91-{group_number:02d}.{leaf_number:02d}" in OFFLINE_VERIFIED
+                "test_result": "Scoped offline/mock tests; see TEST_RESULTS.md" if f"V91-{group_number:02d}.{leaf_number:02d}" in OFFLINE_VERIFIED
                               else "see scoped status note",
                 "commit": "source checkpoint recorded after commit",
             })

@@ -8,6 +8,70 @@ from product_categories import ProductCategories
 
 
 
+ADMIN_REPLY_EN = {
+    "Bạn không có quyền quản trị.": "You do not have administrator access.",
+    "Dùng /admin_customers <trang>.": "Usage: /admin_customers <page>.",
+    "Chưa có khách hàng trên trang này.": "No customers on this page.",
+    "Dùng /admin_customer <Telegram ID>.": "Usage: /admin_customer <Telegram ID>.",
+    "Không tìm thấy khách hàng.": "Customer not found.",
+    "Dùng /admin_resellers <trang>.": "Usage: /admin_resellers <page>.",
+    "Dùng /admin_reseller_approve <Telegram ID>.": "Usage: /admin_reseller_approve <Telegram ID>.",
+    "Dùng /admin_reseller_suspend <Telegram ID>.": "Usage: /admin_reseller_suspend <Telegram ID>.",
+    "Chưa có khóa đại lý trên trang này.": "No reseller keys on this page.",
+    "Không có hồ sơ đại lý đang chờ duyệt.": "No reseller applications are pending.",
+    "Đã duyệt hồ sơ đại lý.": "Reseller application approved.",
+    "Không tìm thấy hồ sơ đang chờ duyệt.": "No pending reseller application was found.",
+    "Đã tạm dừng hồ sơ và thu hồi khóa.": "Reseller profile suspended and key revoked.",
+    "Không tìm thấy hồ sơ đang hoạt động.": "No active reseller profile was found.",
+    "Chưa có đăng ký thông báo nhập kho.": "No restock notification subscriptions.",
+    "Dùng /admin_orders <trang>.": "Usage: /admin_orders <page>.",
+    "Không có đơn trên trang này.": "No orders on this page.",
+    "Dùng /admin_order <mã đơn>.": "Usage: /admin_order <order ID>.",
+    "Không tìm thấy đơn.": "Order not found.",
+    "Chưa có yêu cầu.": "No tickets found.",
+    "Dùng /admin_ticket <mã>.": "Usage: /admin_ticket <ticket ID>.",
+    "Không tìm thấy yêu cầu.": "Ticket not found.",
+    "Dùng /admin_reply <mã> <nội dung>.": "Usage: /admin_reply <ticket ID> <message>.",
+    "Nội dung cần có từ 1 đến 500 ký tự.": "Message must contain 1 to 500 characters.",
+    "Yêu cầu đã đóng, không thể gửi phản hồi.": "This ticket is closed; a reply cannot be sent.",
+    "Danh mục CanBoSo được đồng bộ từ nhà cung cấp.": "The CanBoSo catalog is synced from the supplier.",
+    "Chưa có sản phẩm.": "No products.",
+    "Không tìm thấy nhóm sản phẩm.": "Product category not found.",
+    "Đã ghi nhận thay đổi giá.": "Pricing rule saved.",
+    "Không thể cập nhật giá.": "Could not update the price.",
+    "Đã lưu quy tắc giá.": "Pricing rule saved.",
+    "Đã lưu thay đổi.": "Change saved.",
+    "Không tìm thấy mục cần thay đổi hoặc trạng thái đã giống yêu cầu.":
+        "The item was not found or already has the requested state.",
+    "Không tìm thấy đăng ký thông báo.": "Restock subscription not found.",
+    "Đã hủy đăng ký thông báo nhập kho.": "Restock notification subscription cancelled.",
+    "Phản hồi cho khách tối đa 500 ký tự.": "Customer reply is limited to 500 characters.",
+    "Tồn kho phải từ 0 đến 1.000.000.": "Stock must be between 0 and 1,000,000.",
+    "Dùng /admin để xem các lệnh khả dụng.": "Use /admin to see the available commands.",
+    "Dùng /admin_ticket <mã>.": "Usage: /admin_ticket <ticket ID>.",
+    "Dùng /admin_warranty_state <ticket> <STATE> <lý do>.":
+        "Usage: /admin_warranty_state <ticket> <STATE> <reason>.",
+    "Dùng /admin_warranty_assign <ticket> <admin ID> <ghi chú>.":
+        "Usage: /admin_warranty_assign <ticket> <admin ID> <note>.",
+    "Dùng /admin_warranty_expiry <ticket> <ISO-8601|none> <chính sách>.":
+        "Usage: /admin_warranty_expiry <ticket> <ISO-8601|none> <policy>.",
+    "Dùng /admin_subscribers <trang>.": "Usage: /admin_subscribers <page>.",
+    "Dùng /admin_unsubscribe <Telegram ID> <mock|canboso> <mã>.":
+        "Usage: /admin_unsubscribe <Telegram ID> <mock|canboso> <ID>.",
+    "Dùng /admin_markup category <mã nhóm> <điểm cơ bản>.":
+        "Usage: /admin_markup category <category ID> <basis points>.",
+    "Đã lưu quy tắc giá.": "Pricing rule saved.",
+    "Dùng /admin_products <trang>.": "Usage: /admin_products <page>.",
+    "Dùng /admin_markup <shop|kind|category|sku> <mục> <điểm cơ bản>.":
+        "Usage: /admin_markup <shop|kind|category|sku> <target> <basis points>.",
+}
+
+
+def translate_admin_reply(text):
+    """Translate exact static replies; preserve any customer supplied content."""
+    return ADMIN_REPLY_EN.get(text, text)
+
+
 class TelegramAdmin:
     commands = {"/admin", "/admin_tickets", "/admin_ticket", "/admin_reply", "/admin_warranties", "/admin_close",
                 "/admin_products", "/admin_stock", "/admin_markup", "/admin_orders", "/admin_order",
@@ -32,7 +96,26 @@ class TelegramAdmin:
             )""",
         ),))
 
-    def reply(self, owner, args):
+    def reply(self, owner, args, *, locale="vi"):
+        text = self._reply(owner, args, locale=locale)
+        if locale != "en" or text is None:
+            return text
+        if args == ["/admin"] and owner in self.ids:
+            stock = "\n/admin_stock <product ID> <stock>" if self.mock else ""
+            return ("BWD administration\n/admin_tickets\n/admin_warranties\n/admin_ticket <ID>\n"
+                    "/admin_reply <ID> <message>\n/admin_close <ID> [customer reply]\n"
+                    "/admin_orders [page]\n/admin_order <order ID>\n/admin_products\n"
+                    "/admin_customers [page]\n/admin_customer <Telegram ID>\n"
+                    "/admin_resellers [page]\n/admin_reseller_pending\n"
+                    "/admin_reseller_approve <Telegram ID>\n/admin_reseller_suspend <Telegram ID>\n"
+                    "/admin_warranty_state <ticket> <STATE> <reason>\n"
+                    "/admin_warranty_assign <ticket> <admin ID> <note>\n"
+                    "/admin_warranty_expiry <ticket> <ISO-8601|none> <policy>\n"
+                    "/admin_subscribers [page]\n/admin_unsubscribe <Telegram ID> <mock|canboso> <ID>\n"
+                    "/admin_markup <shop|kind|category|sku> <target|category ID> <basis points>" + stock)
+        return translate_admin_reply(text)
+
+    def _reply(self, owner, args, *, locale="vi"):
         if not args or args[0] not in self.commands:
             return None
         if owner not in self.ids:
@@ -57,7 +140,7 @@ class TelegramAdmin:
                 if page is None:
                     return "Dùng /admin_customers <trang>."
                 rows = self.customer_rows(limit=11, offset=(page - 1) * 10)
-                lines = [self.customer_line(row) for row in rows[:10]]
+                lines = [self.customer_line(row, locale=locale) for row in rows[:10]]
                 if not lines:
                     return "Chưa có khách hàng trên trang này."
                 if len(rows) > 10:
@@ -67,13 +150,13 @@ class TelegramAdmin:
                 if not self.valid_identifier(customer):
                     return "Dùng /admin_customer <Telegram ID>."
                 rows = self.customer_rows(owner=int(customer))
-                return self.customer_line(rows[0], detail=True) if rows else "Không tìm thấy khách hàng."
+                return self.customer_line(rows[0], detail=True, locale=locale) if rows else "Không tìm thấy khách hàng."
             case ["/admin_resellers", *params]:
                 page = self.parse_page(params)
                 if page is None:
                     return "Dùng /admin_resellers <trang>."
                 rows = self.reseller_rows(limit=11, offset=(page - 1) * 10)
-                lines = [self.reseller_line(row) for row in rows[:10]]
+                lines = [self.reseller_line(row, locale=locale) for row in rows[:10]]
                 if not lines:
                     return "Chưa có khóa đại lý trên trang này."
                 if len(rows) > 10:
@@ -103,24 +186,27 @@ class TelegramAdmin:
                 if not self.valid_identifier(ticket) or not words:
                     return "Dùng /admin_warranty_state <ticket> <STATE> <lý do>."
                 result = self.care.transition_warranty(int(ticket), state.upper(), owner, " ".join(words))
-                return f"Đã cập nhật hồ sơ bảo hành #{ticket}: {result}."
+                return (f"Updated warranty case #{ticket}: {result}." if locale == "en"
+                        else f"Đã cập nhật hồ sơ bảo hành #{ticket}: {result}.")
             case ["/admin_warranty_assign", ticket, admin_id, *words]:
                 if not self.valid_identifier(ticket) or not self.valid_identifier(admin_id) or not words:
                     return "Dùng /admin_warranty_assign <ticket> <admin ID> <ghi chú>."
                 self.care.assign_warranty(int(ticket), int(admin_id), owner, " ".join(words))
-                return f"Đã gán hồ sơ bảo hành #{ticket} cho quản trị viên {admin_id}."
+                return (f"Assigned warranty case #{ticket} to administrator {admin_id}." if locale == "en"
+                        else f"Đã gán hồ sơ bảo hành #{ticket} cho quản trị viên {admin_id}.")
             case ["/admin_warranty_expiry", ticket, expires, *words]:
                 if not self.valid_identifier(ticket) or not words:
                     return "Dùng /admin_warranty_expiry <ticket> <ISO-8601|none> <chính sách>."
                 value = None if expires.casefold() == "none" else expires
                 eligibility = self.care.set_warranty_expiry(int(ticket), value, owner, " ".join(words))
-                return f"Đã ghi chính sách hồ sơ bảo hành #{ticket}: {eligibility}."
+                return (f"Recorded warranty policy for case #{ticket}: {eligibility}." if locale == "en"
+                        else f"Đã ghi chính sách hồ sơ bảo hành #{ticket}: {eligibility}.")
             case ["/admin_subscribers", *params]:
                 page = self.parse_page(params)
                 if page is None:
                     return "Dùng /admin_subscribers <trang>."
                 rows = self.subscriber_rows(limit=11, offset=(page - 1) * 10)
-                lines = [self.subscriber_line(row) for row in rows[:10]]
+                lines = [self.subscriber_line(row, locale=locale) for row in rows[:10]]
                 if not lines:
                     return "Chưa có đăng ký thông báo nhập kho."
                 if len(rows) > 10:
@@ -137,7 +223,7 @@ class TelegramAdmin:
                     return "Dùng /admin_orders <trang>."
                 page = int(params[0]) if params else 1
                 rows = self.order_rows(limit=11, offset=(page - 1) * 10)
-                lines = [self.order_line(row) for row in rows[:10]]
+                lines = [self.order_line(row, locale=locale) for row in rows[:10]]
                 if not lines:
                     return "Không có đơn trên trang này."
                 if len(rows) > 10:
@@ -147,7 +233,7 @@ class TelegramAdmin:
                 if not order or len(order) > 128:
                     return "Dùng /admin_order <mã đơn>."
                 rows = self.order_rows(order=order)
-                return self.order_line(rows[0]) if rows else "Không tìm thấy đơn."
+                return self.order_line(rows[0], locale=locale) if rows else "Không tìm thấy đơn."
             case ["/admin_tickets"] | ["/admin_warranties"]:
                 with closing(self.shop.connect()) as db:
                     rows = db.execute(
@@ -157,7 +243,8 @@ class TelegramAdmin:
                          if args[0] == "/admin_warranties" else " ORDER BY t.id DESC") + " LIMIT 15"
                     ).fetchall()
                 return "\n".join(
-                    f"#{r['id']} · {'Bảo hành' if r['order_id'] else 'Hỗ trợ'} · {r['status']}"
+                    f"#{r['id']} · "
+                    f"{('Warranty' if r['order_id'] else 'Support') if locale == 'en' else ('Bảo hành' if r['order_id'] else 'Hỗ trợ')} · {r['status']}"
                     + (f" · {r['eligibility']}" if r["order_id"] else "")
                     for r in rows
                 ) or "Chưa có yêu cầu."
@@ -173,18 +260,24 @@ class TelegramAdmin:
                     ).fetchone() if row and row["order_id"] else None)
                 if not row:
                     return "Không tìm thấy yêu cầu."
-                lines = [f"#{row['id']} · {row['status']}", row['body']]
+                lines = ([f"Ticket #{row['id']} · {row['status']}", row['body']] if locale == "en"
+                         else [f"#{row['id']} · {row['status']}", row['body']])
                 if row['order_id']:
-                    lines.insert(1, f"Đơn {row['order_id']}")
+                    lines.insert(1, f"Order {row['order_id']}" if locale == "en" else f"Đơn {row['order_id']}")
                 if row['resolution']:
-                    lines.append(f"Phản hồi · {row['resolution']}")
+                    lines.append(f"Reply · {row['resolution']}" if locale == "en" else f"Phản hồi · {row['resolution']}")
                 if row["order_id"]:
                     if case:
                         lines.append(
-                            f"Bảo hành · {case['status']} · {case['eligibility']} · "
-                            f"Hết hạn {case['expires_at'] or 'chưa xác định'} · "
-                            f"Phụ trách {case['assigned_admin'] or 'chưa gán'} · "
-                            f"Tham chiếu NCC {case['supplier_reference'] or 'chưa có'}"
+                            (f"Warranty · {case['status']} · {case['eligibility']} · "
+                             f"Expires {case['expires_at'] or 'unknown'} · "
+                             f"Assigned admin {case['assigned_admin'] or 'unassigned'} · "
+                             f"Supplier reference {case['supplier_reference'] or 'none'}")
+                            if locale == "en" else
+                            (f"Bảo hành · {case['status']} · {case['eligibility']} · "
+                             f"Hết hạn {case['expires_at'] or 'chưa xác định'} · "
+                             f"Phụ trách {case['assigned_admin'] or 'chưa gán'} · "
+                             f"Tham chiếu NCC {case['supplier_reference'] or 'chưa có'}")
                         )
                         history = self.care.warranty_history(row["owner"], int(ticket), limit=8,
                                                              include_reasons=True)
@@ -192,10 +285,12 @@ class TelegramAdmin:
                                      for event in reversed(history))
                 messages = self.care.messages(row["id"], limit=6)
                 if len(messages) > 5:
-                    lines.append("Hiển thị 5 phản hồi mới nhất; còn phản hồi cũ hơn.")
+                    lines.append("Showing 5 latest replies; older replies omitted." if locale == "en"
+                                 else "Hiển thị 5 phản hồi mới nhất; còn phản hồi cũ hơn.")
                     messages = messages[-5:]
                 for message in messages:
-                    label = "Quản trị" if message["sender"] == "ADMIN" else "Khách"
+                    label = (("Admin" if message["sender"] == "ADMIN" else "Customer") if locale == "en"
+                             else ("Quản trị" if message["sender"] == "ADMIN" else "Khách"))
                     lines.append(f"{label} · {message['created_at']}\n{message['body']}")
                 return "\n".join(lines)
             case ["/admin_reply", ticket, *words]:
@@ -209,10 +304,16 @@ class TelegramAdmin:
                     return "Không tìm thấy yêu cầu."
                 if result is False:
                     return "Yêu cầu đã đóng, không thể gửi phản hồi."
-                return f"Đã gửi phản hồi cho yêu cầu #{ticket}."
+                return (f"Reply sent for ticket #{ticket}." if locale == "en"
+                        else f"Đã gửi phản hồi cho yêu cầu #{ticket}.")
             case ["/admin_products"]:
                 if not self.mock:
                     return "Danh mục CanBoSo được đồng bộ từ nhà cung cấp."
+                if locale == "en":
+                    return "\n".join(
+                        f"#{p['id']} · {p['name'][:100]} · {self.shop.mock_price(p):,} VND · stock {p['stock']}"
+                        for p in self.shop.catalog()[:15]
+                    ) or "Chưa có sản phẩm."
                 return "\n".join(
                     f"#{p['id']} · {p['name'][:100]} · {self.shop.mock_price(p):,} đ · tồn {p['stock']}"
                     for p in self.shop.catalog()[:15]
@@ -277,7 +378,11 @@ class TelegramAdmin:
             return db.execute(sql, parameters).fetchall()
 
     @staticmethod
-    def customer_line(row, detail=False):
+    def customer_line(row, detail=False, *, locale="vi"):
+        if locale == "en":
+            line = (f"Customer {row['id']} · joined {row['joined_at']} · "
+                    f"{row['orders']} orders · {row['open_tickets']} open tickets")
+            return line if detail else f"#{row['id']} · {row['orders']} orders · {row['open_tickets']} open tickets"
         line = (f"Khách {row['id']} · tham gia {row['joined_at']} · "
                 f"{row['orders']} đơn · {row['open_tickets']} yêu cầu đang mở")
         return line if detail else f"#{row['id']} · {row['orders']} đơn · {row['open_tickets']} yêu cầu mở"
@@ -295,7 +400,11 @@ class TelegramAdmin:
             ).fetchall()
 
     @staticmethod
-    def reseller_line(row):
+    def reseller_line(row, *, locale="vi"):
+        if locale == "en":
+            state = "revoked" if row["revoked"] else "active"
+            label = row["label"].replace("\n", " ").replace("\r", " ")[:80]
+            return f"Key #{row['id']} · {label} · {state} · {row['uses']} requests this minute"
         state = "đã thu hồi" if row["revoked"] else "đang hoạt động"
         label = row["label"].replace("\n", " ").replace("\r", " ")[:80]
         return f"Khóa #{row['id']} · {label} · {state} · {row['uses']} lượt trong phút hiện tại"
@@ -351,7 +460,9 @@ class TelegramAdmin:
             return "Đã hủy đăng ký thông báo nhập kho."
 
     @staticmethod
-    def subscriber_line(row):
+    def subscriber_line(row, *, locale="vi"):
+        if locale == "en":
+            return f"Customer {row['owner']} · {row['source']} · #{row['product']} · {row['name'][:80]}"
         return f"Khách {row['owner']} · {row['source']} · #{row['product']} · {row['name'][:80]}"
 
     def order_rows(self, *, order=None, limit=1, offset=0):
@@ -390,7 +501,25 @@ class TelegramAdmin:
             return db.execute(sql, parameters).fetchall()
 
     @staticmethod
-    def order_line(row):
+    def order_line(row, *, locale="vi"):
+        if locale == "en":
+            payment = (f"Stars: {'paid' if row['stars_paid'] else 'awaiting payment'} "
+                       f"({row['stars_amount']} XTR)" if row["stars_amount"] is not None else
+                       "Mock payment: confirmed" if row["mock_paid"] else "Payment not recorded")
+            delivery_states = {
+                "QUEUED": "paid, pending", "READY": "awaiting delivery", "SENDING": "sending",
+                "SENT": "sent", "NEEDS_REVIEW": "needs review",
+            }
+            delivery = delivery_states.get(row["stars_state"], "delivered" if row["delivered"] else "not delivered")
+            lines = [
+                f"#{row['id']} · customer {row['owner']} · {row['product'][:80]} × {row['qty']}",
+                f"Total {row['total']:,} VND · {payment}", f"Delivery: {delivery}",
+            ]
+            if row["supplier_state"]:
+                lines.append(f"Supplier purchase: {row['supplier_state']}")
+            if row["refund_state"]:
+                lines.append(f"Stars refund: {row['refund_state']}")
+            return "\n".join(lines)
         payment = (f"Stars: {'đã trả' if row['stars_paid'] else 'chờ thanh toán'} "
                    f"({row['stars_amount']} XTR)" if row["stars_amount"] is not None else
                    "Thanh toán thử: đã xác nhận" if row["mock_paid"] else "Chưa ghi nhận thanh toán")

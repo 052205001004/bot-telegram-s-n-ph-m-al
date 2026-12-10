@@ -1,5 +1,6 @@
 from contextlib import closing
 from hashlib import sha256
+from threading import Event, Lock, Thread
 from schema import migrate, statements
 from bot_locale import tr
 
@@ -18,6 +19,8 @@ class CustomerCare:
 
     def __init__(self, shop):
         self.shop = shop
+        self._active_notice_lock = Lock()
+        self._active_notice_ids = set()
         migrate(shop.path, "customer_care", (tuple(statements("""
                 CREATE TABLE IF NOT EXISTS customers (
                     id INTEGER PRIMARY KEY,
@@ -385,12 +388,17 @@ class CustomerCare:
             ).fetchall()
 
     def deliver_warranty_notification(self, call):
+        with self._active_notice_lock:
+            active_ids = tuple(self._active_notice_ids)
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute(
+            stale_sql = (
                 "UPDATE warranty_notifications SET state='NEEDS_REVIEW' WHERE state='SENDING' "
                 "AND datetime(sending_at)<=datetime('now','-120 seconds')"
             )
+            if active_ids:
+                stale_sql += " AND id NOT IN (" + ",".join("?" for _ in active_ids) + ")"
+            db.execute(stale_sql, active_ids)
             row = db.execute(
                 "SELECT id,owner,text FROM warranty_notifications WHERE state='PENDING' ORDER BY id LIMIT 1"
             ).fetchone()
@@ -403,15 +411,42 @@ class CustomerCare:
             if changed != 1:
                 return False
             notification = dict(row)
+            with self._active_notice_lock:
+                self._active_notice_ids.add(notification["id"])
+
+        stop_heartbeat = Event()
+
+        def heartbeat():
+            while not stop_heartbeat.wait(10):
+                try:
+                    with closing(self.shop.connect()) as db, db:
+                        db.execute(
+                            "UPDATE warranty_notifications SET sending_at=CURRENT_TIMESTAMP "
+                            "WHERE id=? AND state='SENDING'",
+                            (notification["id"],),
+                        )
+                except Exception:
+                    # The lease may expire if storage is unavailable; delivery remains
+                    # NEEDS_REVIEW on an uncertain result and is never blindly retried.
+                    return
+
+        heartbeat_thread = Thread(target=heartbeat, name="warranty-notice-heartbeat", daemon=True)
+        heartbeat_thread.start()
         try:
             call("sendMessage", chat_id=notification["owner"], text=notification["text"], protect_content=True)
         except Exception:
             with closing(self.shop.connect()) as db, db:
                 db.execute(
-                    "UPDATE warranty_notifications SET state='NEEDS_REVIEW' WHERE id=? AND state='SENDING'",
+                    "UPDATE warranty_notifications SET state='NEEDS_REVIEW',sending_at=NULL "
+                    "WHERE id=? AND state='SENDING'",
                     (notification["id"],),
                 )
             return False
+        finally:
+            stop_heartbeat.set()
+            heartbeat_thread.join(timeout=1)
+            with self._active_notice_lock:
+                self._active_notice_ids.discard(notification["id"])
         with closing(self.shop.connect()) as db, db:
             db.execute(
                 "UPDATE warranty_notifications SET state='SENT',sending_at=NULL WHERE id=? AND state='SENDING'",
@@ -424,6 +459,9 @@ class CustomerCare:
                 or decision not in ("confirm_sent", "retry") or not isinstance(evidence, str)
                 or not 1 <= len(evidence.strip()) <= 200 or type(actor) is not int):
             raise ValueError("Đối soát thông báo không hợp lệ.")
+        with self._active_notice_lock:
+            if notification_id in self._active_notice_ids:
+                raise ValueError("Lệnh gửi thông báo vẫn đang chạy; chưa thể thử lại.")
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT state FROM warranty_notifications WHERE id=?", (notification_id,)).fetchone()

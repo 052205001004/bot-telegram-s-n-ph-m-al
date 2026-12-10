@@ -4,15 +4,16 @@
 
 The completion text below is a V9 historical checkpoint and is superseded by the active V9.1 goal.
 
-- Base: branch `main`, SHA `36e2f44293f899b8b619fd84f85e3f034d3f67bd`, `origin/main` matched at kickoff. The existing untracked `work/` directory is preserved.
+- Continuation base: branch `main`, HEAD `3f129a94155f9f67f5b9e1b85dd699f7c29a66b1`; the existing untracked `work/` directory is preserved and unstaged.
 - The fixed register now has 40 leaves across 20 groups: 37 applicable, 3 excluded as objectively not applicable (two PG/Redis items for the current measured single-node scope; external wallet top-up for Telegram digital goods). Proprietary reference parity remains unknown; no 99% claim is made.
-- Worktree source now includes filtered customer/admin CSV/XLSX, strict CanBoSo balance parser/transport, encrypted batch inventory imports/expiry, self-service reseller approval/key lifecycle, warranty state/history/outbox/admin review, provider registry boundary, and SQLite workload benchmark.
-- Latest evidence at this checkpoint: full suite **254/254 in 44.882 s**, focused supplier/warranty tests **26/26**, Admin Web **28/28**, shop/order-export **26/26**, checkout/Stars/fulfillment **29/29**, and 71 Python files compile; three benchmark runs are in `DATABASE_COMPARISON.md`. Shipping SHAs will be recorded after final verification.
-- Known remaining limits: incomplete account-type provider flows and no CanBoSo live-registry wiring/second provider; no combined multi-item order group; no attachment store; financial reconciliation remains partial; dashboard is Vietnamese-only; no live Telegram/supplier/payment checks. Details and unblockers are in `reports/v9/REMAINING_BLOCKERS.md`.
+- Source now includes customer/admin CSV/XLSX, CanBoSo balance and account provider adapters, encrypted inventory lifecycle, reseller approval/key lifecycle with legacy expiry, warranty state/history/outbox with active-send heartbeat, provider registry, grouped order checkout with sequential Stars invoice recovery, an immutable VND/XTR ledger plus evidence-bound supplier expenses, and encrypted owner-scoped warranty files from Admin or explicit private Telegram media captions. The Telegram file path is capped at 5 MiB and uses a restricted HTTPS redirect handler.
+- Final evidence: **290/290 tests passed in 104.890 s**; focused Admin Web/Telegram suites passed **48/48**; customer localization suites passed **71/71**; attachment/Telegram-ingress/Compose checks passed **9/9**. Current AST scan: 79 Python files/843 symbols. `compileall`, `git diff --check`, and `docker compose config --quiet` passed.
+- Current register: 40 leaves/20 groups, 37 applicable; **24/37 offline verified (64.9%)**, **36/37 source-present (97.3%)**, **0/37 live verified**. No 99% parity claim. Reference private behavior is not calculable from current screenshots/public contracts.
+- Remaining gaps: automatic supplier-cost/external-balance reconciliation, CanBoSo slot/upgrade workflows, supplier registry wiring and terminal fencing, one aggregate Stars invoice, public reseller payments, supplier replacement operation, and live service verification. See `reports/v9/REMAINING_BLOCKERS.md`.
 - Current artifacts include `V9.1_PLAN.md`, `V9.1_REQUIREMENTS.tsv`, `V9.1_DECISIONS.tsv`, `FINAL_PARITY_REPORT.md`, `FUNCTION_LEVEL_COMPARISON.md`, `API_PARITY.md`, `DATABASE_COMPARISON.md`, and `TEST_RESULTS.md`.
-- Supplier fallback now requires authoritative `terminal=True` reconciliation, with direct and cross-registry race coverage. No production adapter proves that guarantee; registry remains partial and unwired.
-- The multi-item checkout model now has durable order groups and atomic MOCK group payment; Telegram invoice coordination, partial-payment recovery and end-to-end group UI are still in progress.
-- Next: finish group checkout/invoice coordination and independent source-feasible slices, rerun regression, then commit/push to `main` and verify remote SHA.
+- Supplier fallback requires authoritative literal `terminal=True` reconciliation; active provider calls are excluded from in-process lease quarantine. CanBoSo cannot prove this guarantee, so UNKNOWN stays quarantined.
+- The cart uses per-child Stars invoices because Telegram payment/refund/delivery identities are per order; group history and replay resume are owner-scoped.
+- Next: finish final regression/source/diff checks, update report evidence, commit/push `main`, fetch and compare remote SHA. No config, credential, database, `work/`, Docker Engine, or deployment action is authorized or needed.
 
 ## V9 checkpoint — active
 

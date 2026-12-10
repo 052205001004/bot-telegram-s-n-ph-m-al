@@ -183,6 +183,8 @@ class SupplierRegistryTests(unittest.TestCase):
             sleep(0.02)
         self.assertEqual(state, "COMPLETED")
         self.assertFalse(self.registry.failover_allowed("active-order"))
+        # Let the provider heartbeat observe completion before deleting its SQLite DB on Windows.
+        sleep(0.1)
 
     def test_expired_process_lease_quarantines_before_operator_failure_review(self):
         offer = self.registry.select("bwd-product")
@@ -225,7 +227,7 @@ class SupplierRegistryTests(unittest.TestCase):
         deadline = time() + 2
         while time() < deadline and self.second.reconciliation is None:
             sleep(0.02)
-        with self.assertRaisesRegex(ValueError, "completed purchase"):
+        with self.assertRaisesRegex(ValueError, "Only an unknown provider outcome"):
             self.registry.review_failure("stale-active-order", "reconciliation checked after lease expiry", 88)
         self.assertFalse(self.registry.failover_allowed("stale-active-order"))
 

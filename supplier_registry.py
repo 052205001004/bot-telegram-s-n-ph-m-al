@@ -256,11 +256,15 @@ class SupplierRegistry:
 
     def quarantine_expired_leases(self):
         """Turn only expired in-flight leases into UNKNOWN; this never enables failover."""
+        with self._active_calls_lock:
+            active_calls = set(self._active_calls)
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute("SELECT order_id,attempt FROM supplier_transactions WHERE state='SUBMITTED' "
                               "AND lease_until IS NOT NULL AND julianday(lease_until)<=julianday('now')").fetchall()
             for row in rows:
+                if (row["order_id"], row["attempt"]) in active_calls:
+                    continue
                 changed = db.execute("UPDATE supplier_transactions SET state='UNKNOWN',lease_until=NULL,"
                                      "changed_at=CURRENT_TIMESTAMP WHERE order_id=? AND attempt=? AND state='SUBMITTED'",
                                      (row["order_id"], row["attempt"])).rowcount

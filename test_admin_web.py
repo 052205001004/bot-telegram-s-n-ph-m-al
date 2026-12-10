@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 from unittest.mock import Mock, patch
 from time import time
 
-from admin_web import handler_for
+from admin_web import admin_translation_missing_keys, handler_for, translate_admin_html
 from care import CustomerCare
 from product_details import ProductDetails
 from shop import Shop
@@ -27,8 +27,10 @@ def running_admin(shop, mode="MOCK"):
         worker.start()
         connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
 
-        def request(method, path, form=None, *, authenticated=True, raw_body=None, content_type=None):
+        def request(method, path, form=None, *, authenticated=True, raw_body=None, content_type=None,
+                    extra_headers=None):
             headers = dict(auth) if authenticated else {}
+            headers.update(extra_headers or {})
             body = raw_body
             if form is not None:
                 body = urlencode(form)
@@ -52,6 +54,89 @@ def running_admin(shop, mode="MOCK"):
 
 
 class AdminTests(unittest.TestCase):
+    def test_english_page_catalog_audit_and_dynamic_text_preservation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "admin-translation-audit.sqlite")
+            shop.seed()
+            CustomerCare(shop)
+            self.assertEqual(translate_admin_html("<p>From date: Từ ngày</p>"),
+                             "<p>From date: Từ ngày</p>")
+            self.assertEqual(translate_admin_html(">Từ ngày<"), ">From<")
+            with running_admin(shop) as request:
+                request("GET", "/language?lang=en")
+                cookie = request.last_headers["set-cookie"].split(";", 1)[0]
+                for path in ("/", "/operations", "/resellers", "/customers",
+                             "/internal-inventory", "/orders", "/payments", "/settings"):
+                    with self.subTest(path=path):
+                        status, page = request("GET", path, extra_headers={"Cookie": cookie})
+                        self.assertEqual(status, 200)
+                        self.assertIn('<html lang="en">', page)
+                        self.assertEqual(admin_translation_missing_keys(page), ())
+
+    def test_admin_language_switch_sets_http_only_cookie_and_translates_payments_ui(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "admin-language.sqlite")
+            shop.seed()
+            with running_admin(shop) as request:
+                status, _ = request("GET", "/language?lang=en")
+                self.assertEqual(status, 303)
+                cookie = request.last_headers["set-cookie"]
+                self.assertIn("HttpOnly", cookie)
+                self.assertIn("SameSite=Strict", cookie)
+                status, html = request("GET", "/payments", extra_headers={"Cookie": cookie.split(";", 1)[0]})
+                self.assertEqual(status, 200)
+                self.assertIn('<html lang="en">', html)
+                self.assertIn("Payments", html)
+                self.assertIn("Payment records (charge IDs hidden)", html)
+                self.assertIn("Search order/product", html)
+                self.assertNotIn("Thanh toán", html)
+
+    def test_warranty_attachment_upload_download_and_audit_are_admin_scoped(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "warranty-file.sqlite")
+            shop.seed()
+            shop.configure_warranty_attachments(bytes(range(32)))
+            care = CustomerCare(shop)
+            order, _ = shop.checkout(991, 1, 1)
+            shop.pay_mock(991, order)
+            ticket = care.create(991, "Attachment fixture", order)
+            payload = b"\x89PNG\r\n\x1a\n" + b"fake-image-evidence"
+            with running_admin(shop) as request:
+                status, page = request("GET", "/")
+                self.assertEqual(status, 200)
+                csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
+                boundary = "bwd-warranty-upload"
+                fields = {"csrf": csrf, "ticket": str(ticket), "evidence": "checked customer evidence"}
+                chunks = []
+                for name, value in fields.items():
+                    chunks.extend([
+                        f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n".encode(),
+                        value.encode(), b"\r\n",
+                    ])
+                chunks.extend([
+                    f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"evidence.png\"\r\nContent-Type: image/png\r\n\r\n".encode(),
+                    payload, f"\r\n--{boundary}--\r\n".encode(),
+                ])
+                status, page = request(
+                    "POST", "/warranty/attachment", raw_body=b"".join(chunks),
+                    content_type=f"multipart/form-data; boundary={boundary}",
+                )
+                self.assertEqual(status, 200)
+                self.assertIn("evidence.png", page)
+                attachment_id = shop.warranty_attachments.list_for_owner(991, ticket)[0]["id"]
+                status, data = request(
+                    "GET", f"/warranty-attachments/{attachment_id}?evidence=case+review",
+                )
+                self.assertEqual((status, data), (200, payload))
+                self.assertIn("image/png", request.last_headers["content-type"])
+                self.assertNotIn("evidence-private", data.decode("latin-1"))
+                with closing(shop.connect()) as db:
+                    audit = [row[0] for row in db.execute(
+                        "SELECT action FROM warranty_attachment_audit WHERE attachment_id=? ORDER BY id",
+                        (attachment_id,),
+                    )]
+                self.assertEqual(audit, ["ADD", "VIEW"])
+
     def test_admin_order_filters_and_xlsx_export_are_authenticated_and_readable(self):
         from openpyxl import load_workbook
         import io
@@ -266,6 +351,9 @@ class AdminTests(unittest.TestCase):
 
             html = payments_page(shop)
             self.assertIn("Đang hoàn tiền", html)
+            self.assertIn("Sổ sự kiện tài chính", html)
+            self.assertIn("TELEGRAM_STARS", html)
+            self.assertIn("Sổ tài chính: XTR: 12", html)
             self.assertNotIn("Đã thanh toán</td>", html)
             self.assertNotIn("charge-fixture", html)
             filtered = payments_page(shop, filters={
@@ -599,6 +687,56 @@ class AdminTests(unittest.TestCase):
                 self.assertIn("tickets", tables)
                 self.assertEqual("restock_inbox" in tables, mode == "MOCK")
 
+    def test_supplier_expense_entry_requires_csrf_evidence_and_is_idempotent(self):
+        from urllib.parse import urlencode
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "expense.sqlite")
+            shop.seed()
+            order, _ = shop.checkout(77, 1, 1)
+            with ThreadingHTTPServer(("127.0.0.1", 0), handler_for(shop, "test-password")) as server:
+                worker = Thread(target=server.serve_forever)
+                worker.start()
+                try:
+                    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    try:
+                        auth = {"Authorization": "Basic " + base64.b64encode(
+                            b"admin:test-password").decode()}
+                        conn.request("GET", "/payments", headers=auth)
+                        response = conn.getresponse()
+                        html = response.read().decode()
+                        self.assertEqual(response.status, 200)
+                        csrf = re.search(r'name="csrf" value="([^"]+)"', html)[1]
+                        request_id = re.search(r'name="request_id" value="([^"]+)"', html)[1]
+                        fields = {
+                            "csrf": csrf, "request_id": request_id, "order_id": order,
+                            "amount": "12345", "currency": "VND", "reference": "fixture-invoice",
+                            "evidence": "Verified supplier invoice fixture",
+                        }
+                        conn.request("POST", "/financial-events/expense",
+                                     urlencode({**fields, "csrf": "wrong"}), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 403)
+                        response.read()
+                        for _ in range(2):
+                            conn.request("POST", "/financial-events/expense", urlencode(fields), headers=auth)
+                            response = conn.getresponse()
+                            self.assertEqual(response.status, 200)
+                            response.read()
+                        with closing(shop.connect()) as db:
+                            rows = db.execute(
+                                "SELECT event_type,amount,currency,actor,evidence FROM financial_events "
+                                "WHERE idempotency_key=?", ("admin-expense:" + request_id,),
+                            ).fetchall()
+                        self.assertEqual(len(rows), 1)
+                        self.assertEqual(tuple(rows[0]), (
+                            "SUPPLIER_EXPENSE", -12345, "VND", 0, "Verified supplier invoice fixture"))
+                    finally:
+                        conn.close()
+                finally:
+                    server.shutdown()
+                    worker.join()
+
     def test_dashboard_routes_categories_and_payment_pages_are_authenticated_and_bounded(self):
         from admin_web import payments_page
         from product_categories import ProductCategories
@@ -723,9 +861,11 @@ class AdminTests(unittest.TestCase):
                 page_three = payments_page(shop, page=3, page_size=1)
                 last_page = payments_page(shop, page=4, page_size=1)
             settled_orders = {first_order, second_order, stars_order}
+            payment_tables = [body.split("</table>", 1)[0] for body in
+                              (page_one, page_two, page_three)]
             page_orders = [
                 {ident for ident in settled_orders if ident in body}
-                for body in (page_one, page_two, page_three)
+                for body in payment_tables
             ]
             self.assertTrue(all(len(page) == 1 for page in page_orders))
             self.assertEqual(set.union(*page_orders), settled_orders)

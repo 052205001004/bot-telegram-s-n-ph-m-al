@@ -1,6 +1,6 @@
 # BWD Auto Shop — hướng dẫn bắt đầu
 
-V9.1 source and verification continue from `main` base `36e2f44293f899b8b619fd84f85e3f034d3f67bd`; older V9 text below is historical. Current source includes customer/admin CSV/XLSX exports, encrypted internal inventory batches, reseller self-service, manual warranty lifecycle/review, a safe supplier registry boundary, CanBoSo API 2.3.0 balance adapter, payment filters, and a draft order-group model with atomic MOCK confirmation. Telegram invoice coordination/recovery and other source-feasible gaps remain active. The 40-leaf/20-group register and transparent ratios are in `reports/v9/FINAL_PARITY_REPORT.md`. Offline evidence is not live verification or 99% parity.
+V9.1 continuation adds durable grouped cart checkout, atomic MOCK group payment, coordinated per-child Stars invoices with partial-payment resume, CanBoSo/mock/internal-inventory provider adapters, an append-only VND/XTR ledger for sales/refunds, evidence-bound supplier expenses, and encrypted warranty attachments through Admin or an explicit private Telegram media caption. Customer and Admin VI/EN source paths are covered by tests. The fixed 40-leaf/20-group register currently reports 24/37 offline verified, 36/37 source-present, and 0/37 live-verified. Offline evidence is not live verification or 99% parity. Remaining gaps are listed in `reports/v9/REMAINING_BLOCKERS.md`.
 
 V9 source-scope upgrade is complete and pushed to `main` at `fb287807ee921a74b53f9bb571926c0d93c066f8` (`origin/main` verified equal). Mock-only encrypted license inventory and stale Stars-send recovery are implemented; the full offline suite passed 222 tests. See [GOAL.md](GOAL.md), [TASKS.md](TASKS.md), and `reports/v9/`. Mock evidence is not live supplier/payment verification.
 
@@ -21,14 +21,15 @@ Kết quả gần nhất được ghi trong [reports/v9/TEST_RESULTS.md](reports
 - STARS_TEST: dùng Telegram test endpoint, DB riêng STARS_TEST_DB và khóa mã hóa giao hàng STARS_TEST_DELIVERY_KEY; adapter mua là giả lập.
 - LIVE_PURCHASE: source có đường chạy Stars/CanBoSo, nhưng bị khóa mặc định. Chỉ hoạt động khi cấu hình riêng và BWD_ENABLE_LIVE_PURCHASE=1. Chế độ này không được bật trong lượt làm việc hiện tại.
 - Kho license nội bộ: chỉ dùng với `SHOP_MODE=MOCK`. Cần khóa mã hóa riêng `INTERNAL_INVENTORY_KEY` (32 byte, 64 ký tự hex) dùng chung cho bot, worker và dashboard; thiết lập qua environment, không ghi khóa vào source. Admin tại `/internal-inventory` nhận sản phẩm tồn kho 0; hỗ trợ văn bản từng dòng hoặc tải TXT/CSV/XLSX, lưu mã hóa theo lô, tùy chọn hết hạn, thu hồi tồn khả dụng và xem audit/trạng thái mà không lộ giá trị mã. Mã XLSX phải là văn bản tĩnh, không có công thức. Phải sao lưu khóa tách biệt cùng database.
+- Tệp bằng chứng bảo hành: tùy chọn `WARRANTY_ATTACHMENT_KEY` riêng (32 byte, 64 ký tự hex), không dùng lại khóa kho. Dashboard hoặc caption ảnh/tài liệu riêng tư `/warranty_attach <mã ticket>` nhận ảnh JPEG/PNG/WebP hoặc PDF tối đa 5 MiB, lưu AES-GCM mã hóa và ràng buộc theo ticket/chủ sở hữu; lượt xem/xóa có audit. Việc gửi caption là hành động khách chọn để dùng tệp làm bằng chứng bảo hành. Tệp không tự hết hạn; admin phải xóa khi chính sách retention kết thúc. Kiểm thử dùng tệp và transport giả; chưa gọi Telegram thật.
 
 Unit tests gọi transport giả và không tạo giao dịch. Khởi chạy bot với token sẽ gửi request tới Telegram; không cần làm việc đó để chạy kiểm thử hoặc tiếp tục phát triển source.
 
 ## Các luồng khách hàng
 
-- /start mở menu; /language rồi chọn Tiếng Việt hoặc English để lưu ngôn ngữ theo tài khoản.
+- /start mở menu; /language rồi chọn Tiếng Việt hoặc English để lưu ngôn ngữ theo tài khoản. Admin allowlist dùng cùng lựa chọn này cho các phản hồi Telegram Admin đã dịch.
 - /catalog, /categories, /category, /search duyệt sản phẩm.
-- /product &lt;id&gt; xem chi tiết; /cart mở giỏ có nút chỉnh số lượng, xóa và mua từng sản phẩm.
+- /product &lt;id&gt; xem chi tiết; /cart mở giỏ có nút chỉnh số lượng, xóa và xác nhận nhóm đơn. MOCK thanh toán nhóm nguyên tử; Stars xử lý lần lượt từng đơn con để hỗ trợ tiếp tục sau khi mới thanh toán một phần.
 - /buy &lt;id&gt; &lt;qty&gt; tạo đơn mock trong MOCK hoặc hóa đơn Stars ở chế độ Stars. /orders, /order &lt;id&gt; xem lịch sử/chi tiết theo chủ đơn.
 - /orders_export [csv|xlsx] hỗ trợ lọc from/to/status/product và chỉ xuất đơn của người gọi; CSV có UTF-8 BOM, XLSX có kiểu dữ liệu, tóm tắt doanh thu và bảo vệ chuỗi công thức. Khách cần ít nhất 11 đơn và tối đa 10.000 dòng; LIVE_READ_ONLY không cho export.
 - /wallet và /transactions xem tối đa 10 giao dịch theo chủ; Stars balance do Telegram quản lý, BWD không giữ số dư nạp.
@@ -37,11 +38,11 @@ Unit tests gọi transport giả và không tạo giao dịch. Khởi chạy bot
 
 ## Dashboard và quản trị
 
-Dashboard bind trên loopback tại http://127.0.0.1:8765/. Đặt ADMIN_PASSWORD trong môi trường local rồi chạy:
+Dashboard bind trên loopback tại http://127.0.0.1:8765/. Đặt ADMIN_PASSWORD trong môi trường local rồi chạy; chọn English/Tiếng Việt ở thanh điều hướng:
 
     .venv\Scripts\python.exe admin_web.py
 
-Dashboard có báo cáo thanh toán tách VND/XTR, biểu đồ 7 ngày, trạng thái đơn, tồn kho thấp, sản phẩm/metadata, quy tắc giá, ticket, đại lý và đối soát giao hàng/thông báo nhập kho. Thông báo `SENDING` quá 60 giây chuyển sang `NEEDS_REVIEW`; thao tác retry yêu cầu xác nhận chưa gửi và người nhận vẫn đăng ký. Không ghi nội dung giao hàng hoặc credential vào báo cáo.
+Dashboard có báo cáo thanh toán tách VND/XTR, sổ tài chính bất biến, ghi chi phí nhà cung cấp có bằng chứng, biểu đồ 7 ngày, trạng thái đơn, tồn kho thấp, sản phẩm/metadata, quy tắc giá, ticket, đại lý và đối soát giao hàng/thông báo nhập kho. Stars charge reference bị ẩn khỏi trang. Không ghi nội dung giao hàng hoặc credential vào báo cáo.
 
 Telegram Admin dùng allowlist ADMIN_IDS gồm ID số, phân tách bằng dấu phẩy. Lệnh /admin hiển thị các lệnh quản trị khả dụng. Không cấp quyền bằng username.
 
