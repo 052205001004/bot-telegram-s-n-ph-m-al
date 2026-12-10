@@ -77,3 +77,5 @@
 - Đã thêm chi tiết sản phẩm và giỏ lưu theo chủ sở hữu, hỗ trợ checkout từng sản phẩm. Chưa hỗ trợ gộp nhiều SKU vào một hóa đơn.
 
 - Menu Ví hiển thị tối đa 10 giao dịch của chủ đơn theo chế độ, gồm trạng thái hoàn Stars. Không giữ số dư nạp. Menu API dẫn tới hợp đồng BWD và luồng liên hệ hỗ trợ cấp khóa.
+
+- Bot đã có /categories, /category và tìm kiếm/phân trang trên cả mock và CanBoSo. Tài liệu luồng BWD phân biệt phần thiết kế với hành vi tham chiếu chưa quan sát.

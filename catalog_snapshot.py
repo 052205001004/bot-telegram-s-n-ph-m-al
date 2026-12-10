@@ -54,7 +54,7 @@ class CatalogSnapshot:
             ).fetchall()
             return (row[0] if row else None), items
 
-    def show(self, fetch, price, page, query, clock=time, *, checkout=False):
+    def show(self, fetch, price, page, query, clock=time, *, checkout=False, kind=None):
         fetched_at, items = self.read()
         now = clock()
         stale = False
@@ -72,7 +72,7 @@ class CatalogSnapshot:
             _, items = self.read()
         products = [(f"{row['id']}. {row['name']}" ,
                      self.pricing.resolve(row["cost"], row["sku"], row["kind"]), row["stock"])
-                    for row in items]
+                    for row in items if kind is None or row["kind"] == kind]
         result = render_catalog(products, lambda retail: retail, page, query)
         if checkout and not stale:
             result = result.replace("Danh mục chỉ xem.", "Đặt bằng /buy <mã> <số lượng>.")

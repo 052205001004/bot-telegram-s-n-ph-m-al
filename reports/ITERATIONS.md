@@ -24,3 +24,4 @@
 - 2026-12-10 (Asia/Bangkok). Thêm công cụ backup/restore SQLite có integrity và FK checks. 49/49 bài đạt. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Chi tiết sản phẩm và giỏ hàng SQLite. 50/50 bài đạt. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Thêm menu Ví, lịch sử Stars/mock theo chủ sở hữu, ngày thanh toán và liên kết OpenAPI. 51/51 đạt. SOURCE_CODE_COMPLETE = FALSE.
+- 2026-12-10 (Asia/Bangkok). Nhóm hàng, tìm kiếm, phân trang và tài liệu luồng khách. 53/53 kiểm thử đạt. SOURCE_CODE_COMPLETE = FALSE.

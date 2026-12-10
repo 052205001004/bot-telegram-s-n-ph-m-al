@@ -146,6 +146,8 @@ def main():
     from telegram_admin import TelegramAdmin
     from cart import Cart, ProductView
     from wallet import wallet_reply
+    from catalog_ui import catalog_request, category_help
+    from supplier import render_catalog
 
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST", "LIVE_PURCHASE"):
@@ -297,12 +299,23 @@ def main():
                         answer = admin.reply(owner, args)
                     elif mode == "LIVE_READ_ONLY" and args and args[0] in ("/buy", "/pay"):
                         answer = "Giao dịch đang khóa. Bạn có thể xem danh mục."
-                    elif live_catalog is not None and args and (
-                        args[0] in ("/catalog", "/search") or args == ["Danh", "mục"]
-                    ):
-                        page = int(args[1]) if args[0] == "/catalog" and len(args) == 2 else 1
-                        query = " ".join(args[1:]) if args[0] == "/search" else ""
-                        answer = live_catalog.show(None, price, page, query, checkout=live_sales)
+                    elif args == ["/categories"]:
+                        answer = category_help()
+                    elif (navigation := catalog_request(args)) is not None:
+                        page, query, kind = navigation
+                        if live_catalog is not None:
+                            answer = live_catalog.show(None, price, page, query,
+                                                       checkout=live_sales, kind=kind)
+                        else:
+                            products = [
+                                (f"{row['id']}. {row['name']}", shop.mock_price(row), row["stock"])
+                                for row in shop.catalog() if kind in (None, "account")
+                            ]
+                            answer = render_catalog(products, lambda value: value, page, query)
+                            answer = answer.replace(
+                                "Danh mục chỉ xem.", "Xem /product <mã> hoặc đặt /buy <mã> <số lượng>."
+                            )
+                        answer += "\nXem nhóm bằng /categories."
                     else:
                         if args == ["/start"]:
                             care.register(owner)
