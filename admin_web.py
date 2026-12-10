@@ -1537,7 +1537,7 @@ def gross_contribution_section(db, tables):
               "Lợi nhuận ròng không khả dụng khi phí thanh toán và chi phí bảo hành chưa đầy đủ.</p>")
 
 
-def supplier_balance_section(shop, csrf, *, can_refresh=False):
+def supplier_balance_section(shop, csrf, *, can_refresh=False, can_resume=False):
     book = SupplierBalanceBook(shop)
     with closing(shop.connect()) as db:
         threshold = db.execute("SELECT amount,currency FROM supplier_balance_threshold WHERE singleton=1").fetchone()
@@ -1558,6 +1558,33 @@ def supplier_balance_section(shop, csrf, *, can_refresh=False):
     refresh = (f'<form method="post" action="/supplier-balance/refresh"><input type="hidden" '
                f'name="csrf" value="{escape(csrf, quote=True)}"><button>Đọc số dư buyer key hiện cấu hình</button></form>'
                if can_refresh else "")
+    with closing(shop.connect()) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        job_columns = ({row[1] for row in db.execute("PRAGMA table_info(supplier_jobs)")}
+                       if "supplier_jobs" in tables else set())
+        held = (db.execute("""SELECT s.order_id,o.owner,o.qty,q.cost
+            FROM supplier_jobs s JOIN orders o ON o.id=s.order_id
+            JOIN supplier_quotes q ON q.order_id=s.order_id
+            WHERE s.state='NEEDS_REVIEW' AND s.review_reason='BALANCE_INSUFFICIENT'
+              AND s.supplier_order IS NULL ORDER BY o.rowid LIMIT 25""").fetchall()
+                if "review_reason" in job_columns and "supplier_quotes" in tables else [])
+    resume_rows = []
+    for row in held:
+        action = (f"<form method='post' action='/supplier-balance/resume'>"
+                  f"<input type='hidden' name='csrf' value='{escape(csrf, quote=True)}'>"
+                  f"<input type='hidden' name='order' value='{escape(row['order_id'], quote=True)}'>"
+                  "<label>Ghi chú xác minh số dư mới <input name='evidence' maxlength='200' required></label>"
+                  "<button>Tiếp tục sau khi kiểm tra số dư đủ</button></form>" if can_resume else
+                  "Chỉ tiếp tục trong LIVE_PURCHASE sau khi số dư mới đã xác nhận đủ.")
+        resume_rows.append(f"<tr><td>{escape(row['order_id'])}</td><td>{row['owner']}</td>"
+                           f"<td>{row['qty']}</td><td>{row['cost'] * row['qty']:,} VND</td>"
+                           f"<td>{action}</td></tr>")
+    resume_section = ("<h3>Đơn đang giữ vì số dư xác nhận không đủ</h3>"
+                      "<p>Không có yêu cầu mua nào gửi nhà cung cấp. Chỉ tiếp tục sau khi ghi nhận "
+                      "một quan sát mới, còn hiệu lực và đủ tiền; supplier outcome unknown không xuất hiện ở đây.</p>"
+                      "<table><thead><tr><th>Đơn</th><th>Khách</th><th>Số lượng</th><th>Giá vốn quote</th>"
+                      f"<th>Thao tác</th></tr></thead><tbody>{''.join(resume_rows)}</tbody></table>"
+                      if resume_rows else "")
     forms = f"""<p>API chỉ trả số dư của buyer key được gửi. Liên kết key với tài khoản nạp HitMeow chưa được xác minh. Nếu balance API chưa dùng được, ghi nhận thủ công theo xác nhận owner. Không tự nạp tiền.</p>
 {refresh}
 <form method="post" action="/supplier-balance/manual"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">
@@ -1567,7 +1594,8 @@ def supplier_balance_section(shop, csrf, *, can_refresh=False):
 <form method="post" action="/supplier-balance/threshold"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">
 <label>Ngưỡng thấp <input name="amount" inputmode="decimal" maxlength="24" required></label>
 <label>Tiền tệ <select name="currency"><option>VND</option><option>USD</option></select></label>
-<button>Lưu ngưỡng</button></form>"""
+<button>Lưu ngưỡng</button></form>
+{resume_section}"""
     return latest + forms
 
 
@@ -1983,7 +2011,8 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
 {notifications}
 {supplier_health_section(shop, mode)}
         {supplier_balance_section(shop, csrf, can_refresh=(
-            mode in ("LIVE_READ_ONLY", "LIVE_PURCHASE") and bool(os.getenv("CANBOSO_API_KEY"))))}
+            mode in ("LIVE_READ_ONLY", "LIVE_PURCHASE") and bool(os.getenv("CANBOSO_API_KEY"))),
+            can_resume=mode == "LIVE_PURCHASE")}
 {reseller_section(shop, csrf)}
 <h2>Đơn hàng gần đây</h2>
 <table><thead><tr><th>Mã đơn</th><th>Sản phẩm</th><th>Số lượng</th><th>Giá trị</th>
@@ -2276,7 +2305,7 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                                "/internal-inventory/expire")
             if self.path not in ("/tickets/close", "/tickets/reply", "/pricing", "/products", "/product-details",
                                  "/supplier-balance/manual", "/supplier-balance/threshold",
-                                 "/supplier-balance/refresh",
+                                 "/supplier-balance/refresh", "/supplier-balance/resume",
                                  "/financial-events/expense", "/warranty/attachment",
                                  "/categories/create", "/categories/rename", "/categories/delete",
                                  "/categories/assign",
@@ -2309,6 +2338,28 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                 self.respond(403)
                 return
             try:
+                if self.path == "/supplier-balance/resume":
+                    if mode != "LIVE_PURCHASE" or delivery_key is None:
+                        self.respond(403)
+                        return
+                    order, = form["order"]
+                    evidence, = form["evidence"]
+                    if not order or len(order) > 128 or not 1 <= len(evidence.strip()) <= 200:
+                        raise ValueError("Mã đơn hoặc ghi chú xác minh không hợp lệ.")
+                    from fulfillment import Fulfillment
+
+                    try:
+                        assessment = Fulfillment(Stars(shop, delivery_key)).resume_balance_hold(
+                            order, SupplierBalanceBook(shop), evidence,
+                        )
+                    except ValueError as exc:
+                        self.respond(409, admin_page("Số dư nhà cung cấp",
+                            f"<p>Không thể tiếp tục: {escape(str(exc))}</p>"))
+                        return
+                    record_admin_change(shop, "resume_supplier_balance_hold", order,
+                                        f"{assessment.amount} {assessment.currency}; {evidence.strip()[:120]}")
+                    self.respond(303, headers=(("Location", "/"),))
+                    return
                 if self.path == "/supplier-balance/refresh":
                     if mode not in ("LIVE_READ_ONLY", "LIVE_PURCHASE"):
                         self.respond(403)

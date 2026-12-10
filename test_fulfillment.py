@@ -116,6 +116,7 @@ class FulfillmentTests(unittest.TestCase):
             db.execute("DROP TABLE supplier_observations")
             db.execute("DROP TABLE supplier_purchase_charges")
             db.execute("DROP TABLE supplier_pending_charges")
+            db.execute("DROP TABLE supplier_balance_resume_audit")
             db.execute("DROP TABLE supplier_jobs")
             db.execute("DELETE FROM schema_versions WHERE component='fulfillment'")
             db.execute("""

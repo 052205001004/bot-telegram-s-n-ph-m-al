@@ -686,6 +686,12 @@ def main():
         except ValueError:
             raise SystemExit("Cấu hình khóa giao hàng hoặc tỷ lệ Stars live không hợp lệ.") from None
 
+    balance_alert = None
+    if live_sales and support_contact.owner_id is not None:
+        from supplier_balance_alert import SupplierBalanceAlert
+
+        balance_alert = SupplierBalanceAlert(shop, sandbox.checkout.balance, support_contact.owner_id)
+
     test_path = "/test" if testing_stars else ""
 
     def call(method, **payload):
@@ -747,6 +753,8 @@ def main():
     push_setting = "LIVE_RESTOCK_PUSH" if live_catalog is not None else "MOCK_RESTOCK_PUSH"
     restock_notify = restock.deliver_one if restock and os.getenv(push_setting) == "1" else None
     def notify(send):
+        if balance_alert:
+            balance_alert.deliver_one(send)
         care.deliver_warranty_notification(send)
         if restock_notify:
             restock_notify(send)

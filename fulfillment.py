@@ -47,6 +47,19 @@ class Fulfillment:
                 state TEXT NOT NULL DEFAULT 'PENDING' CHECK(state IN ('PENDING','CONFIRMED')),
                 recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )""",
+        ), (
+            "ALTER TABLE supplier_jobs ADD COLUMN review_reason TEXT",
+        ), (
+            """CREATE TABLE supplier_balance_resume_audit (
+                id INTEGER PRIMARY KEY,
+                order_id TEXT NOT NULL REFERENCES supplier_jobs(order_id),
+                evidence TEXT NOT NULL,
+                observed_amount TEXT NOT NULL,
+                currency TEXT NOT NULL CHECK(currency IN ('VND','USD')),
+                observed_at REAL NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            "CREATE INDEX supplier_balance_resume_order_idx ON supplier_balance_resume_audit(order_id,id)",
         )))
 
     def bind(self, owner, order, sku):
@@ -83,16 +96,32 @@ class Fulfillment:
                 "WHERE state='PURCHASING' AND purchasing_at <= datetime('now',?)",
                 (f"-{STALE_PURCHASE_SECONDS} seconds",),
             )
+            has_quotes = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                    "AND name='supplier_quotes'").fetchone() is not None
+            quote_join = "LEFT JOIN supplier_quotes q ON q.order_id=s.order_id" if has_quotes else ""
+            quote_cost = "q.cost" if has_quotes else "NULL"
             job = db.execute(
-                "SELECT s.order_id, s.sku, o.qty FROM supplier_jobs s "
+                "SELECT s.order_id, s.sku, o.qty, " + quote_cost + " AS quoted_cost FROM supplier_jobs s "
                 "JOIN stars_jobs j ON j.order_id=s.order_id JOIN orders o ON o.id=s.order_id "
-                "WHERE s.state='WAITING_PAYMENT' AND j.state='QUEUED' AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=s.order_id) ORDER BY s.rowid LIMIT 1"
+                + quote_join + " WHERE s.state='WAITING_PAYMENT' AND j.state='QUEUED' "
+                "AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=s.order_id) "
+                "ORDER BY s.rowid LIMIT 1"
             ).fetchone()
             if job is None:
                 return None
             order = job["order_id"]
+            if balance_book is not None and job["quoted_cost"] is not None:
+                assessment = balance_book.assess(job["quoted_cost"] * job["qty"], "VND")
+                if assessment.status == "INSUFFICIENT":
+                    db.execute("UPDATE stars_jobs SET state='NEEDS_REVIEW' "
+                               "WHERE order_id=? AND state='QUEUED'", (order,))
+                    db.execute("UPDATE supplier_jobs SET state='NEEDS_REVIEW',supplier_order=NULL, "
+                               "purchasing_at=NULL,review_reason='BALANCE_INSUFFICIENT' "
+                               "WHERE order_id=? AND state='WAITING_PAYMENT'", (order,))
+                    return "NEEDS_REVIEW"
             db.execute(
-                "UPDATE supplier_jobs SET state='PURCHASING',purchasing_at=CURRENT_TIMESTAMP "
+                "UPDATE supplier_jobs SET state='PURCHASING',purchasing_at=CURRENT_TIMESTAMP, "
+                "review_reason=NULL "
                 "WHERE order_id=? AND state='WAITING_PAYMENT'", (order,),
             )
 
@@ -123,8 +152,8 @@ class Fulfillment:
                     body = None
             state = "READY" if body is not None else "NEEDS_REVIEW"
             db.execute(
-                "UPDATE supplier_jobs SET state=?, supplier_order=?,purchasing_at=NULL WHERE order_id=?",
-                (state, code, order),
+                "UPDATE supplier_jobs SET state=?, supplier_order=?,purchasing_at=NULL,review_reason=? WHERE order_id=?",
+                (state, code, None if state == "READY" else "SUPPLIER_OUTCOME_UNKNOWN", order),
             )
             if (result is not None and result.state == "PENDING" and code is not None
                     and result.charged_amount is not None and result.charged_currency is not None):
@@ -147,6 +176,42 @@ class Fulfillment:
                     balance_book.record_purchase_response(result.balance_after,
                                                           result.charged_currency, db)
             return state
+
+    def resume_balance_hold(self, order, balance_book, evidence):
+        if not isinstance(evidence, str) or not 1 <= len(evidence.strip()) <= 200:
+            raise ValueError("Ghi chú xác minh số dư là bắt buộc.")
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            job = db.execute("""SELECT s.sku,o.qty,q.cost,s.supplier_order
+                FROM supplier_jobs s JOIN orders o ON o.id=s.order_id
+                JOIN supplier_quotes q ON q.order_id=s.order_id
+                JOIN stars_invoices i ON i.order_id=s.order_id
+                JOIN stars_jobs j ON j.order_id=s.order_id
+                WHERE s.order_id=? AND s.state='NEEDS_REVIEW'
+                  AND s.review_reason='BALANCE_INSUFFICIENT' AND s.supplier_order IS NULL
+                  AND j.state='NEEDS_REVIEW' AND i.charge_id IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=s.order_id)
+                  AND NOT EXISTS (SELECT 1 FROM supplier_observations x WHERE x.order_id=s.order_id)
+                  AND NOT EXISTS (SELECT 1 FROM supplier_purchase_charges c WHERE c.order_id=s.order_id)
+                  AND NOT EXISTS (SELECT 1 FROM supplier_pending_charges p WHERE p.order_id=s.order_id)""",
+                               (order,)).fetchone()
+            if job is None:
+                raise ValueError("Only a balance-only hold with no supplier request can be resumed.")
+            assessment = balance_book.assess(job["cost"] * job["qty"], "VND")
+            if assessment.status != "SUFFICIENT":
+                raise ValueError("Cần quan sát số dư mới đã xác nhận đủ trước khi tiếp tục.")
+            stars = db.execute("UPDATE stars_jobs SET state='QUEUED' WHERE order_id=? AND state='NEEDS_REVIEW'",
+                               (order,))
+            supplier = db.execute("""UPDATE supplier_jobs SET state='WAITING_PAYMENT',review_reason=NULL
+                WHERE order_id=? AND state='NEEDS_REVIEW' AND review_reason='BALANCE_INSUFFICIENT'
+                  AND supplier_order IS NULL""", (order,))
+            if stars.rowcount != 1 or supplier.rowcount != 1:
+                raise ValueError("Trạng thái đơn đã đổi; chưa tiếp tục được.")
+            db.execute("INSERT INTO supplier_balance_resume_audit"
+                       "(order_id,evidence,observed_amount,currency,observed_at) VALUES (?,?,?,?,?)",
+                       (order, evidence.strip(), str(assessment.amount), assessment.currency,
+                        balance_book.clock()))
+            return assessment
 
     def reconcile(self, order, lookup):
         with closing(self.shop.connect()) as db:

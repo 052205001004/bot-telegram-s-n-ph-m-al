@@ -483,6 +483,59 @@ class AdminTests(unittest.TestCase):
                 self.assertIn("250,000 VND", html)
                 self.assertIn("100000 VND", html)
 
+    def test_authenticated_admin_can_resume_only_balance_held_supplier_order(self):
+        from catalog_snapshot import CatalogSnapshot
+        from fulfillment import Fulfillment
+        from stars import Stars
+        from supplier import SupplierProduct
+        from supplier_checkout import SupplierCheckout
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "supplier-balance-resume.sqlite")
+            shop.seed()
+            stars = Stars(shop, bytes(32))
+            fulfillment = Fulfillment(stars)
+            catalog = CatalogSnapshot(shop)
+            catalog.store([SupplierProduct("resume-sku", "Resume fixture", 159000, 4, "account")], time())
+            checkout = SupplierCheckout(shop, catalog, stars, fulfillment, 1000)
+            checkout.balance.record_manual(1_000_000, "VND", 99, "initial sufficient fixture")
+            invoice = checkout.quote(17, 1, 1)
+            event = dict(currency="XTR", total_amount=180, invoice_payload=invoice["payload"],
+                         id="resume-query", telegram_payment_charge_id="resume-charge")
+            self.assertTrue(checkout.precheckout(17, event))
+            order = stars.paid(17, event)
+            checkout.balance.record_manual(100, "VND", 99, "confirmed depleted fixture")
+            self.assertEqual(fulfillment.process_one(Mock(), balance_book=checkout.balance), "NEEDS_REVIEW")
+            with closing(shop.connect()) as db:
+                state = db.execute("SELECT review_reason FROM supplier_jobs WHERE order_id=?", (order,)).fetchone()[0]
+            self.assertEqual(state, "BALANCE_INSUFFICIENT")
+
+            with patch.dict("os.environ", {"LIVE_DELIVERY_KEY": "11" * 32}):
+                with running_admin(shop, mode="LIVE_PURCHASE") as request:
+                    self.assertIn(order, request("GET", "/")[1])
+                    self.assertEqual(request("POST", "/supplier-balance/resume", {
+                        "csrf": "invalid", "order": order, "evidence": "verified",
+                    }, authenticated=False)[0], 401)
+                    csrf = re.search(r'name="csrf" value="([^\"]+)"', request("GET", "/")[1])[1]
+                    self.assertEqual(request("POST", "/supplier-balance/resume", {
+                        "csrf": csrf, "order": order, "evidence": "verified fresh funds",
+                    })[0], 409)
+                    checkout.balance.record_manual(1_000_000, "VND", 99, "fresh sufficient fixture")
+                    status, body = request("POST", "/supplier-balance/resume", {
+                        "csrf": csrf, "order": order, "evidence": "owner verified balance",
+                    })
+                    self.assertEqual(status, 303, body)
+            with closing(shop.connect()) as db:
+                state = db.execute("SELECT state,review_reason FROM supplier_jobs WHERE order_id=?",
+                                   (order,)).fetchone()
+                audit = db.execute("SELECT evidence FROM supplier_balance_resume_audit WHERE order_id=?",
+                                   (order,)).fetchone()[0]
+                action = db.execute("SELECT action FROM admin_actions WHERE target=? ORDER BY id DESC LIMIT 1",
+                                    (order,)).fetchone()[0]
+            self.assertEqual(tuple(state), ("WAITING_PAYMENT", None))
+            self.assertEqual(audit, "owner verified balance")
+            self.assertEqual(action, "resume_supplier_balance_hold")
+
     def test_owner_triggered_balance_read_uses_fake_transport_and_labels_key_scope(self):
         from datetime import datetime, timezone
         from decimal import Decimal

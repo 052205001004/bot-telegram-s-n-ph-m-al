@@ -100,6 +100,58 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.assertEqual(self.fulfillment.process_one(buy), "READY")
         buy.assert_called_once_with("fixture-sku", 2, unittest.mock.ANY)
 
+    def test_fresh_confirmed_insufficient_balance_holds_before_supplier_call(self):
+        event = self.event()
+        self.assertTrue(self.checkout.precheckout(12, event))
+        order = self.stars.paid(12, event)
+        self.checkout.balance.record_manual(100, "VND", 99, "mock balance depleted")
+        buy = Mock(side_effect=AssertionError("supplier must not be called"))
+
+        self.assertEqual(self.fulfillment.process_one(buy, balance_book=self.checkout.balance),
+                         "NEEDS_REVIEW")
+        buy.assert_not_called()
+        with closing(self.checkout.shop.connect()) as db:
+            states = db.execute("SELECT s.state,s.review_reason,s.supplier_order,j.state AS payment "
+                                "FROM supplier_jobs s JOIN stars_jobs j USING(order_id) "
+                                "WHERE s.order_id=?", (order,)).fetchone()
+        self.assertEqual(tuple(states), ("NEEDS_REVIEW", "BALANCE_INSUFFICIENT", None, "NEEDS_REVIEW"))
+
+    def test_fresh_sufficient_observation_resumes_balance_hold_once(self):
+        event = self.event()
+        self.assertTrue(self.checkout.precheckout(12, event))
+        order = self.stars.paid(12, event)
+        self.checkout.balance.record_manual(100, "VND", 99, "mock balance depleted")
+        self.assertEqual(self.fulfillment.process_one(
+            Mock(side_effect=AssertionError("held job must not purchase")),
+            balance_book=self.checkout.balance,
+        ), "NEEDS_REVIEW")
+        self.checkout.balance.record_manual(1_000_000, "VND", 99, "owner refreshed balance")
+
+        assessment = self.fulfillment.resume_balance_hold(
+            order, self.checkout.balance, "owner verified fresh sufficient balance",
+        )
+        self.assertEqual(assessment.status, "SUFFICIENT")
+        buy = Mock(return_value=PurchaseResult("fixture-1", "COMPLETED", (("one", "fixture"),)))
+        self.assertEqual(self.fulfillment.process_one(buy, balance_book=self.checkout.balance), "READY")
+        buy.assert_called_once_with("fixture-sku", 2, order)
+        with closing(self.checkout.shop.connect()) as db:
+            audit = db.execute("SELECT evidence,observed_amount,currency FROM supplier_balance_resume_audit "
+                               "WHERE order_id=?", (order,)).fetchone()
+        self.assertEqual(tuple(audit), ("owner verified fresh sufficient balance", "1000000", "VND"))
+        with self.assertRaisesRegex(ValueError, "balance-only hold"):
+            self.fulfillment.resume_balance_hold(order, self.checkout.balance, "repeat attempt")
+
+    def test_supplier_ambiguous_job_cannot_use_balance_resume(self):
+        event = self.event()
+        self.assertTrue(self.checkout.precheckout(12, event))
+        order = self.stars.paid(12, event)
+        from purchase import PurchaseNeedsReview
+        self.assertEqual(self.fulfillment.process_one(
+            Mock(side_effect=PurchaseNeedsReview), balance_book=self.checkout.balance,
+        ), "NEEDS_REVIEW")
+        with self.assertRaisesRegex(ValueError, "balance-only hold"):
+            self.fulfillment.resume_balance_hold(order, self.checkout.balance, "not applicable")
+
     def test_price_change_and_stock_drop_reject_existing_quote(self):
         event = self.event()
         self.catalog.store([SupplierProduct("fixture-sku", "Fixture", 170000, 4, "account")], 100)
