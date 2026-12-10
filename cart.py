@@ -15,6 +15,7 @@ class ProductView:
     description: str = ""
     duration: str = ""
     warranty_policy: str = ""
+    checkout_command: str = ""
 
 
 class Cart:
@@ -106,8 +107,11 @@ class Cart:
                 if not checkout:
                     action = tr(locale, "Danh mục chỉ xem.", "This catalog is read-only.")
                 elif not item.checkout:
-                    action = tr(locale, "Sản phẩm chưa hỗ trợ mua tự động.",
-                                "This product does not support automatic purchase.")
+                    action = (tr(locale, f"Mua slot bằng: {item.checkout_command}",
+                                 f"Order this slot with: {item.checkout_command}")
+                              if item.checkout_command else
+                              tr(locale, "Sản phẩm chưa hỗ trợ mua tự động.",
+                                 "This product does not support automatic purchase."))
                 elif item.stock is None or item.stock < 1:
                     action = tr(locale, "Sản phẩm hiện hết hàng.", "This product is currently out of stock.")
                 else:

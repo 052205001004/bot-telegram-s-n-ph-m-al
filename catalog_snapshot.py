@@ -163,11 +163,12 @@ class CatalogSnapshot:
                      ), row["stock"], automatic_purchase_supported(
                          row["kind"], row["promotions_json"],
                          row["purchase_requirements_json"],
-                     ))
+                     ), row["kind"], row["purchase_requirements_json"])
                     for row in items if kind is None or row["kind"] == kind]
         action = None
         if checkout and not stale:
-            action = tr(locale, "Đặt bằng /buy <mã> <số lượng>.", "Order with /buy <ID> <quantity>.")
+            action = tr(locale, "Account: /buy <mã> <số lượng>. Slot: /buy <mã> 1 <email> [tháng].",
+                        "Accounts: /buy <ID> <quantity>. Slots: /buy <ID> 1 <email> [months].")
         result = render_catalog(products, lambda retail: retail, page, query, locale=locale, action=action)
         if stale:
             result = tr(locale, "Đang xem dữ liệu cũ do CanBoSo chưa phản hồi.\n",

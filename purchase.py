@@ -1,4 +1,4 @@
-"""CanBoSo buyer purchase adapter for standard account products."""
+"""CanBoSo buyer purchase adapter for account and documented slot products."""
 import json
 import re
 from dataclasses import dataclass, field
@@ -21,6 +21,7 @@ class PurchaseResult:
     charged_amount: Decimal | None = None
     charged_currency: str | None = None
     balance_after: Decimal | None = None
+    fulfillment_status: str | None = None
 
 
 def _payment(data):
@@ -42,21 +43,72 @@ def _payment(data):
     return parsed_amount, currency, parsed_balance
 
 
-def parse_purchase(data, product_id, quantity):
+def _purchase_inputs(product_id, quantity, purchase_inputs, product_type):
+    """Validate slot-only buyer fields without retaining or logging the email."""
+    if product_type not in ("account", "slot"):
+        raise ValueError("Loại sản phẩm CanBoSo không được hỗ trợ.")
+    if purchase_inputs is None:
+        if product_type != "account" or product_id == "slot_chatgpt_business":
+            raise ValueError("Sản phẩm slot cần thông tin người mua.")
+        return None
+    if product_type != "slot":
+        raise ValueError("Chỉ sản phẩm slot được nhận thông tin người mua.")
+    if not isinstance(purchase_inputs, dict) or set(purchase_inputs) - {"customer_email", "slot_months"}:
+        raise ValueError("Thông tin mua slot không hợp lệ.")
+    email = purchase_inputs.get("customer_email")
+    if (not isinstance(email, str) or not email.strip() or len(email.strip()) > 254
+            or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email.strip())):
+        raise ValueError("Email mua slot không hợp lệ.")
+    months = purchase_inputs.get("slot_months")
+    if product_id == "slot_chatgpt_business":
+        if type(quantity) is not int or quantity != 1 or type(months) is not int or not 1 <= months <= 120:
+            raise ValueError("ChatGPT Business Slot requires quantity 1 and a valid duration.")
+    elif months is not None or type(quantity) is not int or quantity != 1:
+        raise ValueError("Catalog slot requires quantity 1 and does not accept slot_months.")
+    return {"customer_email": email.strip(), **({"slot_months": months} if months is not None else {})}
+
+
+def parse_purchase(data, product_id, quantity, purchase_inputs=None, product_type="account"):
     try:
+        is_slot = product_type == "slot"
         order = data["order"]
         code = order["orderCode"]
         if (data["success"] is not True or not isinstance(code, str)
                 or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", code)
-                or order["productType"] != "account"
-                or order.get("productId", product_id) != product_id
+                or order["productType"] != ("slot" if is_slot else "account")
+                or order["productId"] != product_id
                 or type(order["quantity"]) is not int or order["quantity"] != quantity):
             raise ValueError
+        if is_slot:
+            reported_email = order.get("customerEmail")
+            expected_email = purchase_inputs["customer_email"]
+            if (not isinstance(reported_email, str)
+                    or reported_email.strip().casefold() != expected_email.casefold()):
+                raise ValueError
+            if product_id == "slot_chatgpt_business":
+                if (type(order.get("slotMonths")) is not int
+                        or order["slotMonths"] != purchase_inputs.get("slot_months")):
+                    raise ValueError
+            elif order.get("slotMonths") is not None:
+                raise ValueError
         charged_amount, charged_currency, balance_after = _payment(data)
+        if is_slot and (charged_amount is None or charged_currency is None or balance_after is None):
+            raise ValueError
         if order["status"] == "paid":
-            return PurchaseResult(code, "PENDING", (), charged_amount, charged_currency, balance_after)
+            if is_slot and order.get("fulfillmentStatus") != "waiting_seller":
+                raise ValueError
+            return PurchaseResult(code, "PENDING", (), charged_amount, charged_currency,
+                                  balance_after, order.get("fulfillmentStatus"))
         if order["status"] != "completed":
             raise ValueError
+        if is_slot:
+            if (order.get("fulfillmentStatus") != "invited"
+                    or type(order.get("finalQuantity")) is not int
+                    or order["finalQuantity"] != 1
+                    or data.get("delivery", {}).get("accounts")):
+                raise ValueError
+            return PurchaseResult(code, "COMPLETED", (), charged_amount, charged_currency,
+                                  balance_after, "invited")
         accounts = data["delivery"]["accounts"]
         final = order["finalQuantity"]
         if not isinstance(accounts, list) or type(final) is not int or final < quantity:
@@ -81,20 +133,28 @@ class CanBoSoPurchase:
         self._enabled = enabled is True
         self._opener = opener or build_opener(NoRedirect())
 
-    def buy(self, product_id, quantity, operation_id):
+    def buy(self, product_id, quantity, operation_id, *, purchase_inputs=None,
+            product_type="account"):
         if not self._enabled:
             raise PermissionError("CanBoSo purchase đang khóa.")
         if not self._key:
             raise ValueError("Thiếu khóa nhà cung cấp.")
         if (not isinstance(product_id, str) or not product_id.strip()
-                or len(product_id) > 128 or product_id == "slot_chatgpt_business"
+                or len(product_id) > 128
                 or type(quantity) is not int or not 1 <= quantity <= 99
                 or not isinstance(operation_id, str)
                 or not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", operation_id)):
             raise ValueError("Thông số mua hàng không hợp lệ.")
+        try:
+            inputs = _purchase_inputs(product_id, quantity, purchase_inputs, product_type)
+        except ValueError as error:
+            raise ValueError(str(error)) from None
+        body = {"key": self._key, "product_id": product_id, "quantity": quantity}
+        if inputs is not None:
+            body.update(inputs)
         request = Request(
             "https://canboso.com/api/v2/telegram-buyer/purchase",
-            data=json.dumps({"key": self._key, "product_id": product_id, "quantity": quantity}).encode(),
+            data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json", "Idempotency-Key": operation_id},
             method="POST",
         )
@@ -108,7 +168,7 @@ class CanBoSoPurchase:
             raise PurchaseNeedsReview(f"CanBoSo HTTP {error.code}. Cần đối soát.") from None
         except (URLError, OSError, ValueError):
             raise PurchaseNeedsReview("Chưa xác định kết quả mua CanBoSo. Cần đối soát.") from None
-        return parse_purchase(data, product_id, quantity)
+        return parse_purchase(data, product_id, quantity, inputs, product_type)
 
 @dataclass(frozen=True)
 class OrderObservation:

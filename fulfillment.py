@@ -1,5 +1,6 @@
 """Durable bridge from Stars payments to supplier purchases."""
 from contextlib import closing
+import json
 
 from purchase import PurchaseNeedsReview
 from schema import migrate
@@ -60,11 +61,19 @@ class Fulfillment:
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )""",
             "CREATE INDEX supplier_balance_resume_order_idx ON supplier_balance_resume_audit(order_id,id)",
+        ), (
+            "ALTER TABLE supplier_jobs ADD COLUMN purchase_inputs BLOB",
         )))
 
-    def bind(self, owner, order, sku):
+    def bind(self, owner, order, sku, purchase_inputs=None):
         if not isinstance(sku, str) or not sku.strip() or len(sku) > 128:
             raise ValueError("SKU nhà cung cấp không hợp lệ.")
+        if purchase_inputs is not None and (not isinstance(purchase_inputs, dict)
+                or set(purchase_inputs) - {"customer_email", "slot_months"}):
+            raise ValueError("Thông tin đặt hàng của nhà cung cấp không hợp lệ.")
+        purchase_blob = (self.stars.seal(order, json.dumps(
+            purchase_inputs, sort_keys=True, separators=(",", ":"),
+        )) if purchase_inputs else None)
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             invoice = db.execute(
@@ -75,12 +84,21 @@ class Fulfillment:
             if not invoice:
                 raise ValueError("Không tìm thấy hóa đơn của khách.")
             db.execute(
-                "INSERT INTO supplier_jobs(order_id, sku) VALUES (?, ?) ON CONFLICT DO NOTHING",
-                (order, sku),
+                "INSERT INTO supplier_jobs(order_id, sku, purchase_inputs) VALUES (?, ?, ?) "
+                "ON CONFLICT DO NOTHING",
+                (order, sku, purchase_blob),
             )
-            saved = db.execute("SELECT sku FROM supplier_jobs WHERE order_id=?", (order,)).fetchone()
+            saved = db.execute("SELECT sku,purchase_inputs FROM supplier_jobs WHERE order_id=?",
+                               (order,)).fetchone()
             if saved["sku"] != sku:
                 raise ValueError("Đơn đã gắn với SKU khác.")
+            current = (self.stars.open(order, saved["purchase_inputs"])
+                       if saved["purchase_inputs"] is not None else None)
+            requested = (json.dumps(
+                purchase_inputs, sort_keys=True, separators=(",", ":"),
+            ) if purchase_inputs else None)
+            if current != requested:
+                raise ValueError("Đơn đã gắn với thông tin mua hàng khác.")
 
     def process_one(self, buy, balance_book=None, purchase_guard=None):
         with closing(self.shop.connect()) as db, db:
@@ -101,7 +119,7 @@ class Fulfillment:
             quote_join = "LEFT JOIN supplier_quotes q ON q.order_id=s.order_id" if has_quotes else ""
             quote_cost = "q.cost" if has_quotes else "NULL"
             job = db.execute(
-                "SELECT s.order_id, s.sku, o.qty, " + quote_cost + " AS quoted_cost FROM supplier_jobs s "
+                "SELECT s.order_id, s.sku, s.purchase_inputs, o.qty, " + quote_cost + " AS quoted_cost FROM supplier_jobs s "
                 "JOIN stars_jobs j ON j.order_id=s.order_id JOIN orders o ON o.id=s.order_id "
                 + quote_join + " WHERE s.state='WAITING_PAYMENT' AND j.state='QUEUED' "
                 "AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=s.order_id) "
@@ -138,8 +156,16 @@ class Fulfillment:
         code = None
         body = None
         result = None
+        purchase_inputs = None
         try:
-            result = buy(job["sku"], job["qty"], order)
+            if job["purchase_inputs"] is not None:
+                purchase_inputs = json.loads(
+                    self.stars.open(order, job["purchase_inputs"]),
+                )
+                result = buy(job["sku"], job["qty"], order,
+                             purchase_inputs=purchase_inputs, product_type="slot")
+            else:
+                result = buy(job["sku"], job["qty"], order)
             code = result.order_code
             if result.state == "COMPLETED" and result.accounts:
                 lines = [f"Đơn BWD {order}"]
@@ -148,7 +174,12 @@ class Fulfillment:
                 text = "\n\n".join(lines)
                 if len(text) <= 4000:
                     body = text
-        except PurchaseNeedsReview:
+            elif (result.state == "COMPLETED"
+                  and getattr(result, "fulfillment_status", None) == "invited"
+                  and purchase_inputs and purchase_inputs.get("customer_email")):
+                body = (f"Đơn BWD {order}\nNhà cung cấp xác nhận đã gửi lời mời đến "
+                        f"{purchase_inputs['customer_email']}. Kiểm tra hộp thư và thư rác.")
+        except (PurchaseNeedsReview, ValueError, TypeError, KeyError):
             pass
 
         with closing(self.shop.connect()) as db, db:

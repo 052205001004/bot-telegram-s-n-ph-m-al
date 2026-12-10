@@ -9,6 +9,8 @@ from refund_approval import RefundApprovals
 
 
 class StarsSandbox:
+    supports_purchase_inputs = False
+
     def __init__(self, shop, delivery_key, unit_stars, admin_ids=()):
         if type(unit_stars) is not int or not 1 <= unit_stars <= 100:
             raise ValueError("Giá thử nghiệm phải từ 1 đến 100 Stars.")
@@ -64,10 +66,25 @@ class StarsSandbox:
             call("sendMessage", chat_id=owner, text=answer)
             return True
         try:
-            if args[0] == "/pay" or len(args) != 3:
+            if args[0] == "/pay":
                 raise ValueError("Dùng /buy <mã> <số lượng> để tạo hóa đơn Stars.")
-            product, quantity = map(int, args[1:])
-            invoice = self.create_invoice(owner, product, quantity)
+            purchase_inputs = None
+            if len(args) == 3:
+                product, quantity = map(int, args[1:])
+            elif self.supports_purchase_inputs and len(args) in (4, 5):
+                product, quantity = map(int, args[1:3])
+                purchase_inputs = {"customer_email": args[3]}
+                if len(args) == 5:
+                    purchase_inputs["slot_months"] = int(args[4])
+            else:
+                raise ValueError("Dùng /buy <mã> <số lượng> [email] [tháng].")
+            message_id = message.get("message_id")
+            idempotency_key = (f"telegram-{owner}-{message_id}"
+                               if type(message_id) is int and message_id > 0 else None)
+            invoice = (self.create_invoice(owner, product, quantity, idempotency_key=idempotency_key,
+                                           purchase_inputs=purchase_inputs)
+                       if self.supports_purchase_inputs else self.create_invoice(owner, product, quantity,
+                                                                                 idempotency_key=idempotency_key))
         except ValueError as error:
             call("sendMessage", chat_id=owner, text=customer_error(error, locale))
         else:

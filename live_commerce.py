@@ -10,6 +10,8 @@ from supplier_checkout import SupplierCheckout
 
 
 class LiveCommerce(StarsSandbox):
+    supports_purchase_inputs = True
+
     def __init__(self, shop, catalog, fetch, buy, key, vnd_per_star, clock=time, admin_ids=()):
         self.shop = shop
         self.stars = Stars(shop, key)
@@ -24,15 +26,18 @@ class LiveCommerce(StarsSandbox):
             shop, catalog, self.stars, self.fulfillment, vnd_per_star, clock
         )
 
-    def create_invoice(self, owner, product, quantity, *, idempotency_key=None):
+    def create_invoice(self, owner, product, quantity, *, idempotency_key=None, purchase_inputs=None):
         if idempotency_key is not None:
-            existing = self.checkout.resume_intent(owner, product, quantity, idempotency_key)
+            existing = self.checkout.resume_intent(
+                owner, product, quantity, idempotency_key, purchase_inputs,
+            )
             if existing is not None:
                 return existing
         fetched, _ = self.catalog.read()
         if fetched is None or not 0 <= self.clock() - fetched < 15:
             raise ValueError("Danh mục đang cập nhật. Hãy thử lại sau.")
-        return self.checkout.quote(owner, product, quantity, idempotency_key=idempotency_key)
+        return self.checkout.quote(owner, product, quantity, idempotency_key=idempotency_key,
+                                   purchase_inputs=purchase_inputs)
 
     def refresh(self):
         return self.catalog.refresh(self.fetch, clock=self.clock)

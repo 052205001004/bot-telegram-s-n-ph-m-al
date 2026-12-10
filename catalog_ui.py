@@ -1,5 +1,7 @@
 """Parse customer catalog navigation shared across catalog sources."""
 
+import json
+
 from bot_locale import tr
 
 
@@ -83,14 +85,22 @@ def render_category_page(category, items, page, pages, *, checkout, locale="vi")
         stock = unknown if item["stock"] is None else str(item["stock"])
         support_text = (f" · {tr(locale, 'Chưa hỗ trợ mua tự động', 'Automatic checkout unavailable')}"
                         if not item.get("automatic_purchase_supported", True) else "")
-        lines.append(f"#{item['id']} · {item['name'][:160]} · {item['price']:,} {currency} · {stock_label} {stock}{support_text}")
+        slot_text = ""
+        if item.get("kind") == "slot":
+            try:
+                months = json.loads(item.get("purchase_requirements_json", "{}" )).get("allowedMonths", [])
+            except (TypeError, ValueError, AttributeError):
+                months = []
+            if months:
+                slot_text = " · " + tr(locale, "Tháng: ", "Months: ") + ", ".join(map(str, months))
+        lines.append(f"#{item['id']} · {item['name'][:160]} · {item['price']:,} {currency} · {stock_label} {stock}{slot_text}{support_text}")
     if not items:
         lines.append(tr(locale, "Không tìm thấy sản phẩm.", "No products found."))
     if checkout:
         lines.append(tr(
             locale,
-            "Xem /product <mã> hoặc đặt /buy <mã> <số lượng>.",
-            "Use /product <ID> to view or /buy <ID> <quantity> to order.",
+            "Xem /product <mã>; account: /buy <mã> <số lượng>; slot: /buy <mã> 1 <email> [tháng].",
+            "Use /product <ID>; accounts: /buy <ID> <quantity>; slots: /buy <ID> 1 <email> [months].",
         ))
     else:
         lines.append(tr(locale, "Danh mục chỉ xem.", "This catalog is read-only."))

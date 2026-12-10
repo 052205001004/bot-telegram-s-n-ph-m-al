@@ -60,6 +60,116 @@ class SupplierCheckoutTests(unittest.TestCase):
         with closing(self.checkout.shop.connect()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 0)
 
+    def test_slot_email_and_allowed_duration_are_encrypted_and_delivered_after_payment(self):
+        email = "buyer@example.com"
+        requirements = '{"allowedMonths":[1,3,6],"customerEmail":true,"slotMonths":true}'
+        self.catalog.store([SupplierProduct(
+            "slot_chatgpt_business", "Business Slot", 159000, 4, "slot", "[]", requirements,
+        )], 100)
+        slot_id = self.catalog.read()[1][0]["id"]
+        inputs = {"customer_email": email, "slot_months": 3}
+        invoice = self.checkout.quote(12, slot_id, 1, idempotency_key="slot-order-001",
+                                      purchase_inputs=inputs)
+        with closing(self.checkout.shop.connect()) as db:
+            row = db.execute("SELECT purchase_inputs FROM supplier_jobs").fetchone()
+        self.assertIsInstance(row["purchase_inputs"], bytes)
+        self.assertNotIn(email.encode(), row["purchase_inputs"])
+        resumed = self.checkout.quote(12, slot_id, 1, idempotency_key="slot-order-001",
+                                      purchase_inputs=inputs)
+        self.assertEqual(invoice["payload"], resumed["payload"])
+        with self.assertRaisesRegex(ValueError, "thông tin mua hàng khác"):
+            self.checkout.quote(12, slot_id, 1, idempotency_key="slot-order-001",
+                                purchase_inputs={"customer_email": "other@example.com",
+                                                 "slot_months": 3})
+        event = dict(currency="XTR", total_amount=invoice["prices"][0]["amount"],
+                     invoice_payload=invoice["payload"], id="slot-query",
+                     telegram_payment_charge_id="slot-charge")
+        self.assertTrue(self.checkout.precheckout(12, event))
+        order = self.stars.paid(12, event)
+        buy = Mock(return_value=PurchaseResult(
+            "SLOT42", "COMPLETED", (), Decimal("159000"), "VND", Decimal("841000"), "invited",
+        ))
+        self.assertEqual(self.fulfillment.process_one(
+            buy, balance_book=self.checkout.balance,
+            purchase_guard=self.checkout.purchase_guard,
+        ), "READY")
+        buy.assert_called_once_with("slot_chatgpt_business", 1, order,
+                                    purchase_inputs=inputs, product_type="slot")
+        delivered = Mock()
+        self.assertTrue(self.stars.deliver_one(delivered))
+        self.assertEqual(delivered.call_args.kwargs["chat_id"], 12)
+        self.assertIn(email, delivered.call_args.kwargs["text"])
+
+    def test_slot_checkout_rejects_bad_email_duration_and_quantity(self):
+        self.catalog.store([SupplierProduct(
+            "slot_chatgpt_business", "Business Slot", 159000, 4, "slot", "[]",
+            '{"allowedMonths":[1,3,6],"customerEmail":true,"slotMonths":true}',
+        )], 100)
+        slot_id = self.catalog.read()[1][0]["id"]
+        for inputs in (
+            {"customer_email": "invalid", "slot_months": 3},
+            {"customer_email": "buyer@example.com", "slot_months": 2},
+        ):
+            with self.assertRaises(ValueError):
+                self.checkout.quote(12, slot_id, 1, purchase_inputs=inputs)
+        with self.assertRaises(ValueError):
+            self.checkout.quote(12, slot_id, 2, purchase_inputs={
+                "customer_email": "buyer@example.com", "slot_months": 3,
+            })
+
+    def test_private_slot_buy_command_is_idempotent_for_replayed_telegram_update(self):
+        from live_commerce import LiveCommerce
+
+        self.catalog.store([SupplierProduct(
+            "slot_chatgpt_business", "Business Slot", 159000, 4, "slot", "[]",
+            '{"allowedMonths":[1,3,6],"customerEmail":true,"slotMonths":true}',
+        )], 100)
+        slot_id = self.catalog.read()[1][0]["id"]
+        commerce = LiveCommerce(
+            self.checkout.shop, self.catalog, lambda: (), Mock(), bytes(32), 1000,
+            clock=lambda: 100,
+        )
+        commerce.checkout.balance.record_manual(1_000_000, "VND", 99, "mock supplier balance")
+        update = {"message": {
+            "message_id": 88, "chat": {"type": "private", "id": 12},
+            "from": {"id": 12},
+            "text": f"/buy {slot_id} 1 buyer@example.com 3",
+        }}
+        call = Mock()
+        self.assertTrue(commerce.handle(update, call))
+        self.assertTrue(commerce.handle(update, call))
+        with closing(self.checkout.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 1)
+        self.assertEqual(call.call_count, 2)
+        self.assertTrue(all(item.args[0] == "sendInvoice" for item in call.call_args_list))
+
+    def test_paid_slot_is_held_if_supplier_allowed_durations_change(self):
+        original = '{"allowedMonths":[1,3,6],"customerEmail":true,"slotMonths":true}'
+        changed = '{"allowedMonths":[1,3,6,12],"customerEmail":true,"slotMonths":true}'
+        self.catalog.store([SupplierProduct(
+            "slot_chatgpt_business", "Business Slot", 159000, 4, "slot", "[]", original,
+        )], 100)
+        slot_id = self.catalog.read()[1][0]["id"]
+        invoice = self.checkout.quote(12, slot_id, 1, purchase_inputs={
+            "customer_email": "buyer@example.com", "slot_months": 3,
+        })
+        event = dict(currency="XTR", total_amount=invoice["prices"][0]["amount"],
+                     invoice_payload=invoice["payload"], id="slot-change-query",
+                     telegram_payment_charge_id="slot-change-charge")
+        self.assertTrue(self.checkout.precheckout(12, event))
+        self.stars.paid(12, event)
+        self.catalog.store([SupplierProduct(
+            "slot_chatgpt_business", "Business Slot", 159000, 4, "slot", "[]", changed,
+        )], 101)
+        self.now = 102
+        buy = Mock(side_effect=AssertionError("changed quote must not reach supplier"))
+        state = self.fulfillment.process_one(
+            buy, balance_book=self.checkout.balance,
+            purchase_guard=self.checkout.purchase_guard,
+        )
+        self.assertEqual(state, "NEEDS_REVIEW")
+        buy.assert_not_called()
+
     def test_precheckout_rejects_requirements_added_after_quote(self):
         event = self.event()
         self.catalog.store([SupplierProduct(

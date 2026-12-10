@@ -38,8 +38,29 @@ class SupplierProduct:
 
 
 def automatic_purchase_supported(kind, promotions_json, purchase_requirements_json):
-    return (kind == "account" and promotions_json == "[]"
-            and purchase_requirements_json == "{}")
+    if promotions_json != "[]":
+        return False
+    if kind == "account":
+        return purchase_requirements_json == "{}"
+    if kind != "slot":
+        return False
+    try:
+        requirements = json.loads(purchase_requirements_json)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(requirements, dict) or requirements.get("customerEmail") is not True:
+        return False
+    allowed = requirements.keys() <= {"customerEmail", "slotMonths", "quantityFixed", "allowedMonths"}
+    if not allowed:
+        return False
+    fixed_quantity = requirements.get("quantityFixed", 1)
+    if type(fixed_quantity) is not int or fixed_quantity != 1:
+        return False
+    has_months = requirements.get("slotMonths", False)
+    months = requirements.get("allowedMonths", [])
+    return (type(has_months) is bool and isinstance(months, list)
+            and all(type(month) is int and month > 0 for month in months)
+            and (bool(months) if has_months else not months))
 
 
 @dataclass(frozen=True)
@@ -184,7 +205,15 @@ def render_catalog(products, price, page=1, query="", *, locale="vi", action=Non
         name, cost, stock = item[:3]
         stock_text = tr(locale, "Chưa rõ", "Unknown") if stock is None else str(stock)
         support_text = f" · {unsupported}" if len(item) > 3 and not item[3] else ""
-        lines.append(f"{name[:160]} · {price(cost):,} {currency} · {stock_label} {stock_text}{support_text}")
+        slot_text = ""
+        if len(item) > 5 and item[4] == "slot":
+            try:
+                months = json.loads(item[5]).get("allowedMonths", [])
+            except (TypeError, ValueError, AttributeError):
+                months = []
+            if months:
+                slot_text = " · " + tr(locale, "Tháng: ", "Months: ") + ", ".join(map(str, months))
+        lines.append(f"{name[:160]} · {price(cost):,} {currency} · {stock_label} {stock_text}{slot_text}{support_text}")
     if not filtered:
         lines.append(tr(locale, "Không tìm thấy sản phẩm.", "No products found."))
     navigation = tr(locale, "Dùng /catalog <trang> hoặc /search <tên>.", "Use /catalog <page> or /search <name>.")

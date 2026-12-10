@@ -65,10 +65,128 @@ class PurchaseTests(unittest.TestCase):
             client.buy("sku", 1, "order-123")
         self.opener.open.assert_called_once()
         self.opener.open.side_effect = None
+        self.example["order"].pop("productId")
+        self.opener.open.return_value = io.BytesIO(json.dumps(self.example).encode())
+        with self.assertRaises(PurchaseNeedsReview):
+            client.buy("sku", 1, "order-missing-product")
+        self.assertEqual(self.opener.open.call_count, 2)
         self.example["order"]["productId"] = "other"
         self.opener.open.return_value = io.BytesIO(json.dumps(self.example).encode())
         with self.assertRaises(PurchaseNeedsReview):
             client.buy("sku", 1, "order-123")
+
+    def test_chatgpt_slot_sends_email_and_duration_and_accepts_invitation(self):
+        slot = {
+            "success": True,
+            "order": {
+                "orderCode": "ORDER_SLOT_1", "status": "completed",
+                "productId": "slot_chatgpt_business", "productType": "slot",
+                "quantity": 1, "finalQuantity": 1, "slotMonths": 3,
+                "customerEmail": "buyer@example.com", "fulfillmentStatus": "invited",
+            },
+            "payment": {"amount": 150000, "currency": "VND", "balance": 350000},
+        }
+        self.opener.open.return_value = io.BytesIO(json.dumps(slot).encode())
+
+        result = CanBoSoPurchase("fixture", enabled=True, opener=self.opener).buy(
+            "slot_chatgpt_business", 1, "order-slot-123",
+            purchase_inputs={"customer_email": "buyer@example.com", "slot_months": 3},
+            product_type="slot",
+        )
+
+        request = self.opener.open.call_args.args[0]
+        body = json.loads(request.data)
+        self.assertEqual(body["customer_email"], "buyer@example.com")
+        self.assertEqual(body["slot_months"], 3)
+        self.assertEqual(body["product_id"], "slot_chatgpt_business")
+        self.assertEqual(request.get_header("Idempotency-key"), "order-slot-123")
+        self.assertEqual(result.state, "COMPLETED")
+        self.assertEqual(result.accounts, ())
+        self.assertEqual(result.fulfillment_status, "invited")
+        self.assertNotIn("buyer@example.com", repr(result))
+
+    def test_catalog_slot_requires_quantity_one_and_omits_slot_months(self):
+        slot = {
+            "success": True,
+            "order": {
+                "orderCode": "ORDER_SLOT_2", "status": "paid", "productId": "catalog-slot",
+                "productType": "slot", "quantity": 1, "finalQuantity": 1,
+                "customerEmail": "buyer@example.com", "fulfillmentStatus": "waiting_seller",
+                "autoCompleted": False,
+            },
+            "payment": {"amount": 100000, "currency": "VND", "balance": 250000},
+        }
+        self.opener.open.return_value = io.BytesIO(json.dumps(slot).encode())
+
+        result = CanBoSoPurchase("fixture", enabled=True, opener=self.opener).buy(
+            "catalog-slot", 1, "order-slot-456",
+            purchase_inputs={"customer_email": "buyer@example.com"},
+            product_type="slot",
+        )
+
+        body = json.loads(self.opener.open.call_args.args[0].data)
+        self.assertNotIn("slot_months", body)
+        self.assertEqual(result.state, "PENDING")
+        self.assertEqual(result.fulfillment_status, "waiting_seller")
+        self.assertEqual(result.order_code, "ORDER_SLOT_2")
+
+    def test_slot_inputs_and_response_fail_closed_before_or_after_request(self):
+        client = CanBoSoPurchase("fixture", enabled=True, opener=self.opener)
+        invalid = (
+            ("slot_chatgpt_business", 1, None, "slot"),
+            ("slot_chatgpt_business", 1, {"customer_email": "buyer@example.com"}, "slot"),
+            ("slot_chatgpt_business", 1, {"customer_email": "buyer@example.com", "slot_months": "3"}, "slot"),
+            ("catalog-slot", 2, {"customer_email": "buyer@example.com"}, "slot"),
+            ("catalog-slot", 1, {"customer_email": "buyer@example.com", "slot_months": 3}, "slot"),
+            ("catalog-slot", 1, {"customer_email": "not-an-email"}, "slot"),
+            ("regular-account", 1, {"customer_email": "buyer@example.com"}, "account"),
+        )
+        for product_id, quantity, inputs, product_type in invalid:
+            with self.subTest(product_id=product_id, inputs=inputs):
+                with self.assertRaises(ValueError):
+                    client.buy(product_id, quantity, "order-slot-invalid", purchase_inputs=inputs,
+                               product_type=product_type)
+        self.opener.open.assert_not_called()
+
+        slot = {
+            "success": True,
+            "order": {
+                "orderCode": "ORDER_SLOT_BAD", "status": "completed",
+                "productId": "slot_chatgpt_business", "productType": "slot",
+                "quantity": 1, "finalQuantity": 1, "customerEmail": "buyer@example.com",
+                "slotMonths": 3, "fulfillmentStatus": "waiting_seller",
+            },
+        }
+        self.opener.open.return_value = io.BytesIO(json.dumps(slot).encode())
+        with self.assertRaises(PurchaseNeedsReview):
+            client.buy("slot_chatgpt_business", 1, "order-slot-bad",
+                       purchase_inputs={"customer_email": "buyer@example.com", "slot_months": 3},
+                       product_type="slot")
+
+        slot["order"]["status"] = "completed"
+        slot["order"]["fulfillmentStatus"] = "invited"
+        slot["order"]["customerEmail"] = "other@example.com"
+        self.opener.open.return_value = io.BytesIO(json.dumps(slot).encode())
+        with self.assertRaises(PurchaseNeedsReview):
+            client.buy("slot_chatgpt_business", 1, "order-slot-email-mismatch",
+                       purchase_inputs={"customer_email": "buyer@example.com", "slot_months": 3},
+                       product_type="slot")
+
+        slot["order"]["customerEmail"] = "buyer@example.com"
+        slot["order"]["slotMonths"] = 6
+        self.opener.open.return_value = io.BytesIO(json.dumps(slot).encode())
+        with self.assertRaises(PurchaseNeedsReview):
+            client.buy("slot_chatgpt_business", 1, "order-slot-month-mismatch",
+                       purchase_inputs={"customer_email": "buyer@example.com", "slot_months": 3},
+                       product_type="slot")
+
+        slot["order"]["slotMonths"] = 3
+        self.opener.open.return_value = io.BytesIO(json.dumps(slot).encode())
+        with self.assertRaises(PurchaseNeedsReview):
+            client.buy("slot_chatgpt_business", 1, "order-slot-missing-payment",
+                       purchase_inputs={"customer_email": "buyer@example.com", "slot_months": 3},
+                       product_type="slot")
+        self.assertEqual(self.opener.open.call_count, 4)
 
     def test_exact_lookup_uses_read_only_header(self):
         from purchase import lookup_order

@@ -69,6 +69,9 @@ def product_screen(cart, owner, product, *, checkout, mode, locale="vi"):
     if not checkout:
         return text + "\n" + tr(locale, "Danh mục chỉ xem.", "This catalog is read-only."), None
     if not item.checkout:
+        if item.checkout_command:
+            return (text + "\n" + tr(locale, f"Mua slot bằng {item.checkout_command}.",
+                                     f"Order this slot with {item.checkout_command}."), None)
         return text + "\n" + tr(locale, "Sản phẩm chưa hỗ trợ mua tự động.",
                                   "This product does not support automatic purchase."), None
     if item.stock is None or item.stock < 1:

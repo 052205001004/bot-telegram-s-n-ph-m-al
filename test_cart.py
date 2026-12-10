@@ -22,6 +22,18 @@ class CartTests(unittest.TestCase):
             self.assertIn("Duration: 30 ngày", english)
             self.assertIn("Warranty: 7 ngày", english)
 
+    def test_slot_product_details_show_private_checkout_command(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "slot.sqlite")
+            item = ProductView(
+                "Business Slot", 180000, 3, False,
+                checkout_command="/buy 1 1 <email> <months>",
+            )
+            cart = Cart(shop, "CANBOSO", lambda ident: item if ident == 1 else None)
+            reply = cart.reply(7, ["/product", "1"], checkout=True, locale="en")
+            self.assertIn("/buy 1 1 <email> <months>", reply)
+            self.assertNotIn("does not support automatic purchase", reply)
+
     def test_cart_persists_and_does_not_leak_across_users_or_catalogs(self):
         with tempfile.TemporaryDirectory() as folder:
             shop = Shop(Path(folder) / "cart.sqlite")

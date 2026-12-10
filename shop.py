@@ -1,4 +1,5 @@
 import os
+import json
 import sqlite3
 from contextlib import closing
 from decimal import Decimal
@@ -724,6 +725,20 @@ def main():
             for row in rows:
                 if row["id"] == product_id:
                     metadata = product_details.get("CANBOSO", row["sku"]) or {}
+                    checkout_command = ""
+                    if row["kind"] == "slot":
+                        checkout_command = f"/buy {row['id']} 1 <email>"
+                        if row["sku"] == "slot_chatgpt_business":
+                            try:
+                                months = json.loads(row["purchase_requirements_json"]).get(
+                                    "allowedMonths", [],
+                                )
+                            except (TypeError, ValueError, AttributeError):
+                                months = []
+                            if months:
+                                checkout_command += f" <tháng: {'|'.join(map(str, months))}>"
+                            else:
+                                checkout_command = ""
                     return ProductView(
                         row["name"], shop.pricing.resolve(
                             row["cost"], row["sku"], row["kind"],
@@ -731,6 +746,7 @@ def main():
                         ),
                         row["stock"], row["kind"] == "account", metadata.get("description", ""),
                         metadata.get("duration", ""), metadata.get("warranty_policy", ""),
+                        checkout_command,
                     )
         else:
             for row in shop.catalog():
