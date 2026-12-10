@@ -48,11 +48,33 @@ class Shop:
                 order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
                 PRIMARY KEY(owner, intent_key)
             )""",
+        ), (
+            """CREATE TABLE mock_delivery_reviews (
+                order_id TEXT PRIMARY KEY REFERENCES orders(id),
+                reason TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE mock_delivery_review_log (
+                id INTEGER PRIMARY KEY,
+                order_id TEXT NOT NULL REFERENCES orders(id),
+                decision TEXT NOT NULL CHECK(decision='retry'),
+                evidence TEXT NOT NULL,
+                reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
         )))
         self.pricing = Pricing(self)
         self.categories = ProductCategories(self)
         self.languages = CustomerLanguages(self)
         self.order_costs = OrderCostSnapshots(self)
+        self.internal_inventory = None
+
+    def configure_internal_inventory(self, key):
+        if os.getenv("SHOP_MODE", "MOCK") != "MOCK":
+            raise ValueError("Kho mã nội bộ chỉ khả dụng trong chế độ MOCK.")
+        from internal_inventory import InternalInventory
+
+        self.internal_inventory = InternalInventory(self, key)
+        return self.internal_inventory
 
     def mock_price(self, item, db=None):
         if db is None:
@@ -176,6 +198,14 @@ class Shop:
                 "SELECT 1 FROM mock_payments WHERE order_id=?", (order,)
             ).fetchone():
                 return
+            tables = {item[0] for item in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            if "internal_inventory_products" in tables and db.execute(
+                    "SELECT 1 FROM internal_inventory_products WHERE product=?", (row["product"],),
+            ).fetchone():
+                if self.internal_inventory is None:
+                    raise ValueError("Cần INTERNAL_INVENTORY_KEY trước khi xác nhận sản phẩm kho mã.")
+                self.internal_inventory.reserve(db, order, row["product"], row["qty"])
             updated = db.execute(
                 "UPDATE products SET stock=stock-? WHERE id=? AND stock>=?",
                 (row["qty"], row["product"], row["qty"])
@@ -193,24 +223,106 @@ class Shop:
             if order is None:
                 job = db.execute(
                     "SELECT o.id FROM mock_payments p JOIN orders o ON o.id=p.order_id "
-                    "WHERE o.delivery IS NULL ORDER BY p.rowid LIMIT 1"
+                    "WHERE o.delivery IS NULL AND NOT EXISTS "
+                    "(SELECT 1 FROM mock_delivery_reviews r WHERE r.order_id=o.id) "
+                    "ORDER BY p.rowid LIMIT 1"
                 ).fetchone()
                 if job is None:
                     return None
                 order = job["id"]
             row = db.execute(
-                "SELECT o.delivery, p.order_id AS payment FROM orders o "
+                "SELECT o.delivery,o.product,o.qty,p.order_id AS payment FROM orders o "
                 "LEFT JOIN mock_payments p ON p.order_id=o.id WHERE o.id=?", (order,)
             ).fetchone()
             if row is None:
                 return None
             if row["delivery"]:
+                if row["delivery"] == "INTERNAL_INVENTORY":
+                    if self.internal_inventory is None:
+                        return None
+                    try:
+                        return self.internal_inventory.delivery_for_order(order)
+                    except ValueError:
+                        return None
                 return row["delivery"]
             if row["payment"] is None:
                 return None
+            if db.execute(
+                    "SELECT 1 FROM mock_delivery_reviews WHERE order_id=?", (order,),
+            ).fetchone():
+                return None
+            if self.internal_inventory is not None:
+                try:
+                    internal_delivery = self.internal_inventory.allocate(
+                        db, order, row["product"], row["qty"],
+                    )
+                except ValueError as error:
+                    db.execute(
+                        "INSERT OR IGNORE INTO mock_delivery_reviews(order_id,reason) VALUES (?,?)",
+                        (order, str(error)[:200]),
+                    )
+                    return None
+                if internal_delivery is not None:
+                    return internal_delivery
+            else:
+                tables = {item[0] for item in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                if "internal_inventory_products" in tables and db.execute(
+                        "SELECT 1 FROM internal_inventory_products WHERE product=?",
+                        (row["product"],),
+                ).fetchone():
+                    db.execute(
+                        "INSERT OR IGNORE INTO mock_delivery_reviews(order_id,reason) VALUES (?,?)",
+                        (order, "Cần INTERNAL_INVENTORY_KEY để giao sản phẩm kho mã."),
+                    )
+                    return None
             delivery = "Mã mô phỏng BWD-" + uuid4().hex.upper()
             db.execute("UPDATE orders SET delivery=? WHERE id=?", (delivery, order))
             return delivery
+
+    def retry_mock_delivery(self, order, evidence):
+        if (not isinstance(order, str) or not order or len(order) > 128
+                or not isinstance(evidence, str) or not 1 <= len(evidence.strip()) <= 200):
+            raise ValueError("Mã đơn hoặc ghi chú đối soát không hợp lệ.")
+        if self.internal_inventory is None:
+            raise ValueError("Cần INTERNAL_INVENTORY_KEY trước khi thử lại.")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT o.product,o.qty,p.stock FROM orders o JOIN products p ON p.id=o.product "
+                "JOIN mock_payments m ON m.order_id=o.id "
+                "JOIN mock_delivery_reviews r ON r.order_id=o.id WHERE o.id=? AND o.delivery IS NULL",
+                (order,),
+            ).fetchone()
+            if row is None:
+                return False
+            mapped = db.execute(
+                "SELECT 1 FROM internal_inventory_products WHERE product=?", (row["product"],),
+            ).fetchone()
+            already_reserved = db.execute(
+                "SELECT COUNT(*) FROM internal_inventory_items WHERE product=? AND order_id=? "
+                "AND state='RESERVED'", (row["product"], order),
+            ).fetchone()[0]
+            available = db.execute(
+                "SELECT COUNT(*) FROM internal_inventory_items WHERE product=? AND state='AVAILABLE'",
+                (row["product"],),
+            ).fetchone()[0]
+            if mapped is None or (already_reserved != row["qty"] and available < row["qty"]):
+                raise ValueError("Kho mã vẫn chưa đủ số lượng cho đơn này.")
+            if already_reserved != row["qty"]:
+                changed = db.execute(
+                    "UPDATE products SET stock=stock-? WHERE id=? AND stock>=?",
+                    (row["qty"], row["product"], row["qty"]),
+                )
+                if changed.rowcount != 1:
+                    raise ValueError("Tồn kho sản phẩm chưa đủ để đưa lại vào hàng đợi.")
+                self.internal_inventory.reserve(db, order, row["product"], row["qty"])
+            db.execute("DELETE FROM mock_delivery_reviews WHERE order_id=?", (order,))
+            db.execute(
+                "INSERT INTO mock_delivery_review_log(order_id,decision,evidence) VALUES (?,'retry',?)",
+                (order, evidence.strip()),
+            )
+            return True
 
     def pay_mock(self, owner, order):
         self.confirm_mock(owner, order)
@@ -264,6 +376,11 @@ def main():
     if live_sales:
         db_path = os.getenv("LIVE_SHOP_DB", "shop-live.sqlite")
     shop = Shop(db_path)
+    if mode == "MOCK" and os.getenv("INTERNAL_INVENTORY_KEY"):
+        try:
+            shop.configure_internal_inventory(bytes.fromhex(os.environ["INTERNAL_INVENTORY_KEY"]))
+        except ValueError:
+            raise SystemExit("INTERNAL_INVENTORY_KEY cần là 64 ký tự hex.") from None
     if not live_sales:
         shop.seed()
     care = CustomerCare(shop)
@@ -534,7 +651,10 @@ def mock_reply(shop, owner, args, mode, locale="vi", *, idempotency_key=None):
                         f"Test order {total:,} VND\nConfirm the simulated payment with /pay {order}")
         case ["/pay", order]:
             answer = shop.pay_mock(owner, order)
-            if locale == "en" and answer.startswith("Mã mô phỏng "):
+            if answer is None:
+                answer = tr(locale, "Đơn đang chờ đối soát kho mã. Hãy liên hệ hỗ trợ.",
+                            "This order is waiting for inventory review. Please contact support.")
+            elif locale == "en" and answer.startswith("Mã mô phỏng "):
                 answer = "Test code " + answer.removeprefix("Mã mô phỏng ")
         case ["/orders", *_] | ["Đơn", "của", "tôi"]:
             if args[0] == "/orders" and len(args) > 2:

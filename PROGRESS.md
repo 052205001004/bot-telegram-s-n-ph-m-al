@@ -1,5 +1,23 @@
 # Tiến độ hiện tại — BWD Auto Shop
 
+## V9 checkpoint — 2026-12-10
+
+- Deep source/reference inventory and license review complete; reports/v9 contains the matrices and provenance.
+- Added mock-only encrypted per-license inventory and recovery of stale Stars send claims to manual review.
+- Final offline suite: 222/222 passed in 58.833 s; independent reviewer verified the inventory and worker fixes.
+- No live payment/provider/bot action, Docker Engine, deployment, or changes to user database/credentials/worktrees.
+- Next: commit/push, fetch remote, verify SHA and set final Goal state.
+
+## V9 active checkpoint — 2026-12-10
+
+- Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = FALSE`.
+- Baseline `main`/`origin/main`: `f9fe1d8356e80ce268dfc3554ef7e8fa38535ee1`.
+- Baseline regression: 209/209 passed in 54.137 s.
+- Source inventory complete; references and license/API analyses in progress.
+- Confirmed gaps are leads for evidence-backed triage, not all automatically implementation requirements.
+- Preserved `work/`, databases, credentials, configuration, and all existing worktrees.
+- Next: finish repo/function/license comparison; assess product legality and API contract; build gap/test matrix; implement feasible P0/P1 items.
+
 **Mốc:** 2026-12-10, source `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`, tài liệu đã push trong `8bc0b01ddfcd6e4c1f7f026553e12946416ade1e`; remote đã đối chiếu.
 
 - **Goal Mode:** hoàn tất sau khi exit predicate và lần push cuối đã được xác minh.

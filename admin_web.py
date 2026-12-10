@@ -968,10 +968,43 @@ def operations(shop, mode, *, csrf="", delivery_review_enabled=False):
         sections.append(audit_sections(db, tables))
     sections.append(delivery_review_section(shop, csrf, enabled=delivery_review_enabled))
     sections.append(restock_review_section(shop, csrf))
+    if mode == "MOCK":
+        sections.append(mock_delivery_review_section(shop, csrf))
     if "supplier_jobs" in tables:
         sections.append("<p>Đơn nhà cung cấp cần đối soát chỉ được tra cứu theo mã đã biết; "
                         "endpoint hiện có không trả dữ liệu giao nên dashboard không tự hoàn tất đơn.</p>")
     return admin_page("Vận hành", f'<p>Chế độ {escape(mode)}</p>' + "".join(sections))
+
+
+def mock_delivery_review_section(shop, csrf):
+    with closing(shop.connect()) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "mock_delivery_reviews" not in tables:
+            return ""
+        rows = db.execute(
+            "SELECT r.order_id,r.reason,o.owner,p.name,o.qty FROM mock_delivery_reviews r "
+            "JOIN orders o ON o.id=r.order_id JOIN products p ON p.id=o.product "
+            "ORDER BY r.created_at,r.order_id LIMIT 50"
+        ).fetchall()
+    if not rows:
+        return "<h2>Đối soát giao MOCK</h2><p>Không có đơn cần đối soát.</p>"
+    items = []
+    for row in rows:
+        action = ""
+        if shop.internal_inventory is not None:
+            action = f"""<form method="post" action="/mock-delivery-review">
+<input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="order" value="{escape(row['order_id'])}">
+<label>Ghi chú <input name="evidence" maxlength="200" required></label><button>Thử lại sau khi xử lý kho</button></form>"""
+        else:
+            action = "Cần cấu hình INTERNAL_INVENTORY_KEY để xử lý."
+        items.append(
+            f"<tr><td>{escape(row['order_id'])}</td><td>{row['owner']}</td><td>{escape(row['name'])}</td>"
+            f"<td>{row['qty']}</td><td>{escape(row['reason'])}</td><td>{action}</td></tr>"
+        )
+    return ("<h2>Đối soát giao MOCK</h2><p>Đơn lỗi được giữ khỏi hàng đợi tự động. Thử lại chỉ bỏ cách ly sau khi "
+            "khóa đúng và đủ mã khả dụng đã được xác minh.</p><table><thead><tr><th>Đơn</th><th>Khách</th>"
+            "<th>Sản phẩm</th><th>Số lượng</th><th>Lý do</th><th>Thao tác</th></tr></thead><tbody>"
+            + "".join(items) + "</tbody></table>")
 
 
 def admin_page(title, contents):
@@ -980,6 +1013,7 @@ def admin_page(title, contents):
         for url, heading, label in (("/", "Quản trị", "Tổng quan"), ("/operations", "Vận hành", "Vận hành"),
                                    ("/resellers", "Đại lý", "API đại lý"),
                                    ("/customers", "Khách hàng", "Khách hàng"),
+                                   ("/internal-inventory", "Kho mã", "Kho mã nội bộ"),
                                    ("/orders", "Đơn hàng", "Đơn hàng"),
                                    ("/payments", "Thanh toán", "Thanh toán"),
                                    ("/settings", "Cài đặt", "Cài đặt"))
@@ -1008,6 +1042,56 @@ nav a{{color:#a9cdff;padding:8px}} nav [aria-current]{{background:#1d2941;color:
 button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}}
 </style><div class="layout"><nav aria-label="Quản trị">{navigation}</nav>
 <main><h1>BWD Auto Shop · {title}</h1>{contents}</main></div></html>"""
+
+
+def internal_inventory_page(shop, csrf):
+    if shop.internal_inventory is None:
+        return admin_page("Kho mã", "<p>Kho mã nội bộ chưa bật. Cấu hình INTERNAL_INVENTORY_KEY 32-byte hex rồi khởi động lại.</p>")
+    with closing(shop.connect()) as db:
+        products = db.execute("SELECT id,name,stock FROM products ORDER BY id").fetchall()
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        mapped = {}
+        if "internal_inventory_products" in tables:
+            mapped = {row["product"]: row["available"] for row in db.execute(
+                "SELECT m.product,COUNT(i.id) AS available FROM internal_inventory_products m "
+                "LEFT JOIN internal_inventory_items i ON i.product=m.product AND i.state='AVAILABLE' "
+                "GROUP BY m.product")}
+    options = "".join(
+        f'<option value="{row["id"]}">{escape(row["name"][:100])} · #{row["id"]} · tồn {row["stock"]}</option>'
+        for row in products if row["id"] in mapped or row["stock"] == 0
+    )
+    rows = "".join(
+        f'<tr><td>#{row["id"]} · {escape(row["name"])}</td><td>{mapped[row["id"]]}</td></tr>'
+        for row in products if row["id"] in mapped
+    ) or "<tr><td colspan='2'>Chưa gán sản phẩm nào vào kho mã.</td></tr>"
+    return admin_page("Kho mã", internal_inventory_contents(shop, csrf, options, rows))
+
+
+def internal_inventory_contents(shop, csrf, options=None, rows=None):
+    if options is None:
+        with closing(shop.connect()) as db:
+            products = db.execute("SELECT id,name,stock FROM products ORDER BY id").fetchall()
+            mapped = {row["product"]: row["available"] for row in db.execute(
+                "SELECT m.product,COUNT(i.id) AS available FROM internal_inventory_products m "
+                "LEFT JOIN internal_inventory_items i ON i.product=m.product AND i.state='AVAILABLE' "
+                "GROUP BY m.product")}
+        options = "".join(
+            f'<option value="{row["id"]}">{escape(row["name"][:100])} · #{row["id"]} · tồn {row["stock"]}</option>'
+            for row in products if row["id"] in mapped or row["stock"] == 0
+        )
+        rows = "".join(
+            f'<tr><td>#{row["id"]} · {escape(row["name"])}</td><td>{mapped[row["id"]]}</td></tr>'
+            for row in products if row["id"] in mapped
+        ) or "<tr><td colspan='2'>Chưa gán sản phẩm nào vào kho mã.</td></tr>"
+    return f"""<p>Chỉ dành cho catalog MOCK. Mã được mã hóa trong SQLite; trang không đọc lại hoặc hiển thị mã đã nhập.</p>
+<h2>Gán sản phẩm</h2><form method="post" action="/internal-inventory/enable">
+<input type="hidden" name="csrf" value="{csrf}"><label>Sản phẩm <select name="product">{options}</select></label>
+<button>Gán vào kho mã</button></form>
+<h2>Nhập mã</h2><form method="post" action="/internal-inventory/import">
+<input type="hidden" name="csrf" value="{csrf}"><label>Sản phẩm <select name="product">{options}</select></label>
+<label>Mỗi mã một dòng <textarea name="codes" maxlength="200000" rows="10" required></textarea></label>
+<button>Nhập mã đã mã hóa</button></form>
+<h2>Tồn kho mã khả dụng</h2><table><thead><tr><th>Sản phẩm</th><th>Số mã</th></tr></thead><tbody>{rows}</tbody></table>"""
 
 
 def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="", inventory_page=1,
@@ -1178,6 +1262,11 @@ def handler_for(shop, password, *, mode="MOCK"):
                                                  delivery_review_enabled=delivery_key is not None))
                 elif parsed.path == "/resellers":
                     self.respond(200, admin_page("Đại lý", reseller_section(shop, csrf)))
+                elif parsed.path == "/internal-inventory":
+                    if mode != "MOCK":
+                        self.respond(403)
+                        return
+                    self.respond(200, internal_inventory_page(shop, csrf))
                 elif parsed.path == "/settings":
                     self.respond(200, settings_section(mode))
                 elif parsed.path == "/customers":
@@ -1216,16 +1305,18 @@ def handler_for(shop, password, *, mode="MOCK"):
             if not self.authorized():
                 return
             reseller_paths = ("/resellers/issue", "/resellers/revoke", "/resellers/rotate")
-            action_paths = ("/delivery-review", "/restock-review")
+            action_paths = ("/delivery-review", "/restock-review", "/mock-delivery-review")
+            inventory_paths = ("/internal-inventory/enable", "/internal-inventory/import")
             if self.path not in ("/tickets/close", "/tickets/reply", "/pricing", "/products", "/product-details",
                                  "/categories/create", "/categories/rename", "/categories/delete",
                                  "/categories/assign",
-                                 *reseller_paths, *action_paths):
+                                 *reseller_paths, *action_paths, *inventory_paths):
                 self.respond(404)
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 8192:
+                size_limit = 2_500_000 if self.path == "/internal-inventory/import" else 8192
+                if not 0 < size <= size_limit:
                     raise ValueError
                 form = parse_qs(self.rfile.read(size).decode(), keep_blank_values=True, max_num_fields=6)
                 token, = form["csrf"]
@@ -1236,7 +1327,29 @@ def handler_for(shop, password, *, mode="MOCK"):
                 self.respond(403)
                 return
             try:
-                if self.path == "/resellers/issue":
+                if self.path in inventory_paths:
+                    if mode != "MOCK" or shop.internal_inventory is None:
+                        self.respond(403)
+                        return
+                    raw_product, = form["product"]
+                    if not raw_product.isascii() or not raw_product.isdigit() or len(raw_product) > 19:
+                        raise ValueError
+                    product = int(raw_product)
+                    if not 0 < product < 2**63:
+                        raise ValueError
+                    if self.path.endswith("/enable"):
+                        shop.internal_inventory.enable(product)
+                        record_admin_change(shop, "enable_internal_inventory", product)
+                        message = "Đã gán sản phẩm vào kho mã."
+                    else:
+                        codes, = form["codes"]
+                        count = shop.internal_inventory.add(product, codes)
+                        record_admin_change(shop, "import_internal_inventory", product, str(count))
+                        message = f"Đã nhập {count} mã; nội dung mã không được ghi vào audit."
+                    self.respond(200, admin_page("Kho mã", f"<p>{escape(message)}</p>" +
+                                                 internal_inventory_contents(shop, csrf)))
+                    return
+                elif self.path == "/resellers/issue":
                     label, = form["label"]
                     label = label.strip()
                     if not 1 <= len(label) <= 120 or any(ord(character) < 32 for character in label):
@@ -1265,6 +1378,27 @@ def handler_for(shop, password, *, mode="MOCK"):
                         return
                     record_reseller_action(shop, action, key_id)
                     self.respond(200, admin_page("Đại lý", reseller_section(shop, csrf, revealed=token)))
+                    return
+                elif self.path == "/mock-delivery-review":
+                    if mode != "MOCK" or shop.internal_inventory is None:
+                        self.respond(403)
+                        return
+                    order, = form["order"]
+                    evidence, = form["evidence"]
+                    if not evidence.strip() or len(evidence) > 200:
+                        raise ValueError
+                    try:
+                        changed = shop.retry_mock_delivery(order, evidence)
+                    except ValueError:
+                        self.respond(409)
+                        return
+                    if not changed:
+                        self.respond(409)
+                        return
+                    self.respond(200, admin_page(
+                        "Vận hành", f"<p>Đơn {escape(order)} đã được đưa lại vào hàng đợi MOCK.</p>"
+                        + mock_delivery_review_section(shop, csrf)
+                    ))
                     return
                 elif self.path == "/delivery-review":
                     if delivery_key is None or mode not in ("STARS_TEST", "LIVE_PURCHASE"):
@@ -1500,6 +1634,12 @@ def main():
     if mode not in databases:
         raise SystemExit("SHOP_MODE chưa được hỗ trợ.")
     shop = Shop(os.getenv(*databases[mode]))
+    inventory_key = os.getenv("INTERNAL_INVENTORY_KEY")
+    if mode == "MOCK" and inventory_key:
+        try:
+            shop.configure_internal_inventory(bytes.fromhex(inventory_key))
+        except ValueError:
+            raise SystemExit("INTERNAL_INVENTORY_KEY cần là 64 ký tự hex.") from None
     handler = handler_for(shop, password, mode=mode)
     with ThreadingHTTPServer(("127.0.0.1", 8765), handler) as server:
         server.serve_forever()

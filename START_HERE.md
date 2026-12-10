@@ -1,6 +1,8 @@
 # BWD Auto Shop — hướng dẫn bắt đầu
 
-Source đã push trên branch main tại `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`; tài liệu/handoff đã đồng bộ và push lên main. Hồi quy source gần nhất: **209/209 kiểm thử đạt**. `SOURCE_CODE_COMPLETE = TRUE`; xem [GOAL.md](GOAL.md) để biết phạm vi và các kiểm chứng live còn pending.
+V9 feature-parity upgrade is at final shipping. Baseline is `f9fe1d8356e80ce268dfc3554ef7e8fa38535ee1`. Mock-only encrypted license inventory and stale Stars-send recovery are implemented; the full offline suite passed 222 tests. See [GOAL.md](GOAL.md), [TASKS.md](TASKS.md), and `reports/v9/`. Mock evidence is not live supplier/payment verification.
+
+Lịch sử V7: source acceptance audit đã push tại `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`; V9 là đợt nâng cấp mới. Xem [GOAL.md](GOAL.md) và báo cáo V9 để biết trạng thái hiện tại.
 
 ## Kiểm thử offline
 
@@ -8,7 +10,7 @@ Không cần Bot Token, API Key hay dịch vụ đang chạy:
 
     .venv\Scripts\python.exe -m unittest -v
 
-Kết quả gần nhất được ghi trong [reports/TEST_RESULTS.md](reports/TEST_RESULTS.md).
+Kết quả gần nhất được ghi trong [reports/v9/TEST_RESULTS.md](reports/v9/TEST_RESULTS.md).
 
 ## Chế độ ứng dụng
 
@@ -16,6 +18,7 @@ Kết quả gần nhất được ghi trong [reports/TEST_RESULTS.md](reports/TE
 - LIVE_READ_ONLY: đọc catalog CanBoSo khi được cấu hình; lệnh mua bị khóa.
 - STARS_TEST: dùng Telegram test endpoint, DB riêng STARS_TEST_DB và khóa mã hóa giao hàng STARS_TEST_DELIVERY_KEY; adapter mua là giả lập.
 - LIVE_PURCHASE: source có đường chạy Stars/CanBoSo, nhưng bị khóa mặc định. Chỉ hoạt động khi cấu hình riêng và BWD_ENABLE_LIVE_PURCHASE=1. Chế độ này không được bật trong lượt làm việc hiện tại.
+- Kho license nội bộ: chỉ dùng với `SHOP_MODE=MOCK`. Cần khóa mã hóa riêng `INTERNAL_INVENTORY_KEY` (32 byte, 64 ký tự hex) dùng chung cho bot, worker và dashboard; thiết lập qua environment, không ghi khóa vào source. Admin tại `/internal-inventory` chỉ nhận sản phẩm tồn kho 0 và nhập license đã mã hóa. Phải sao lưu khóa tách biệt cùng database.
 
 Unit tests gọi transport giả và không tạo giao dịch. Khởi chạy bot với token sẽ gửi request tới Telegram; không cần làm việc đó để chạy kiểm thử hoặc tiếp tục phát triển source.
 

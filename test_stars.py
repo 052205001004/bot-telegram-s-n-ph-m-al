@@ -48,6 +48,27 @@ class StarsTests(unittest.TestCase):
         self.assertFalse(self.stars.deliver_one(timeout))
         self.assertFalse(Stars(self.shop, bytes(32)).deliver_one(lambda *a, **kw: self.fail("Unsafe retry")))
 
+    def test_stale_sending_job_after_worker_crash_is_exposed_for_manual_review(self):
+        from contextlib import closing
+
+        self.stars.precheckout(12, self.query)
+        self.stars.paid(12, self.query)
+        self.stars.prepare_delivery(self.order, "fixture-content")
+        with closing(self.shop.connect()) as db, db:
+            db.execute(
+                "UPDATE stars_jobs SET state='SENDING', sending_at="
+                "datetime('now','-121 seconds') WHERE order_id=?", (self.order,),
+            )
+
+        restarted = Stars(self.shop, bytes(32))
+        self.assertEqual(restarted.history(12)[0]["state"], "SENDING")
+        self.assertFalse(restarted.deliver_one(lambda *a, **kw: self.fail("Unsafe replay")))
+        self.assertEqual(restarted.history(12)[0]["state"], "NEEDS_REVIEW")
+        self.assertEqual(
+            restarted.review_delivery(self.order, "confirm-sent", "Checked Telegram history"),
+            "SENT",
+        )
+
     def test_telegram_update_routes(self):
         sent = []
         call = lambda method, **body: sent.append((method, body))

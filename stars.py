@@ -7,6 +7,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from bot_locale import tr
 from schema import migrate
 
+STALE_DELIVERY_SECONDS = 120
+
 
 class Stars:
     def __init__(self, shop, delivery_key):
@@ -41,7 +43,12 @@ class Stars:
                 reason TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )""",
-        ), ("ALTER TABLE stars_invoices ADD COLUMN paid_at TEXT",)))
+        ), ("ALTER TABLE stars_invoices ADD COLUMN paid_at TEXT",), (
+            "ALTER TABLE stars_jobs ADD COLUMN sending_at TEXT",
+            "UPDATE stars_jobs SET state='NEEDS_REVIEW', sending_at=NULL "
+            "WHERE state='SENDING' AND (sending_at IS NULL OR sending_at <= "
+            "datetime('now', '-120 seconds'))",
+        )))
         with closing(shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             for row in db.execute(
@@ -156,24 +163,40 @@ class Stars:
     def deliver_one(self, send):
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            # A process may exit after Telegram accepted sendMessage but before the
+            # local SENT commit. Never replay that delivery automatically: surface
+            # stale claims to the existing operator reconciliation workflow.
+            db.execute(
+                "UPDATE stars_jobs SET state='NEEDS_REVIEW', sending_at=NULL "
+                "WHERE state='SENDING' AND (sending_at IS NULL OR sending_at <= "
+                "datetime('now', ?))",
+                (f"-{STALE_DELIVERY_SECONDS} seconds",),
+            )
             job = db.execute(
                 "SELECT j.order_id,j.body,o.owner FROM stars_jobs j JOIN orders o "
                 "ON o.id=j.order_id WHERE j.state='READY' AND NOT EXISTS (SELECT 1 FROM stars_refunds r WHERE r.order_id=j.order_id) ORDER BY j.rowid LIMIT 1"
             ).fetchone()
             if job is None:
                 return False
-            db.execute("UPDATE stars_jobs SET state='SENDING' WHERE order_id=?", (job["order_id"],))
+            db.execute(
+                "UPDATE stars_jobs SET state='SENDING', sending_at=CURRENT_TIMESTAMP "
+                "WHERE order_id=? AND state='READY'", (job["order_id"],),
+            )
         try:
             body = self.open(job["order_id"], job["body"])
             send("sendMessage", chat_id=job["owner"], text=body, protect_content=True)
         except Exception:
             with closing(self.shop.connect()) as db, db:
                 db.execute(
-                    "UPDATE stars_jobs SET state='NEEDS_REVIEW' WHERE order_id=?", (job["order_id"],)
+                    "UPDATE stars_jobs SET state='NEEDS_REVIEW', sending_at=NULL "
+                    "WHERE order_id=? AND state='SENDING'", (job["order_id"],)
                 )
             return False
         with closing(self.shop.connect()) as db, db:
-            db.execute("UPDATE stars_jobs SET state='SENT', body=NULL WHERE order_id=?", (job["order_id"],))
+            db.execute(
+                "UPDATE stars_jobs SET state='SENT', body=NULL, sending_at=NULL "
+                "WHERE order_id=? AND state='SENDING'", (job["order_id"],),
+            )
         return True
 
     def history(self, owner, page=1):
@@ -206,7 +229,7 @@ class Stars:
                 raise ValueError("Không còn nội dung giao hàng.")
             state = "SENT" if action == "confirm-sent" else "READY"
             db.execute(
-                "UPDATE stars_jobs SET state=?, body=? WHERE order_id=?",
+                "UPDATE stars_jobs SET state=?, body=?, sending_at=NULL WHERE order_id=?",
                 (state, None if state == "SENT" else row["body"], order),
             )
             db.execute(

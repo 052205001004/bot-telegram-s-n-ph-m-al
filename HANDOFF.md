@@ -1,6 +1,24 @@
 # Bàn giao phiên BWD Auto Shop
 
-**Trạng thái:** source acceptance audit đã hoàn tất; `SOURCE_CODE_COMPLETE = TRUE`. Goal Mode được đóng sau khi push checkpoint cuối và đối chiếu SHA remote.
+## V9 checkpoint — active
+
+Current Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = FALSE`.
+
+- Baseline HEAD and `origin/main`: `f9fe1d8356e80ce268dfc3554ef7e8fa38535ee1` on `main`.
+- Baseline regression: 209 tests passed (54.137 seconds).
+- Existing `work/` and 12 feature worktrees were preserved; no config/database/credential changes.
+- Baseline source inventory: 67 root Python files; current V9 checkout has 69 (37 production, 32 test), recorded in `reports/v9/SOURCE_INVENTORY.md`.
+- Baseline and skill record: `reports/v9/V9_BASELINE.md`, `reports/v9/V9_SKILLS_USAGE.md`.
+- Reference research completed in read-only scopes; clones remain outside BWD. See reports/v9/REFERENCE_MATRIX.md.
+- G-01 adds encrypted per-license inventory for MOCK; G-02 moves stale Stars SENDING jobs to manual review without automatic retry.
+- Independent review verified worker quarantine, UTF-16 limits, key separation, and reservation/stock transaction behavior.
+- Final regression: 222/222 passed in 58.833 s; focused/static checks passed.
+- Next: commit/push V9 and verify origin/main SHA.
+- Continue from current HEAD; do not reset or clean. No live payment/purchase or Docker Engine/deployment work.
+
+## Lịch sử V7 (preserved)
+
+Source acceptance audit hoàn tất ở V7; `SOURCE_CODE_COMPLETE = TRUE` là lịch sử của phạm vi đó. Goal V9 vẫn active cho đến khi review, tests và delivery hoàn tất.
 
 **Source đã push:** branch `main`, implementation commit `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`; docs/handoff checkpoint `8bc0b01ddfcd6e4c1f7f026553e12946416ade1e`. Remote `main` đã khớp docs checkpoint sau push.
 

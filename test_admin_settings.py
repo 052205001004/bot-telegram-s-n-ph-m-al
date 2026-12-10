@@ -8,8 +8,8 @@ class AdminSettingsTests(unittest.TestCase):
         rows = runtime_settings_snapshot("MOCK", {})
 
         self.assertEqual(rows[0]["status"], "MOCK")
-        self.assertEqual([row["enabled"] for row in rows[1:]], [False, False, False])
-        self.assertEqual([row["status"] for row in rows[1:]], ["Tắt", "Tắt", "Tắt"])
+        self.assertEqual([row["enabled"] for row in rows[1:]], [False, False, False, False])
+        self.assertEqual([row["status"] for row in rows[1:]], ["Tắt", "Tắt", "Tắt", "Tắt"])
 
     def test_snapshot_converts_only_allowlisted_flags_to_booleans(self):
         rows = runtime_settings_snapshot("LIVE_PURCHASE", {
@@ -19,8 +19,8 @@ class AdminSettingsTests(unittest.TestCase):
             "UNRELATED_FLAG": "yes",
         })
 
-        self.assertEqual([row["enabled"] for row in rows[1:]], [True, True, False])
-        self.assertEqual([row["status"] for row in rows[1:]], ["Bật", "Bật", "Tắt"])
+        self.assertEqual([row["enabled"] for row in rows[1:]], [True, True, False, False])
+        self.assertEqual([row["status"] for row in rows[1:]], ["Bật", "Bật", "Tắt", "Tắt"])
         self.assertNotIn("UNRELATED_FLAG", repr(rows))
 
     def test_snapshot_never_returns_secrets_paths_or_raw_environment_values(self):
@@ -33,6 +33,7 @@ class AdminSettingsTests(unittest.TestCase):
             "SHOP_DB": "C:/private/customer-data.sqlite",
             "UNKNOWN_SETTING": "unknown-secret",
             "BWD_ENABLE_LIVE_PURCHASE": "malicious raw value",
+            "INTERNAL_INVENTORY_KEY": "01" * 32,
         }
 
         rows = runtime_settings_snapshot("MOCK", secrets)

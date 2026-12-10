@@ -47,6 +47,72 @@ def running_admin(shop, mode="MOCK"):
 
 
 class AdminTests(unittest.TestCase):
+    def test_internal_inventory_admin_imports_encrypted_codes_only_in_mock_mode(self):
+        from product_admin import ProductAdmin
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "internal-inventory.sqlite")
+            shop.seed()
+            shop.configure_internal_inventory(bytes(range(32)))
+            product = ProductAdmin(shop).save(0, "License stock", 10000, 0)
+            with running_admin(shop) as request:
+                status, page = request("GET", "/internal-inventory")
+                self.assertEqual(status, 200)
+                csrf = re.search(r'name="csrf" value="([^\"]+)"', page)[1]
+                self.assertEqual(request("POST", "/internal-inventory/enable", {
+                    "csrf": csrf, "product": str(product),
+                })[0], 200)
+                status, page = request("POST", "/internal-inventory/import", {
+                    "csrf": csrf, "product": str(product), "codes": "private-code-1\nprivate-code-2",
+                })
+                self.assertEqual(status, 200)
+                self.assertIn("Đã nhập 2 mã", page)
+                self.assertNotIn("private-code-1", page)
+                self.assertNotIn("private-code-2", page)
+                self.assertEqual(request("GET", "/internal-inventory", authenticated=False)[0], 401)
+
+            order, _ = shop.checkout(41, product, 1)
+            shop.pay_mock(41, order)
+            self.assertEqual(shop.fulfill_mock(order), "Mã sản phẩm:\nprivate-code-1")
+
+    def test_internal_inventory_admin_route_is_blocked_outside_mock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "live.sqlite")
+            with running_admin(shop, mode="LIVE_READ_ONLY") as request:
+                self.assertEqual(request("GET", "/internal-inventory")[0], 403)
+                self.assertEqual(request("POST", "/internal-inventory/import", {
+                    "csrf": "unused", "product": "1", "codes": "secret",
+                })[0], 403)
+
+    def test_mock_delivery_review_route_requires_auth_csrf_and_restored_stock(self):
+        from product_admin import ProductAdmin
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "delivery-review.sqlite")
+            shop.seed()
+            shop.configure_internal_inventory(bytes(range(32)))
+            product = ProductAdmin(shop).save(0, "Reviewable license", 10000, 0)
+            shop.internal_inventory.enable(product)
+            shop.internal_inventory.add(product, "review-license")
+            order, _ = shop.checkout(42, product, 1)
+            shop.confirm_mock(42, order)
+            wrong_worker = Shop(shop.path)
+            wrong_worker.configure_internal_inventory(b"q" * 32)
+            self.assertIsNone(wrong_worker.fulfill_mock(order))
+
+            with running_admin(shop) as request:
+                status, page = request("GET", "/operations")
+                self.assertEqual(status, 200)
+                self.assertIn("Đối soát giao MOCK", page)
+                csrf = re.search(r'name="csrf" value="([^\"]+)"', page)[1]
+                self.assertEqual(request("POST", "/mock-delivery-review", {
+                    "csrf": "bad", "order": order, "evidence": "key checked",
+                })[0], 403)
+                self.assertEqual(request("POST", "/mock-delivery-review", {
+                    "csrf": csrf, "order": order, "evidence": "key checked",
+                })[0], 200)
+            self.assertEqual(shop.fulfill_mock(order), "Mã sản phẩm:\nreview-license")
+
     def test_dashboard_category_markup_applies_to_inventory_and_deletion_clears_rule(self):
         from admin_web import dashboard
         from product_categories import ProductCategories

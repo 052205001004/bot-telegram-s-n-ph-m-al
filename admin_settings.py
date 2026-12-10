@@ -28,6 +28,7 @@ def runtime_settings_snapshot(mode, environ=None):
         ("live_purchase", "Cho phép mua trực tiếp", "BWD_ENABLE_LIVE_PURCHASE"),
         ("mock_restock_push", "Gửi thông báo nhập kho giả lập", "MOCK_RESTOCK_PUSH"),
         ("live_restock_push", "Gửi thông báo nhập kho CanBoSo", "LIVE_RESTOCK_PUSH"),
+        ("internal_inventory", "Kho mã nội bộ (chỉ MOCK)", "INTERNAL_INVENTORY_KEY"),
     )
     rows = [{
         "key": "shop_mode",
@@ -36,7 +37,8 @@ def runtime_settings_snapshot(mode, environ=None):
         "enabled": None,
     }]
     for key, label, variable in flags:
-        enabled = _is_enabled(environ, variable)
+        enabled = (bool(environ.get(variable, "").strip()) if key == "internal_inventory"
+                   else _is_enabled(environ, variable))
         rows.append({
             "key": key,
             "label": label,

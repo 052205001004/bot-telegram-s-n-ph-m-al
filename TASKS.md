@@ -1,5 +1,19 @@
 # BWD Auto Shop — trạng thái nhiệm vụ hiện tại
 
+## V9 — active
+
+Goal: `FEATURE_PARITY_UPGRADE_COMPLETE = FALSE` pending final GitHub delivery and remote SHA verification.
+
+- Baseline branch/HEAD/remote: `main` / `f9fe1d8356e80ce268dfc3554ef7e8fa38535ee1` (remote matched).
+- Baseline tests: 209/209 passed; only `work/` untracked and preserved.
+- Source AST inventory is complete at `reports/v9/SOURCE_INVENTORY.md`.
+- Research and AST inventory are complete; see reports/v9/REFERENCE_MATRIX.md, SOURCE_INVENTORY.md, LICENSE_AUDIT.md and GAP_ANALYSIS.md.
+- G-01 internal inventory and G-02 stale Stars-send recovery are implemented; independent review verified worker quarantine, UTF-16 bounds, key separation and no-partial-reserve behavior.
+- Final offline regression: 222/222 passed in 58.833 s; focused tests and static/config checks passed.
+- Combined checkout remains per-SKU due missing order-item/refund/partial-failure semantics. Additional supplier/live payment, public reseller, and DB infra are contract or scale blockers, not falsely marked complete.
+- Next: commit/push reviewed source and V9 reports to main, fetch and verify the remote SHA, then close the Goal if no new blocker appears.
+- Restrictions: no real purchase/payment, no new bot/token, no live supplier POST, no Docker Engine changes/deploy, and preserve all existing credentials, `work/`, databases and worktrees.
+
 **Cập nhật:** 2026-12-10, Asia/Bangkok. Goal Mode đã đạt exit predicate; trạng thái/tiêu chí tại [GOAL.md](GOAL.md).
 
 - Source commit `820beb0ba8e767c45f87f8d94b24f68e0ec4498d` đã push lên `main`; SHA `origin/main` đã đối chiếu khớp.

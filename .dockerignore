@@ -24,3 +24,4 @@
 !catalog_ui.py
 !order_export.py
 !bot_locale.py
+!internal_inventory.py

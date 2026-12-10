@@ -26,6 +26,17 @@ class ProductAdmin:
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if ident:
+                tables = {row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                if "internal_inventory_products" in tables:
+                    mapped = db.execute(
+                        "SELECT 1 FROM internal_inventory_products WHERE product=?", (ident,),
+                    ).fetchone()
+                    if mapped and stock != db.execute(
+                            "SELECT COUNT(*) FROM internal_inventory_items "
+                            "WHERE product=? AND state='AVAILABLE'", (ident,),
+                    ).fetchone()[0]:
+                        raise ValueError("Tồn kho được quản lý từ kho mã nội bộ.")
                 updated = db.execute(
                     "UPDATE products SET name=?,cost=?,stock=? WHERE id=?",
                     (name, cost, stock, ident),

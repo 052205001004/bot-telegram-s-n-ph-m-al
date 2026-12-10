@@ -48,3 +48,4 @@ class DockerConfigTests(unittest.TestCase):
         self.assertIn("STARS_TEST_DB: /data/stars-test.sqlite", compose)
         self.assertIn("TELEGRAM_TEST_BOT_TOKEN:", compose)
         self.assertIn("STARS_TEST_DELIVERY_KEY:", compose)
+        self.assertIn("INTERNAL_INVENTORY_KEY:", compose)
