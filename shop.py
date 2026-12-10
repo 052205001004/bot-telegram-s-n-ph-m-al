@@ -205,7 +205,7 @@ class Shop:
                 )
             return order, amount
 
-    def checkout_group(self, owner, items, *, idempotency_key):
+    def checkout_group(self, owner, items, *, idempotency_key, expected_prices=None):
         """Create a durable multi-SKU group while preserving child order identity."""
         if (not isinstance(items, (list, tuple)) or not 2 <= len(items) <= 10
                 or not isinstance(idempotency_key, str) or not idempotency_key.strip()
@@ -239,11 +239,17 @@ class Shop:
 
             snapshots = []
             group_total = 0
+            if expected_prices is not None and (
+                    not isinstance(expected_prices, dict) or set(expected_prices) != seen
+                    or any(type(value) is not int or value < 0 for value in expected_prices.values())):
+                raise ValueError("Bảng giá xác nhận không hợp lệ.")
             for product, quantity in normalized:
                 item = db.execute("SELECT * FROM products WHERE id=?", (product,)).fetchone()
                 if item is None or item["stock"] < quantity:
                     raise ValueError("Sản phẩm không đủ hàng; chưa tạo đơn nào trong nhóm.")
                 unit_price = self.mock_price(item, db)
+                if expected_prices is not None and expected_prices[product] != unit_price:
+                    raise ValueError("Giá đã thay đổi; hãy mở lại giỏ hàng để xác nhận lại.")
                 line_total = unit_price * quantity
                 snapshots.append((product, quantity, line_total))
                 group_total += line_total
@@ -297,6 +303,13 @@ class Shop:
             ).fetchall()
             if len(rows) < 2:
                 raise ValueError("Nhóm đơn không có đủ mặt hàng.")
+            tables = {item[0] for item in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            if ("stars_invoices" in tables and db.execute(
+                    "SELECT 1 FROM order_group_items g JOIN stars_invoices i ON i.order_id=g.order_id "
+                    "WHERE g.group_id=? LIMIT 1", (group_id,),
+            ).fetchone()):
+                raise ValueError("Nhóm đã dùng hóa đơn Stars; không thể xác nhận bằng thanh toán giả lập.")
             if amount is not None and (type(amount) is not int or amount != group["total"]):
                 raise ValueError("Số tiền xác nhận không đúng.")
             paid = db.execute(
@@ -316,8 +329,6 @@ class Shop:
                         or row["saved_total"] != row["total"]):
                     raise ValueError("Giá hoặc tồn kho đã thay đổi; chưa thanh toán mặt hàng nào.")
 
-            tables = {item[0] for item in db.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'")}
             for row in rows:
                 if ("internal_inventory_products" in tables and db.execute(
                         "SELECT 1 FROM internal_inventory_products WHERE product=?", (row["product"],)
@@ -355,9 +366,10 @@ class Shop:
             "SELECT COUNT(*) AS total,"
             f"SUM(CASE WHEN m.order_id IS NOT NULL OR {star_paid} THEN 1 ELSE 0 END) AS paid,"
             f"SUM(CASE WHEN o.delivery IS NOT NULL OR {star_sent} THEN 1 ELSE 0 END) AS delivered,"
-            f"SUM(CASE WHEN {star_review} THEN 1 ELSE 0 END) AS review "
+            f"SUM(CASE WHEN mr.order_id IS NOT NULL OR {star_review} THEN 1 ELSE 0 END) AS review "
             "FROM order_group_items g JOIN orders o ON o.id=g.order_id "
             "LEFT JOIN mock_payments m ON m.order_id=o.id "
+            "LEFT JOIN mock_delivery_reviews mr ON mr.order_id=o.id "
             f"{invoice_join} {job_join} WHERE g.group_id=?", (group_id,),
         ).fetchone()
         if counts["review"]:
@@ -379,6 +391,13 @@ class Shop:
                 "WHERE g.group_id=? AND o.owner=? ORDER BY g.position", (group_id, owner),
             )]
 
+    def pay_mock_group(self, owner, group_id, amount=None):
+        self.confirm_mock_group(owner, group_id, amount)
+        deliveries = []
+        for order in self.group_order_ids(owner, group_id):
+            deliveries.append((order, self.fulfill_mock(order)))
+        return deliveries
+
     def confirm_mock(self, owner, order, amount=None):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -387,6 +406,8 @@ class Shop:
             ).fetchone()
             if row is None:
                 raise ValueError("Không tìm thấy đơn hàng.")
+            if db.execute("SELECT 1 FROM order_group_items WHERE order_id=?", (order,)).fetchone():
+                raise ValueError("Đơn thuộc nhóm; hãy xác nhận thanh toán toàn nhóm bằng /pay_group.")
             if amount is not None and (type(amount) is not int or amount != row["total"]):
                 raise ValueError("Số tiền xác nhận không đúng.")
             if row["delivery"] or db.execute(
@@ -458,6 +479,7 @@ class Shop:
                         "INSERT OR IGNORE INTO mock_delivery_reviews(order_id,reason) VALUES (?,?)",
                         (order, str(error)[:200]),
                     )
+                    self.refresh_order_group(db, order)
                     return None
                 if internal_delivery is not None:
                     self.refresh_order_group(db, order)
@@ -473,6 +495,7 @@ class Shop:
                         "INSERT OR IGNORE INTO mock_delivery_reviews(order_id,reason) VALUES (?,?)",
                         (order, "Cần INTERNAL_INVENTORY_KEY để giao sản phẩm kho mã."),
                     )
+                    self.refresh_order_group(db, order)
                     return None
             delivery = "Mã mô phỏng BWD-" + uuid4().hex.upper()
             db.execute("UPDATE orders SET delivery=? WHERE id=?", (delivery, order))
@@ -884,6 +907,28 @@ def mock_reply(shop, owner, args, mode, locale="vi", *, idempotency_key=None):
                             "This order is waiting for inventory review. Please contact support.")
             elif locale == "en" and answer.startswith("Mã mô phỏng "):
                 answer = "Test code " + answer.removeprefix("Mã mô phỏng ")
+        case ["/pay_group", group_id]:
+            if mode == "STARS_TEST":
+                raise ValueError("Nhóm Stars phải được thanh toán bằng từng hóa đơn XTR.")
+            deliveries = shop.pay_mock_group(owner, group_id)
+            state = shop.order_group(owner, group_id)
+            if state is None:
+                raise ValueError("Không tìm thấy nhóm đơn hàng.")
+            currency = tr(locale, "đ", "VND")
+            lines = [tr(locale, f"Nhóm đơn {group_id} · trạng thái {state['group']['state']}",
+                        f"Order group {group_id} · status {state['group']['state']}")]
+            for order, delivery in deliveries:
+                lines.append(f"{order} · " + (tr(locale, "Đã giao thử", "Test delivery complete")
+                                                if delivery else tr(locale, "Chờ đối soát kho", "Awaiting stock review")))
+            answer = "\n".join(lines)
+        case ["/order_group", group_id]:
+            state = shop.order_group(owner, group_id)
+            if state is None:
+                raise ValueError("Không tìm thấy nhóm đơn hàng.")
+            lines = [f"{group_id} · {state['group']['total']:,} {tr(locale, 'đ', 'VND')} · {state['group']['state']}"]
+            lines.extend(f"{item['order_id']} · #{item['product']} × {item['qty']} · {item['total']:,} "
+                         f"{tr(locale, 'đ', 'VND')}" for item in state["items"])
+            answer = "\n".join(lines)
         case ["/orders", *_] | ["Đơn", "của", "tôi"]:
             if args[0] == "/orders" and len(args) > 2:
                 raise ValueError("Dùng /orders <trang>.")

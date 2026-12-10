@@ -82,6 +82,113 @@ class TelegramInlineUITests(unittest.TestCase):
             button["callback_data"] for row in stars_markup["inline_keyboard"] for button in row
         ])
 
+    def test_multi_item_cart_has_snapshot_bound_group_checkout_button(self):
+        self.shop.seed()
+        with closing(self.shop.connect()) as db, db:
+            db.execute("INSERT INTO products(id,name,cost,stock) VALUES (2,'Second',50000,5)")
+        self.cart.product = lambda product: ProductView(
+            f"Fixture {product}", self.shop.mock_price(self.shop.catalog()[product - 1]), 20
+        ) if product in (1, 2) else None
+        self.cart.set(7, 1, 2)
+        self.cart.set(7, 2, 1)
+        _, markup = cart_screen(self.cart, 7, checkout=True, mode="MOCK", locale="en")
+        buttons = [button for row in markup["inline_keyboard"] for button in row]
+        group = next(button for button in buttons if button["callback_data"].startswith("shop:cartgroup:"))
+        self.assertIn("Checkout all", group["text"])
+        self.assertLessEqual(len(group["callback_data"].encode()), 64)
+
+    def test_group_callback_replay_creates_one_group_and_binds_cart_snapshot(self):
+        from telegram_ui import cart_fingerprint
+
+        with closing(self.shop.connect()) as db, db:
+            db.execute("INSERT INTO products(id,name,cost,stock) VALUES (2,'Second',50000,5)")
+        self.cart.product = lambda product: ProductView(
+            f"Fixture {product}", self.shop.mock_price(self.shop.catalog()[product - 1]), 20
+        ) if product in (1, 2) else None
+        self.shop.languages.set(31, "en")
+        self.cart.set(31, 1, 2)
+        self.cart.set(31, 2, 1)
+        snapshot = cart_fingerprint(self.cart.items(31), self.cart)
+        query = self.query(31, f"shop:cartgroup:{snapshot}", 311)
+        call = Mock()
+
+        self.ui.handle_callback(query, None, "MOCK", call)
+        self.ui.handle_callback(query, None, "MOCK", call)
+
+        with closing(self.shop.connect()) as db:
+            groups = db.execute("SELECT id,total FROM order_groups WHERE owner=31").fetchall()
+            orders = db.execute("SELECT id FROM orders WHERE owner=31").fetchall()
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(len(orders), 2)
+        self.assertEqual(len(self.shop.group_order_ids(31, groups[0]["id"])), 2)
+
+        self.cart.set(31, 2, 0)
+        stale = Mock()
+        self.ui.handle_callback(query, None, "MOCK", stale)
+        self.assertTrue(any(value.args == ("sendMessage",) and "cart changed" in value.kwargs.get("text", "")
+                            for value in stale.call_args_list))
+
+    def test_stars_group_sends_sequential_child_invoices_and_resumes_unpaid_child(self):
+        from stars_sandbox import StarsSandbox
+        from telegram_ui import cart_fingerprint
+
+        with closing(self.shop.connect()) as db, db:
+            db.execute("INSERT INTO products(id,name,cost,stock) VALUES (2,'Second',50000,5)")
+        self.cart.product = lambda product: ProductView(
+            f"Fixture {product}", self.shop.mock_price(self.shop.catalog()[product - 1]), 20
+        ) if product in (1, 2) else None
+        self.cart.set(41, 1, 1)
+        self.cart.set(41, 2, 2)
+        sandbox = StarsSandbox(self.shop, b"s" * 32, 2)
+        call = Mock()
+        query = self.query(41, f"shop:cartgroup:{cart_fingerprint(self.cart.items(41), self.cart)}", 411)
+        self.ui.handle_callback(query, sandbox, "STARS_TEST", call)
+        first = next(value.kwargs for value in call.call_args_list if value.args == ("sendInvoice",))
+        with closing(self.shop.connect()) as db:
+            group_id = db.execute("SELECT id FROM order_groups WHERE owner=41").fetchone()[0]
+        rows = sandbox.stars.group_orders(41, group_id)
+        self.assertEqual(len(rows), 2)
+        first_order = rows[0]["order_id"]
+        with self.assertRaisesRegex(ValueError, "hóa đơn Stars"):
+            self.shop.confirm_mock_group(41, group_id)
+        first_payload = first["payload"]
+        first_query = {"id": "pre-1", "invoice_payload": first_payload, "currency": "XTR",
+                       "total_amount": first["prices"][0]["amount"]}
+        self.assertTrue(sandbox.stars.precheckout(41, first_query))
+        paid_update = {"message": {"from": {"id": 41}, "successful_payment": {
+            **first_query, "telegram_payment_charge_id": "charge-group-1",
+        }}}
+        sandbox.payment_update(paid_update, call)
+        sandbox.payment_update(paid_update, call)
+        self.assertEqual(self.shop.order_group(41, group_id)["group"]["state"], "PARTIAL")
+        second_invoice = [value.kwargs for value in call.call_args_list
+                          if value.args == ("sendInvoice",)][-1]
+        self.assertNotEqual(second_invoice["payload"], first_payload)
+        self.assertNotEqual(first_order, rows[1]["order_id"])
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM stars_jobs").fetchone()[0], 1)
+
+        # Replaying the original callback resumes the unpaid child rather than the paid one.
+        replay = Mock()
+        self.ui.handle_callback(query, sandbox, "STARS_TEST", replay)
+        replay_invoice = next(value.kwargs for value in replay.call_args_list
+                              if value.args == ("sendInvoice",))
+        self.assertEqual(replay_invoice["payload"], second_invoice["payload"])
+        self.assertEqual(sandbox.stars.next_group_invoice(41, group_id)["payload"], second_invoice["payload"])
+
+        second_query = {"id": "pre-2", "invoice_payload": second_invoice["payload"], "currency": "XTR",
+                        "total_amount": second_invoice["prices"][0]["amount"]}
+        self.assertTrue(sandbox.stars.precheckout(41, second_query))
+        sandbox.payment_update({"message": {"from": {"id": 41}, "successful_payment": {
+            **second_query, "telegram_payment_charge_id": "charge-group-2",
+        }}}, call)
+        self.assertEqual(self.shop.order_group(41, group_id)["group"]["state"], "PAID")
+        self.assertEqual(len(sandbox.stars.history(41)), 2)
+
+        complete_replay = Mock()
+        self.ui.handle_callback(query, sandbox, "STARS_TEST", complete_replay)
+        self.assertFalse(any(value.args == ("sendInvoice",) for value in complete_replay.call_args_list))
+
     def test_mock_product_quantity_and_checkout_replay_create_one_order(self):
         self.shop.languages.set(7, "en")
         call = Mock()

@@ -17,6 +17,13 @@ class ShopTests(unittest.TestCase):
         self.shop = Shop(Path(folder.name) / "shop.sqlite")
         self.shop.seed()
 
+    def add_products(self):
+        with closing(self.shop.connect()) as db, db:
+            db.executemany("INSERT INTO products(id,name,cost,stock) VALUES (?,?,?,?)", [
+                (2, "Second fixture", 50000, 5),
+                (3, "Third fixture", 25000, 4),
+            ])
+
     def test_pricing(self):
         self.assertEqual(price(159000), 180000)
         self.assertEqual(price(1100), 7000)
@@ -67,6 +74,78 @@ class ShopTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "đơn hàng khác"):
             self.shop.checkout(7, 1, 1, idempotency_key="restock:message:product")
+
+    def test_group_checkout_is_idempotent_owner_scoped_and_delivers_each_child_once(self):
+        self.add_products()
+        items = [(1, 2), (2, 1), (3, 2)]
+        first = self.shop.checkout_group(7, items, idempotency_key="cart:message:group")
+        replay = self.shop.checkout_group(7, items, idempotency_key="cart:message:group")
+        self.assertEqual(first, replay)
+        group_id, total = first
+        self.assertEqual(self.shop.order_group(8, group_id), None)
+        group = self.shop.order_group(7, group_id)
+        self.assertEqual(group["group"]["total"], total)
+        self.assertEqual([(row["product"], row["qty"]) for row in group["items"]], items)
+        orders = self.shop.group_order_ids(7, group_id)
+        self.assertEqual(len(orders), 3)
+        self.assertEqual(len(set(orders)), 3)
+
+        deliveries = self.shop.pay_mock_group(7, group_id, total)
+        replay_deliveries = self.shop.pay_mock_group(7, group_id, total)
+        self.assertEqual([order for order, _ in deliveries], orders)
+        self.assertTrue(all(delivery for _, delivery in deliveries))
+        self.assertEqual(deliveries, replay_deliveries)
+        self.assertEqual([row["stock"] for row in self.shop.catalog()], [18, 4, 2])
+        self.assertEqual(self.shop.order_group(7, group_id)["group"]["state"], "COMPLETE")
+
+    def test_group_mixed_stock_failure_does_not_create_or_partially_charge(self):
+        self.add_products()
+        with self.assertRaisesRegex(ValueError, "chưa tạo đơn nào"):
+            self.shop.checkout_group(7, [(1, 2), (2, 6)], idempotency_key="cart:low-stock")
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders WHERE owner=7").fetchone()[0], 0)
+
+        group_id, total = self.shop.checkout_group(
+            7, [(1, 2), (2, 1)], idempotency_key="cart:race-stock",
+        )
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE products SET stock=0 WHERE id=2")
+        with self.assertRaisesRegex(ValueError, "chưa thanh toán"):
+            self.shop.confirm_mock_group(7, group_id, total)
+        self.assertEqual([row["stock"] for row in self.shop.catalog()][:2], [20, 0])
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM mock_payments").fetchone()[0], 0)
+
+    def test_group_idempotency_key_cannot_be_reused_for_a_different_snapshot(self):
+        self.add_products()
+        self.shop.checkout_group(7, [(1, 1), (2, 1)], idempotency_key="same-group-key")
+        with self.assertRaisesRegex(ValueError, "nhóm đơn khác"):
+            self.shop.checkout_group(7, [(1, 2), (2, 1)], idempotency_key="same-group-key")
+
+    def test_group_checkout_rejects_price_change_from_displayed_snapshot(self):
+        self.add_products()
+        with self.assertRaisesRegex(ValueError, "Giá đã thay đổi"):
+            self.shop.checkout_group(
+                7, [(1, 1), (2, 1)], idempotency_key="price-snapshot",
+                expected_prices={1: 1, 2: self.shop.mock_price(self.shop.catalog()[1])},
+            )
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM order_groups").fetchone()[0], 0)
+
+    def test_group_child_cannot_be_paid_individually_before_atomic_group_confirmation(self):
+        self.add_products()
+        group_id, total = self.shop.checkout_group(
+            7, [(1, 1), (2, 1)], idempotency_key="group-child-payment",
+        )
+        first_child = self.shop.group_order_ids(7, group_id)[0]
+        before = [row["stock"] for row in self.shop.catalog()]
+        with self.assertRaisesRegex(ValueError, "toàn nhóm"):
+            self.shop.confirm_mock(7, first_child)
+        self.assertEqual([row["stock"] for row in self.shop.catalog()], before)
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM mock_payments").fetchone()[0], 0)
+        self.shop.confirm_mock_group(7, group_id, total)
+        self.assertEqual(self.shop.order_group(7, group_id)["group"]["state"], "PAID")
 
     def test_group_checkout_replays_and_mock_payment_is_atomic(self):
         with closing(self.shop.connect()) as db, db:

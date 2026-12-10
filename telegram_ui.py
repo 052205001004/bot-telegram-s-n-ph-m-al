@@ -1,5 +1,6 @@
 """Inline catalog, product, and checkout buttons for private Telegram chats."""
 from contextlib import closing
+from hashlib import sha256
 import json
 
 from bot_locale import customer_error, customer_invoice, tr
@@ -7,6 +8,14 @@ from schema import migrate
 from supplier import CatalogError
 
 STALE_CHECKOUT_SECONDS = 60
+
+
+def cart_fingerprint(items, cart=None):
+    snapshot = [(product, quantity,
+                 cart.product(product).price if cart is not None and cart.product(product) else None)
+                for product, quantity in items]
+    body = json.dumps(snapshot, separators=(",", ":"), ensure_ascii=True).encode()
+    return sha256(body).hexdigest()[:32]
 
 
 def catalog_keyboard(products, page, query="", *, locale="vi"):
@@ -154,6 +163,18 @@ def cart_screen(cart, owner, *, checkout, mode, locale="vi"):
 
     if notes:
         text += "\n" + "\n".join(notes)
+    if len(items) >= 2 and not notes and all(
+            (view := cart.product(product)) is not None and view.checkout
+            and view.stock is not None and view.stock >= quantity
+            and (mode != "STARS_TEST" or quantity <= 10)
+            for product, quantity in items):
+        total = sum(cart.product(product).price * quantity for product, quantity in items)
+        keyboard.append([{
+            "text": tr(locale, f"Mua tất cả · {total:,} {currency}",
+                       f"Checkout all · {total:,} {currency}"),
+            "callback_data": f"shop:cartgroup:{cart_fingerprint(items, cart)}",
+            "style": "primary",
+        }])
     text += "\n" + tr(locale, "Dùng các nút để cập nhật từng sản phẩm.",
                        "Use the buttons to update each item.")
     return text, {"inline_keyboard": keyboard} if keyboard else None
@@ -261,6 +282,7 @@ class TelegramUI:
             or action in ("buy", "cartbuy") and len(parts) in (3, 4)
             or action == "cartremove" and len(parts) == 3
             or action == "cartqty" and len(parts) == 4
+            or action == "cartgroup" and len(parts) == 3
         )
         callback_text = None
         if chat.get("type") != "private" or type(owner) is not int or chat.get("id") != owner:
@@ -273,6 +295,10 @@ class TelegramUI:
             {"text": callback_text} if callback_text else {}
         ))
         if callback_text:
+            return True
+
+        if action == "cartgroup":
+            self.checkout_group_callback(query, owner, sandbox, mode, call, parts[2])
             return True
 
         product_text = parts[2]
@@ -293,7 +319,7 @@ class TelegramUI:
             call("sendMessage", chat_id=owner, text=text, **({"reply_markup": keyboard} if keyboard else {}))
             return True
 
-        if action in ("quantity", "add", "cartqty", "cartremove") and mode == "LIVE_READ_ONLY":
+        if action in ("quantity", "add", "cartqty", "cartremove", "cartgroup") and mode == "LIVE_READ_ONLY":
             call("sendMessage", chat_id=owner,
                  text=tr(locale, "Danh mục đang ở chế độ chỉ xem.", "This catalog is read-only."))
             return True
@@ -440,6 +466,64 @@ class TelegramUI:
             answer = self.callback_error(error, locale)
             self.finish_checkout(owner, message_id, product, quantity, "FAILED", response=answer)
             call("sendMessage", chat_id=owner, text=answer)
+
+    def checkout_group_callback(self, query, owner, sandbox, mode, call, snapshot):
+        locale = self.shop.languages.get(owner)
+        if mode == "LIVE_READ_ONLY":
+            call("sendMessage", chat_id=owner,
+                 text=tr(locale, "Giao dịch đang khóa.", "Purchases are disabled."))
+            return
+        message_id = (query.get("message") or {}).get("message_id")
+        items = self.cart.items(owner)
+        if (type(message_id) is not int or message_id < 1 or len(items) < 2
+                or not isinstance(snapshot, str) or len(snapshot) != 32
+                or any(char not in "0123456789abcdef" for char in snapshot)
+                or cart_fingerprint(items, self.cart) != snapshot):
+            call("sendMessage", chat_id=owner, text=tr(
+                locale, "Giỏ hàng đã thay đổi hoặc nút đã hết hạn. Mở lại /cart.",
+                "The cart changed or this button expired. Open /cart again.",
+            ))
+            return
+        if mode == "STARS_TEST" and any(quantity > 10 for _, quantity in items):
+            call("sendMessage", chat_id=owner,
+                 text=tr(locale, "Số lượng Stars tối đa là 10 cho mỗi sản phẩm.",
+                         "Stars test quantity is capped at 10 per product."))
+            return
+        intent = f"telegram-cart-group:{owner}:{message_id}:{snapshot}"
+        try:
+            expected_prices = {product: self.cart.product(product).price for product, _ in items}
+            group_id, total = self.shop.checkout_group(
+                owner, items, idempotency_key=intent, expected_prices=expected_prices,
+            )
+            order_ids = self.shop.group_order_ids(owner, group_id)
+            if sandbox:
+                rows = sandbox.stars.group_orders(owner, group_id)
+                if len(rows) != len(items):
+                    raise ValueError("Không thể khôi phục nhóm hóa đơn.")
+                for row in rows:
+                    if row["charge_id"] is None:
+                        sandbox.stars.invoice(owner, row["order_id"], row["qty"] * sandbox.unit_stars)
+                        sandbox.fulfillment.bind(owner, row["order_id"], "sandbox-product")
+                invoice = sandbox.stars.next_group_invoice(owner, group_id)
+                if invoice is None:
+                    call("sendMessage", chat_id=owner, text=tr(
+                        locale, f"Nhóm đơn {group_id} đã thanh toán đủ.",
+                        f"Order group {group_id} is already fully paid.",
+                    ))
+                else:
+                    call("sendInvoice", **customer_invoice(invoice, locale))
+            else:
+                currency = tr(locale, "đ", "VND")
+                answer = tr(
+                    locale,
+                    f"Nhóm đơn {group_id} · {len(order_ids)} sản phẩm · Tổng {total:,} {currency}\n"
+                    f"Xác nhận thanh toán giả lập bằng /pay_group {group_id}",
+                    f"Order group {group_id} · {len(order_ids)} items · Total {total:,} {currency}\n"
+                    f"Confirm simulated payment with /pay_group {group_id}",
+                )
+                call("sendMessage", chat_id=owner, text=answer)
+        except (ValueError, CatalogError) as error:
+            call("sendMessage", chat_id=owner, text=self.callback_error(error, locale))
 
     @staticmethod
     def callback_quantity(parts, locale, call, owner):

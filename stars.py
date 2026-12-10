@@ -4,7 +4,7 @@ from secrets import token_bytes, token_urlsafe
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bot_locale import tr
+from bot_locale import customer_invoice, tr
 from schema import migrate
 
 STALE_DELIVERY_SECONDS = 120
@@ -101,6 +101,28 @@ class Stars:
             ).fetchone()
         return self.invoice(owner, order, row["amount"]) if row else None
 
+    def group_orders(self, owner, group_id):
+        """Return only this owner's child orders and their payment state."""
+        with closing(self.shop.connect()) as db:
+            return db.execute(
+                "SELECT g.order_id,g.product,g.qty,g.total,i.amount,i.charge_id "
+                "FROM order_groups parent JOIN order_group_items g ON g.group_id=parent.id "
+                "LEFT JOIN stars_invoices i ON i.order_id=g.order_id "
+                "WHERE parent.id=? AND parent.owner=? ORDER BY g.position",
+                (group_id, owner),
+            ).fetchall()
+
+    def next_group_invoice(self, owner, group_id):
+        """Resume the first unpaid child; never return an already-paid invoice."""
+        rows = self.group_orders(owner, group_id)
+        if not rows:
+            return None
+        child = next((row for row in rows
+                      if row["charge_id"] is None and row["amount"] is not None), None)
+        if child is None:
+            return None
+        return self.invoice(owner, child["order_id"], child["amount"])
+
     def lookup(self, db, owner, data):
         if data.get("currency") != "XTR" or type(data.get("total_amount")) is not int:
             return None
@@ -149,6 +171,7 @@ class Stars:
                 "UPDATE stars_invoices SET charge_id=?, paid_at=CURRENT_TIMESTAMP WHERE order_id=?", (charge, row["order_id"])
             )
             db.execute("INSERT INTO stars_jobs(order_id) VALUES (?)", (row["order_id"],))
+            self.shop.refresh_order_group(db, row["order_id"])
             return row["order_id"]
 
     def prepare_delivery(self, order, body):
@@ -191,12 +214,14 @@ class Stars:
                     "UPDATE stars_jobs SET state='NEEDS_REVIEW', sending_at=NULL "
                     "WHERE order_id=? AND state='SENDING'", (job["order_id"],)
                 )
+                self.shop.refresh_order_group(db, job["order_id"])
             return False
         with closing(self.shop.connect()) as db, db:
             db.execute(
                 "UPDATE stars_jobs SET state='SENT', body=NULL, sending_at=NULL "
                 "WHERE order_id=? AND state='SENDING'", (job["order_id"],),
             )
+            self.shop.refresh_order_group(db, job["order_id"])
         return True
 
     def history(self, owner, page=1):
@@ -236,6 +261,7 @@ class Stars:
                 "INSERT INTO delivery_review_log(order_id, decision, evidence) VALUES (?, ?, ?)",
                 (order, action, evidence.strip()),
             )
+            self.shop.refresh_order_group(db, order)
             return state
 
     def handle_update(self, update, call):
@@ -254,5 +280,15 @@ class Stars:
         payment = message.get("successful_payment")
         if payment is None:
             return False
-        self.paid(message["from"]["id"], payment)
+        owner = message["from"]["id"]
+        order = self.paid(owner, payment)
+        with closing(self.shop.connect()) as db:
+            group = db.execute(
+                "SELECT group_id FROM order_group_items WHERE order_id=?", (order,),
+            ).fetchone()
+        if group is not None:
+            invoice = self.next_group_invoice(owner, group["group_id"])
+            if invoice is not None:
+                locale = self.shop.languages.get(owner)
+                call("sendInvoice", **customer_invoice(invoice, locale))
         return True
