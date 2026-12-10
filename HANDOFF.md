@@ -1,5 +1,9 @@
 # Bàn giao phiên BWD Auto Shop
 
+## V9.7 source follow-up
+
+Source commits `da159c63cc85347ad76e024ff2eb1f817f1a5857` and `e8bd3c0c6b45fcfefd9ea32924be30bcfe69e2bc` implement the published Buyer API singleton upgrade case behind strict fixture-tested validation: exact `customerAccounts=true`, quantity one and an email substitute only. Email is encrypted at rest; customer account identifiers and credential-like fields are rejected. Telegram `/buy` is idempotent per message ID. Completed and paid results require `finalQuantity=1` and valid payment details; paid waits for exact `completed + deliveredAt` reconciliation and is never repurchased. Focused independent tests passed 80/80; final full regression passed 405/405 in 104.270 s. One independent run had a local Admin Web `WinError 10053`; the test alone and full suite reran successfully, so it did not reproduce. Compileall, diff check and Compose config passed. The slice remains PARTIAL and MOCK/fixture-tested; HitMeow identity and live supplier behavior remain unverified. V9.1 denominator stays 37 applicable leaves and V9.6 core denominator stays 22. Both source commits were pushed and fetched `origin/main` matched the latest SHA. `work/` is preserved.
+
 ## V9.6 current checkpoint (2026-12-11)
 
 Source commits `02d4d5c805ad23a632fd338542ef09e7612d2b35` (evidence-bound expenses) and `10056cfea81ef4419999dc20e2b8b5c6089ceb0e` (paginated P0 reconciliation queue) are pushed; fetch matched `HEAD` and `origin/main` at `10056cf`. The queue passed focused tests 2/2 and full regression 399/399 in 79.507 s; compileall, `git diff --check`, and `docker compose config --quiet` passed. The expense checkpoint passed focused tests 45/45 and full regression 399/399 in 112.184 s. Acceptance, feature matrix, test results and handoff are updated. Net profit and external HitMeow/payment verification remain incomplete; V9.6/V9.1 denominators do not change. `work/` remains preserved.

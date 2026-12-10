@@ -1,5 +1,10 @@
 # V9 test results
 
+## V9.7 narrow upgrade-account follow-up
+
+- Source commit `da159c63cc85347ad76e024ff2eb1f817f1a5857` adds the exact published single-email `upgrade_account` path. Focused `.venv\Scripts\python.exe -m unittest -q test_supplier test_purchase test_supplier_checkout test_fulfillment test_shop` passed **79/79 in 7.748 s**. Full `.venv\Scripts\python.exe -m unittest -q` passed **404/404 in 93.076 s**. `.venv\Scripts\python.exe -m compileall -q -x "^work\\" .`, `git diff --check`, and `docker compose config --quiet` passed. This was fixture/mock and local configuration validation only; no authenticated supplier API, Telegram service, live payment or purchase was run. The live purchase lock and credentials were unchanged.
+- Independent test run initially hit a one-off Windows `ConnectionAbortedError [WinError 10053]` in `test_authenticated_admin_can_resume_only_balance_held_supplier_order`; that test passed alone **1/1**, and a full rerun passed **404/404 in 116.097 s**, so the socket issue did not reproduce. The independent review then identified and the follow-up source commit `e8bd3c0c6b45fcfefd9ea32924be30bcfe69e2bc` fixed an upgrade `paid` response missing payment evidence: pending now requires `finalQuantity=1` and valid payment amount/currency; incomplete responses remain review-only without retry. Focused independent suite passed **80/80 in 33.882 s**; final full regression passed **405/405 in 104.270 s**. Compileall, diff check, Compose config passed again. No external APIs were called.
+
 ## V9.4 HitMeow reseller core
 
 - Paginated P0 reconciliation queue, source commit `10056cfea81ef4419999dc20e2b8b5c6089ceb0e`: focused queue and authenticated-route tests **2/2**; full `.venv\Scripts\python.exe -m unittest -q` **399/399 in 79.507 s**. Admin lists all durable in-progress/review supplier, delivery and refund jobs across pages; invalid page values return 400; sensitive payloads remain masked and no supplier call is triggered. Compileall, `git diff --check`, and `docker compose config --quiet` passed. Local/mock only; provider/payment reconciliation is not live verified.

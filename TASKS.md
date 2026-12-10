@@ -1,5 +1,10 @@
 # BWD Auto Shop — trạng thái nhiệm vụ hiện tại
 
+## V9.7 source follow-up — narrow `upgrade_account` email path
+
+- Source commits `da159c63cc85347ad76e024ff2eb1f817f1a5857` and `e8bd3c0c6b45fcfefd9ea32924be30bcfe69e2bc` implement only the public singleton case: catalog requirements exactly `{"customerAccounts":true}`, quantity 1 and validated `customer_email`; input is encrypted, `/buy` is idempotent per Telegram message, paid outcomes require payment evidence and exact completed+deliveredAt reconciliation and are never repurchased. Unknown/secret fields and customer account identifiers stay unsupported.
+- Focused independent suite: **80/80**; final full regression: **405/405 in 104.270 s**. A prior full-suite run had a one-off local socket 10053; the failing test passed alone and the next full suite passed 404/404. Compileall, diff check and Compose config passed. Both source commits are pushed; latest fetched `origin/main` matched `e8bd3c0c6b45fcfefd9ea32924be30bcfe69e2bc`. Fixture/mock only; V91-04.01 stays PARTIAL and parity denominators/ratios remain unchanged. Preserve credentials, live lock, and `work/`.
+
 ## V9.6 — active core reseller comparison
 
 - [x] Source checkpoints `02d4d5c805ad23a632fd338542ef09e7612d2b35` (evidence-bound expenses) and `10056cfea81ef4419999dc20e2b8b5c6089ceb0e` (paginated reconciliation queue) are pushed; fetch confirmed `HEAD` and `origin/main` match at `10056cf`. Queue tests 2/2, full regression 399/399 in 79.507 s, compileall, diff and Compose config checks passed. Acceptance, feature matrix, test results and handoff reflect the checkpoint.
@@ -10,6 +15,11 @@
 - Locked V9.6 core matrix: 19/22 (86.4%) source/mock or public-contract checks verified, 20/22 (90.9%) with at least partial source, 0/22 live verified. Slot order-history recovery and Terms acceptance are mock-tested; actual owner Terms copy is missing. Requested >95% core parity is not reached. V9.1 overall remains 26/37 offline verified, 36/37 source-present, 0/37 live-verified; its denominator and offline numerator are unchanged.
 - Slot path: private `/buy <id> 1 <email> [months]` keeps input encrypted and revalidates metadata; worker reconciles exact order history at a bounded cadence, honors persisted 429 `Retry-After`, and queues delivery only for matching completed+deliveredAt. Pending outcomes stay review-only and purchase is not replayed. Terms gate at `f04343d` requires current version acceptance; owner-authored terms must still be configured. HitMeow wallet/key mapping, live behavior, and complete net-profit basis remain P0 gaps.
 - No reference code copied: odhasu and TonThong have no tracked reuse license; Nexora is MIT but is not a suitable direct port. Latest focused purchase/fulfillment/checkout tests 50/50 and full regression 399/399 passed in 75.930 s; compileall, diff check and Compose config passed.
+
+# V9.7 source follow-up — narrow `upgrade_account` email path
+
+- Source implements only the published singleton case: `purchaseRequirements` exactly `{"customerAccounts":true}`, quantity 1 and validated `customer_email`; encrypted at rest, no customer identifier/secret fields, unknown result stays in review, and no purchase retry. Fixture/mock and public-schema tests cover checkout, payment gate, purchase response, generic delivery and exact-order recovery. This is PARTIAL V91-04.01, not live verified; overall 37-leaf and V9.6 22-item denominators and recorded percentages remain unchanged.
+- Run focused supplier/purchase/checkout/fulfillment/Telegram tests and full regression, then update source SHA and push status here. Preserve live lock, credentials, and `work/`.
 
 ## V9.4 — active priority continuation
 
