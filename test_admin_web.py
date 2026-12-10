@@ -770,6 +770,22 @@ class AdminTests(unittest.TestCase):
                           invoice["payload"]):
                 self.assertNotIn(value, html)
 
+            queued = []
+            for i in range(51):
+                more = sandbox.create_invoice(7, 1, 1)
+                payment = dict(currency="XTR", total_amount=5, invoice_payload=more["payload"],
+                               id=f"queue-query-{i}",
+                               telegram_payment_charge_id=f"queue-charge-{i}")
+                self.assertTrue(sandbox.stars.precheckout(7, payment))
+                queued.append(sandbox.stars.paid(7, payment))
+            with closing(shop.connect()) as db, db:
+                db.executemany("UPDATE supplier_jobs SET state='NEEDS_REVIEW',review_reason='SUPPLIER_OUTCOME_UNKNOWN' "
+                               "WHERE order_id=?", [(order,) for order in queued])
+            page_two = operations(shop, "STARS_TEST", reconciliation_page=2)
+            self.assertIn("Tác vụ cần đối soát hoặc đang xử lý (tối đa 50)", page_two)
+            self.assertIn(queued[-1], page_two)
+            self.assertIn("Trang 2/2", page_two)
+
     def test_all_time_ledger_separates_mock_and_stars_and_pending_refunds(self):
         from admin_web import dashboard
         from stars_sandbox import StarsSandbox
@@ -1069,11 +1085,14 @@ class AdminTests(unittest.TestCase):
                                "admin-password-secret-fixture", "private-path-secret-fixture"):
                     self.assertNotIn(secret, settings)
                 for path in ("/customers?owner=77", f"/customers/77", "/orders", f"/orders/{first_order}",
-                             "/payments"):
+                             "/payments", "/operations?reconciliation_page=1"):
                     status, body = request("GET", path)
                     self.assertEqual(status, 200, path)
                     self.assertNotIn("charge-secret-fixture", body)
                     self.assertNotIn("delivered-secret", body)
+                for path in ("/operations?reconciliation_page=0", "/operations?reconciliation_page=bad",
+                             "/operations?reconciliation_page=9999999999"):
+                    self.assertEqual(request("GET", path)[0], 400, path)
 
             queries = []
             original_connect = shop.connect

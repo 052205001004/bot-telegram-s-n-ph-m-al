@@ -1839,7 +1839,9 @@ def restock_review_section(shop, csrf):
     return f"<h2>Đối soát thông báo nhập kho</h2><p>{warning}</p>{review_table}{history_table}"
 
 
-def operations(shop, mode, *, csrf="", delivery_review_enabled=False):
+def operations(shop, mode, *, csrf="", delivery_review_enabled=False, reconciliation_page=1):
+    if type(reconciliation_page) is not int or reconciliation_page < 1:
+        raise ValueError("Trang đối soát không hợp lệ.")
     with closing(shop.connect()) as db:
         db.execute("BEGIN")
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -1886,11 +1888,21 @@ def operations(shop, mode, *, csrf="", delivery_review_enabled=False):
                                f"FROM {table} j JOIN orders o ON o.id=j.order_id WHERE j.state IN ('NEEDS_REVIEW',?)")
                 parameters.extend((label, pending))
         if queries:
-            jobs = db.execute("SELECT code,stage,state FROM (" + " UNION ALL ".join(queries) +
-                              ") ORDER BY (state='NEEDS_REVIEW') DESC, placed, stage LIMIT 50", parameters)
+            queue_source = " UNION ALL ".join(queries)
+            queue_total = db.execute("SELECT COUNT(*) FROM (" + queue_source + ")", parameters).fetchone()[0]
+            page_count = max(1, (queue_total + 49) // 50)
+            reconciliation_page = min(reconciliation_page, page_count)
+            jobs = db.execute("SELECT code,stage,state FROM (" + queue_source +
+                              ") ORDER BY (state='NEEDS_REVIEW') DESC, placed, stage LIMIT 50 OFFSET ?",
+                              (*parameters, (reconciliation_page - 1) * 50))
             sections.append(report_table("Tác vụ cần đối soát hoặc đang xử lý (tối đa 50)",
                                          ("Mã đơn BWD", "Công đoạn", "Trạng thái"), jobs,
-                                         "Không có tác vụ cần đối soát hoặc đang xử lý."))
+                                         "Không có tác vụ cần đối soát hoặc đang xử lý.") +
+                             f'<p>Trang {reconciliation_page}/{page_count} · {queue_total} tác vụ</p>' +
+                             (f'<a href="/operations?reconciliation_page={reconciliation_page - 1}">Trước</a> '
+                              if reconciliation_page > 1 else "") +
+                             (f'<a href="/operations?reconciliation_page={reconciliation_page + 1}">Tiếp</a>'
+                              if reconciliation_page < page_count else ""))
         sections.append(gross_contribution_section(db, tables))
         sections.append(audit_sections(db, tables))
     sections.append(delivery_review_section(shop, csrf, enabled=delivery_review_enabled))
@@ -2293,8 +2305,14 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                         category_query=category_query, category_page=int(category_page),
                     ))
                 elif parsed.path == "/operations":
+                    queue_page = query.get("reconciliation_page", ["1"])[0]
+                    if (not queue_page.isascii() or not queue_page.isdigit() or len(queue_page) > 9
+                            or int(queue_page) < 1):
+                        self.respond(400)
+                        return
                     self.respond(200, operations(shop, mode, csrf=csrf,
-                                                 delivery_review_enabled=delivery_key is not None))
+                                                 delivery_review_enabled=delivery_key is not None,
+                                                 reconciliation_page=int(queue_page)))
                 elif parsed.path == "/resellers":
                     self.respond(200, admin_page("Đại lý", reseller_section(shop, csrf)))
                 elif parsed.path == "/internal-inventory":
