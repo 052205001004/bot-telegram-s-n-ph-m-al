@@ -72,3 +72,15 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.assertEqual(telegram.call_args.kwargs["chat_id"], 12)
         self.assertFalse(commerce.work(telegram))
         buy.assert_called_once()
+
+    def test_price_rules_match_catalog_checkout_and_existing_quote(self):
+        event = self.event()
+        rules = self.checkout.pricing
+        rules.set_rule(1, "shop", "*", 1500)
+        rules.set_rule(1, "kind", "account", 2000)
+        rules.set_rule(1, "sku", "fixture-sku", 2500)
+        text = self.catalog.show(None, None, 1, "", clock=lambda: 100)
+        self.assertIn("199,000 đ", text)
+        self.assertFalse(self.checkout.precheckout(12, event))
+        invoice = self.checkout.quote(12, 1, 2)
+        self.assertEqual(invoice["prices"][0]["amount"], 398)

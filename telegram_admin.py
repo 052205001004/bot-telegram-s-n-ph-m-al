@@ -2,16 +2,18 @@
 from contextlib import closing
 
 from schema import migrate
+from pricing import Pricing
 from shop import price
 
 
 class TelegramAdmin:
-    commands = {"/admin", "/admin_tickets", "/admin_close", "/admin_products", "/admin_stock"}
+    commands = {"/admin", "/admin_tickets", "/admin_close", "/admin_products", "/admin_stock", "/admin_markup"}
 
     def __init__(self, shop, ids, *, mock=False):
         self.shop = shop
         self.ids = frozenset(ids)
         self.mock = mock
+        self.pricing = Pricing(shop)
         migrate(shop.path, "telegram_admin", ((
             """CREATE TABLE admin_actions (
                 id INTEGER PRIMARY KEY, actor INTEGER NOT NULL, action TEXT NOT NULL,
@@ -28,7 +30,7 @@ class TelegramAdmin:
         match args:
             case ["/admin"]:
                 stock_menu = "\n/admin_stock <mã> <tồn kho>" if self.mock else ""
-                return "Quản trị BWD\n/admin_tickets\n/admin_close <ticket>\n/admin_products" + stock_menu
+                return "Quản trị BWD\n/admin_tickets\n/admin_close <ticket>\n/admin_products\n/admin_markup <shop|kind|sku> <mục> <điểm cơ bản>" + stock_menu
             case ["/admin_tickets"]:
                 with closing(self.shop.connect()) as db:
                     rows = db.execute(
@@ -45,6 +47,9 @@ class TelegramAdmin:
                     f"#{p['id']} · {p['name'][:100]} · {price(p['cost']):,} đ · tồn {p['stock']}"
                     for p in self.shop.catalog()[:15]
                 ) or "Chưa có sản phẩm."
+            case ["/admin_markup", scope, target, points]:
+                self.pricing.set_rule(owner, scope, target, int(points))
+                return "Đã lưu quy tắc giá CanBoSo."
             case ["/admin_close", ticket]:
                 return self.change(owner, "close_ticket", int(ticket))
             case ["/admin_stock", product, stock] if self.mock:

@@ -17,3 +17,4 @@
 - 2026-12-10 (Asia/Bangkok). Tách worker mua/giao và refresh khỏi polling, thêm kiểm thử hai luồng độc lập. 39 bài đạt, Compose config hợp lệ. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Đối soát GET đơn CanBoSo, migration nhật ký và CLI. 41/41 bài đạt. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Thêm Telegram Admin và bảo hành Stars. 43/43 đạt, Compose config hợp lệ. SOURCE_CODE_COMPLETE = FALSE.
+- 2026-12-10 (Asia/Bangkok). Thêm pricing rules, nối catalog và checkout, kiểm thử ưu tiên và thay đổi giá giữa invoice/pre-checkout. 44/44 đạt. SOURCE_CODE_COMPLETE = FALSE.

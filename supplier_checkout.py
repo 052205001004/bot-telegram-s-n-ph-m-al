@@ -4,7 +4,7 @@ from time import time
 from uuid import uuid4
 
 from schema import migrate
-from shop import price
+from pricing import Pricing
 
 
 class SupplierCheckout:
@@ -17,6 +17,7 @@ class SupplierCheckout:
         self.fulfillment = fulfillment
         self.vnd_per_star = vnd_per_star
         self.clock = clock
+        self.pricing = Pricing(shop)
         migrate(shop.path, "supplier_checkout", ((
             """CREATE TABLE supplier_quotes (
                 order_id TEXT PRIMARY KEY REFERENCES orders(id),
@@ -42,10 +43,12 @@ class SupplierCheckout:
                 or selected["stock"] is None or selected["stock"] < quantity):
             raise ValueError("Sản phẩm không đủ hàng hoặc chưa hỗ trợ mua tự động.")
         order = uuid4().hex
-        total = price(selected["cost"]) * quantity
-        amount = (total + self.vnd_per_star - 1) // self.vnd_per_star
         with closing(self.shop.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            total = self.pricing.resolve(
+                selected["cost"], selected["sku"], selected["kind"], db
+            ) * quantity
+            amount = (total + self.vnd_per_star - 1) // self.vnd_per_star
             link = db.execute(
                 "SELECT product_id FROM supplier_product_links WHERE catalog_id=?", (catalog_id,)
             ).fetchone()
@@ -72,7 +75,7 @@ class SupplierCheckout:
         with closing(self.shop.connect()) as db:
             match = db.execute("""
                 SELECT q.cost AS quoted_cost, q.expires, p.cost, p.stock, p.active, p.kind,
-                       o.qty, c.fetched_at
+                       o.qty, o.total, p.sku, c.fetched_at
                 FROM stars_invoices i JOIN orders o ON o.id=i.order_id
                 JOIN supplier_quotes q ON q.order_id=o.id
                 JOIN supplier_jobs j ON j.order_id=o.id
@@ -80,9 +83,11 @@ class SupplierCheckout:
                 CROSS JOIN canboso_snapshot c
                 WHERE i.payload=? AND o.owner=?
             """, (query.get("invoice_payload"), owner)).fetchone()
+            expected = (self.pricing.resolve(match["cost"], match["sku"], match["kind"], db)
+                        * match["qty"]) if match else None
         if (match is None or now >= match["expires"] or not 0 <= now - match["fetched_at"] < 60
                 or not match["active"] or match["kind"] != "account"
                 or match["stock"] is None or match["stock"] < match["qty"]
-                or match["cost"] != match["quoted_cost"]):
+                or match["cost"] != match["quoted_cost"] or match["total"] != expected):
             return False
         return self.stars.precheckout(owner, query)

@@ -3,12 +3,14 @@ from contextlib import closing
 from time import time
 
 from schema import migrate
+from pricing import Pricing
 from supplier import CatalogError, render_catalog
 
 
 class CatalogSnapshot:
     def __init__(self, shop):
         self.shop = shop
+        self.pricing = Pricing(shop)
         migrate(shop.path, "canboso_catalog", ((
             """CREATE TABLE canboso_products (
                 id INTEGER PRIMARY KEY,
@@ -69,8 +71,9 @@ class CatalogSnapshot:
                 stale = True
             _, items = self.read()
         products = [(f"{row['id']}. {row['name']}" if checkout else row["name"],
-                     row["cost"], row["stock"]) for row in items]
-        result = render_catalog(products, price, page, query)
+                     self.pricing.resolve(row["cost"], row["sku"], row["kind"]), row["stock"])
+                    for row in items]
+        result = render_catalog(products, lambda retail: retail, page, query)
         if checkout and not stale:
             result = result.replace("Danh mục chỉ xem.", "Đặt bằng /buy <mã> <số lượng>.")
         if stale:

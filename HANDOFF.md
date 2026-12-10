@@ -63,3 +63,5 @@
 - Đối soát CanBoSo đã có GET chính xác theo mã đã lưu và nhật ký trạng thái, không phát sinh mua/giao. Đơn chưa biết mã nhà cung cấp vẫn cần đối chiếu thủ công. Fixture đạt, chưa gọi API có xác thực thật.
 
 - Telegram Admin có allowlist theo ID, quản lý ticket, kho mock và nhật ký thao tác. Đơn Stars đã gửi và chưa hoàn tiền đủ điều kiện mở bảo hành. Chưa có quản lý giá và chưa bật live.
+
+- Quản lý giá CanBoSo qua Telegram admin theo toàn shop, loại hàng của nhà cung cấp hoặc SKU. Có nhật ký, ưu tiên SKU và so lại giá khi pre-checkout. Chưa có giá mặc định tùy biến cho hàng mock hay quản lý quy tắc qua web.
