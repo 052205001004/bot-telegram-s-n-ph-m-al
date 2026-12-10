@@ -10,7 +10,7 @@ V9.1 is the active goal; older V9 “no remaining tasks” statements below are 
 - Final evidence: **290/290 tests passed in 104.890 s**; focused Admin Web/Telegram suites passed 48/48; customer localization suites passed 71/71; attachment/Telegram-ingress/Compose checks passed 9/9; AST inventory 79 Python files/843 symbols; compileall, `git diff --check`, and `docker compose config --quiet` passed.
 - Current register: 40 leaves/20 groups, 37 applicable; 24/37 offline verified (64.9%), 36/37 with source present (97.3%), and 0/37 live verified. No 99% claim; private reference parity is not calculable.
 - Remaining gaps: automatic supplier-cost/external-balance reconciliation, CanBoSo slot/upgrade workflows, registry-to-live-checkout and external terminal fencing, single aggregate Stars invoice, reseller live payment, and live service behavior. See `reports/v9/REMAINING_BLOCKERS.md`.
-- Next: commit/push `main`, fetch and compare remote SHA. No real tokens, purchases, payments, Docker Engine changes, or deployment.
+- Source commit `ba94f8e256e3d26defd8cac3658731fd0539a700` is pushed; after `git fetch origin`, `HEAD` and `origin/main` matched. The final documentation checkpoint is being committed/pushed. No real tokens, purchases, payments, Docker Engine changes, or deployment.
 - Limits retained: no live purchase/payment, bot creation, real credentials, production database edit, Docker Engine mutation, or deployment.
 
 ## V9 — active

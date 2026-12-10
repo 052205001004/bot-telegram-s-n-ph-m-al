@@ -157,7 +157,7 @@ def build():
                                      else "PARTIAL_OR_NOT_VERIFIED"),
                 "test_result": "Scoped offline/mock tests; see TEST_RESULTS.md" if f"V91-{group_number:02d}.{leaf_number:02d}" in OFFLINE_VERIFIED
                               else "see scoped status note",
-                "commit": "source checkpoint recorded after commit",
+                "commit": "ba94f8e256e3d26defd8cac3658731fd0539a700",
             })
     with OUT.open("w", encoding="utf-8", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=rows[0].keys(), delimiter="\t", lineterminator="\n")
