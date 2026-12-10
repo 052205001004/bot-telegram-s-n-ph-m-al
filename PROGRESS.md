@@ -2,7 +2,7 @@
 
 **Mốc:** 2026-12-10, source `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`, tài liệu đã push trong `8bc0b01ddfcd6e4c1f7f026553e12946416ade1e`; remote đã đối chiếu.
 
-- **Goal Mode:** exit predicate đạt; đang chốt trạng thái hoàn thành sau lần push cuối.
+- **Goal Mode:** hoàn tất sau khi exit predicate và lần push cuối đã được xác minh.
 - **Kiểm thử:** `.venv\Scripts\python.exe -m unittest -q` — 209 tests, `OK`; `py_compile`, `git diff --check`, Docker static module closure và `docker compose config --quiet` đạt.
 - **Mới nhất:** `820beb0` hoàn thiện phân trang/health/danh mục/giá Dashboard, thêm khóa pricing theo category, hỗ trợ ID danh mục 19 chữ số trong các handler, sửa nhãn refund chi tiết đơn và vá hai lỗi VI/EN từ review.
 - **Ngôn ngữ:** chọn VI/EN qua `/language`, lưu theo khách; các luồng customer phổ biến được dịch và test.

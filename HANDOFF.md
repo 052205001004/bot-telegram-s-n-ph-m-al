@@ -1,6 +1,6 @@
 # Bàn giao phiên BWD Auto Shop
 
-**Trạng thái:** source acceptance audit đã hoàn tất; `SOURCE_CODE_COMPLETE = TRUE`. Goal Mode được đóng sau khi commit chứa checkpoint này được push và SHA remote đối chiếu.
+**Trạng thái:** source acceptance audit đã hoàn tất; `SOURCE_CODE_COMPLETE = TRUE`. Goal Mode được đóng sau khi push checkpoint cuối và đối chiếu SHA remote.
 
 **Source đã push:** branch `main`, implementation commit `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`; docs/handoff checkpoint `8bc0b01ddfcd6e4c1f7f026553e12946416ade1e`. Remote `main` đã khớp docs checkpoint sau push.
 

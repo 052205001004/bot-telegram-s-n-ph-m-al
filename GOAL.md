@@ -45,7 +45,7 @@ Các chức năng cần credential hoặc kiểm thử live được phép đán
 
 ## Checkpoint — 2026-12-10
 
-- Goal Mode: đang chốt sau khi push và đối chiếu SHA cuối.
+- Goal Mode: hoàn tất sau khi push checkpoint cuối và đối chiếu SHA remote.
 - `SOURCE_CODE_COMPLETE = TRUE`: acceptance audit không còn implementation task độc lập khả thi trong phạm vi source-first.
 - Source đã push trên `main` tại `820beb0ba8e767c45f87f8d94b24f68e0ec4498d`; `origin/main` trùng SHA.
 - Tài liệu, Feature Matrix, evidence, spec, flow và handoff đã push tại checkpoint docs `8bc0b01ddfcd6e4c1f7f026553e12946416ade1e`; `origin/main` khớp sau push.
