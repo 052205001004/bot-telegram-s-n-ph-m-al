@@ -4,6 +4,8 @@ Date: 2026-12-11 (Asia/Bangkok)
 
 ## Current outcome
 
+Source checkpoint: `eec623cb378a17668a2163515e591d431b27897f` (`main`, pushed and fetch-verified against `origin/main`). The follow-up report commit will also be pushed and verified.
+
 Source work is complete for this checkpoint, but cloud staging acceptance is blocked. Current branch started at `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` with `main` equal to `origin/main`. Changes are ready for a source checkpoint after current regression; cloud staging acceptance remains blocked. Existing `work/` remains untouched.
 
 ## Delivered source changes
