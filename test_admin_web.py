@@ -471,6 +471,9 @@ class AdminTests(unittest.TestCase):
             self.assertIn("VND 700", html)
             self.assertIn("VND 900", html)
             self.assertIn("Unavailable", html)
+            self.assertIn("Phí thanh toán đã ghi nhận", html)
+            self.assertIn("Chi phí bảo hành đã ghi nhận", html)
+            self.assertIn("<td>VND 700</td><td>VND 900</td>", html)
 
     def test_owner_can_record_manual_supplier_balance_and_threshold(self):
         with tempfile.TemporaryDirectory() as folder:

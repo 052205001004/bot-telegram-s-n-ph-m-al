@@ -2,6 +2,7 @@
 
 ## V9.4 HitMeow reseller core
 
+- Per-order cost-detail continuation: `.venv\Scripts\python.exe -m unittest -q` — **367 tests passed in 122.013 s**; focused expense/order report tests passed **2/2**. Per-order rows now show recorded payment fees and warranty expenses by currency, and distinguish “Chưa ghi nhận” from confirmed zero costs. Changed modules compile, `git diff --check` passes, and `docker compose config --quiet` passes without starting the engine.
 - Financial expense continuation: full `.venv\Scripts\python.exe -m unittest -q` — **367 tests passed in 66.857 s**. Focused ledger migration/validation, Admin expense route and profit report tests passed **4/4** before the full run; the subsequent report-label regression and ledger/Admin focused checks passed **10/10**. The v2→v3 ledger migration preserves existing rows and append-only triggers; manual payment-fee and warranty-cost events remain evidence-bound and idempotent. Changed modules compile, `git diff --check` passes, and `docker compose config --quiet` passes without starting the engine.
 
 - Previous core full regression: `.venv\Scripts\python.exe -m unittest -q` — **354 tests passed in 133.671 s**.

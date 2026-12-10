@@ -1451,6 +1451,16 @@ def gross_contribution_section(db, tables):
     if "supplier_purchase_charges" in tables:
         costs = {row["order_id"]: (row["currency"], Decimal(row["amount"])) for row in db.execute(
             "SELECT order_id,currency,amount FROM supplier_purchase_charges")}
+    recorded_expenses = {}
+    if "financial_events" in tables:
+        for row in db.execute("SELECT order_id,event_type,currency,SUM(amount) AS amount "
+                              "FROM financial_events WHERE event_type IN ('PAYMENT_FEE','WARRANTY_EXPENSE') "
+                              "GROUP BY order_id,event_type,currency"):
+            recorded_expenses.setdefault((row["order_id"], row["event_type"]), []).append(
+                f"{row['currency']} {-row['amount']:,}")
+
+    def recorded_expense_text(order_id, event_type):
+        return " · ".join(recorded_expenses.get((order_id, event_type), ())) or "Chưa ghi nhận"
 
     def profit_rows(group_key):
         grouped = {}
@@ -1493,7 +1503,9 @@ def gross_contribution_section(db, tables):
         order_rows.append(("…" + sale["order_id"][-8:], sale["product"], sale["currency"],
                            f"{Decimal(sale['amount']):,}",
                            f"{cost[1]:,} {cost[0]}" if cost else "Unavailable",
-                           f"{Decimal(sale['amount'])-cost[1]:,}" if same_currency else "Unavailable"))
+                           f"{Decimal(sale['amount'])-cost[1]:,}" if same_currency else "Unavailable",
+                           recorded_expense_text(sale["order_id"], "PAYMENT_FEE"),
+                           recorded_expense_text(sale["order_id"], "WARRANTY_EXPENSE")))
     if "stars_invoices" in tables and "stars_refunds" in tables:
         refunds = db.execute("SELECT COUNT(*),COALESCE(SUM(i.amount),0) FROM stars_refunds r "
                              "JOIN stars_invoices i ON i.order_id=r.order_id WHERE r.state='REFUNDED'").fetchone()
@@ -1536,7 +1548,8 @@ def gross_contribution_section(db, tables):
                                    f"{value['cost']:,}", f"{value['gross']:,}" if value["orders"] == value["pairs"]
                                    else "Unavailable") for key, value in by_product], "Chưa có doanh thu.")
     order_table = report_table("Doanh thu, giá vốn và biên gộp từng đơn",
-                               ("Đơn BWD", "Sản phẩm", "Tiền tệ doanh thu", "Doanh thu", "Giá vốn API", "Biên gộp"),
+                               ("Đơn BWD", "Sản phẩm", "Tiền tệ doanh thu", "Doanh thu", "Giá vốn API", "Biên gộp",
+                                "Phí thanh toán đã ghi nhận", "Chi phí bảo hành đã ghi nhận"),
                                order_rows, "Chưa có doanh thu.")
     extras = report_table(
         "Khoản tài chính riêng, chưa quy đổi",
