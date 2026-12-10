@@ -46,7 +46,10 @@ class StarsSandbox:
                         answer = str(error)
             call("sendMessage", chat_id=owner, text=answer)
             return True
-        if args in (["/orders"], ["Đơn", "của", "tôi"]):
+        if args[0] == "/orders" or args == ["Đơn", "của", "tôi"]:
+            if args[0] == "/orders" and len(args) > 2:
+                raise ValueError("Dùng /orders <trang>.")
+            page = int(args[1]) if args[0] == "/orders" and len(args) == 2 else 1
             labels = {
                 "WAITING_PAYMENT": "Chờ thanh toán", "QUEUED": "Đã thanh toán",
                 "READY": "Chờ gửi", "SENDING": "Đang gửi", "SENT": "Đã gửi",
@@ -55,9 +58,10 @@ class StarsSandbox:
             }
             lines = [
                 f"{row['order_id']} · {row['amount']} XTR · {labels[row['state']]}"
-                for row in self.stars.history(owner)
+                for row in self.stars.history(owner, page)
             ]
-            call("sendMessage", chat_id=owner, text="\n".join(lines) or "Chưa có đơn Stars.")
+            call("sendMessage", chat_id=owner, text=("\n".join(lines) or "Không có đơn Stars ở trang này.") +
+                 f"\nTrang {page} · /orders {page + 1}")
             return True
         if args[0] == "Đơn":
             return False

@@ -126,11 +126,13 @@ class Shop:
         self.confirm_mock(owner, order)
         return self.fulfill_mock(order)
 
-    def orders(self, owner):
+    def orders(self, owner, page=1):
+        if not 1 <= page <= 1000000:
+            raise ValueError("Trang lịch sử không hợp lệ.")
         with closing(self.connect()) as db:
             return db.execute(
-                "SELECT id, total, delivery FROM orders WHERE owner=? ORDER BY rowid DESC LIMIT 10",
-                (owner,)
+                "SELECT id, total, delivery FROM orders WHERE owner=? ORDER BY rowid DESC LIMIT 10 OFFSET ?",
+                (owner, (page - 1) * 10)
             ).fetchall()
 
 
@@ -354,12 +356,16 @@ def mock_reply(shop, owner, args, mode):
             answer = f"Đơn thử {total:,} đ\nXác nhận giả lập bằng /pay {order}"
         case ["/pay", order]:
             answer = shop.pay_mock(owner, order)
-        case ["/orders"] | ["Đơn", "của", "tôi"]:
+        case ["/orders", *_] | ["Đơn", "của", "tôi"]:
+            if args[0] == "/orders" and len(args) > 2:
+                raise ValueError("Dùng /orders <trang>.")
+            page = int(args[1]) if args[0] == "/orders" and len(args) == 2 else 1
             answer = "\n".join(
                 f'{o["id"]} · {o["total"]:,} đ · ' +
                 ("Đã giao thử" if o["delivery"] else "Chờ xác nhận")
-                for o in shop.orders(owner)
-            ) or "Bạn chưa có đơn hàng."
+                for o in shop.orders(owner, page)
+            ) or "Không có đơn hàng ở trang này."
+            answer += f"\nTrang {page} · /orders {page + 1}"
         case _:
             answer = ("BWD Auto Shop · Chế độ chỉ xem" if mode == "LIVE_READ_ONLY" else "BWD Auto Shop · Cửa hàng thử nghiệm") + "\nChọn Danh mục để bắt đầu."
     return answer

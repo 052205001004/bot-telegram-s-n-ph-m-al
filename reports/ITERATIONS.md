@@ -30,3 +30,4 @@
 - 2026-12-10 (Asia/Bangkok). Đưa schema cũ vào versioned migration. Kiểm thử nâng cấp và bảo toàn inbox. 56/56 bài đạt. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Thêm quản lý sản phẩm mock bằng dashboard, kiểm thử HTTP, trigger nhập kho và giữ giá đơn cũ. 57/57 đạt. SOURCE_CODE_COMPLETE = FALSE.
 - 2026-12-10 (Asia/Bangkok). Thu bằng chứng Telegram Web TG-01 đến TG-04. Không có giao dịch. Tiếp theo: ví, hỗ trợ và bảo hành cùng phần UI nhóm theo thương hiệu. SOURCE_CODE_COMPLETE = FALSE.
+- 2026-12-10 (Asia/Bangkok). Quan sát thêm TG-05 đến TG-10, phân trang lịch sử và bổ sung số đơn trong hồ sơ BWD. 58/58 bài đạt. SOURCE_CODE_COMPLETE = FALSE.

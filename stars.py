@@ -167,14 +167,16 @@ class Stars:
             db.execute("UPDATE stars_jobs SET state='SENT', body=NULL WHERE order_id=?", (job["order_id"],))
         return True
 
-    def history(self, owner):
+    def history(self, owner, page=1):
+        if not 1 <= page <= 1000000:
+            raise ValueError("Trang lịch sử không hợp lệ.")
         with closing(self.shop.connect()) as db:
             return db.execute(
                 "SELECT i.order_id, i.amount, COALESCE('REFUND_' || r.state, j.state, 'WAITING_PAYMENT') AS state "
                 "FROM stars_invoices i JOIN orders o ON o.id=i.order_id "
                 "LEFT JOIN stars_jobs j ON j.order_id=i.order_id "
                 "LEFT JOIN stars_refunds r ON r.order_id=i.order_id "
-                "WHERE o.owner=? ORDER BY i.rowid DESC LIMIT 10", (owner,),
+                "WHERE o.owner=? ORDER BY i.rowid DESC LIMIT 10 OFFSET ?", (owner, (page - 1) * 10),
             ).fetchall()
 
     def review_delivery(self, order, action, evidence):

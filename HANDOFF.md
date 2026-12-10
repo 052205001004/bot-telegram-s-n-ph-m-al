@@ -89,3 +89,5 @@
 - Dashboard local tạo/cập nhật sản phẩm mock có xác thực, CSRF và nhật ký. Tăng kho dùng trigger thông báo hiện có. Ở chế độ live không cho sửa dữ liệu nhà cung cấp qua form này.
 
 - Đã khảo sát trực tiếp Telegram Web: /start, menu Mua hàng, danh mục và chi tiết trước nhập số lượng. Chưa khảo sát xác nhận thanh toán, ví, lịch sử, bảo hành và đổi ngôn ngữ.
+
+- Đã quan sát thêm các màn khách qua Telegram Web. BWD đã bổ sung phân trang lịch sử 10 đơn và số đơn trong hồ sơ. Chưa xuất Excel, chưa triển khai lựa chọn ngôn ngữ và chưa xác minh bước sau khi nhập số lượng.

@@ -8,3 +8,5 @@
 | Thông báo nhập hàng | Tin bot trong chat | Nội dung tồn và giá, nút Mua ngay |
 
 Chi tiết điều hướng và giới hạn theo từng sản phẩm vẫn cần kiểm tra. BWD dùng tên, lời thoại và bố cục riêng.
+
+Đợt khảo sát tiếp theo xác minh màn lịch sử có chọn đơn và hướng dẫn Excel, hỗ trợ có đầu mối liên hệ, bảo hành có lối vào lịch sử, ví có số dư/nạp và màn đổi ngôn ngữ có Việt/Anh. Chi tiết được ghi ở EVIDENCE.md.

@@ -76,7 +76,11 @@ def customer_reply(care, owner, args):
             return ("API đại lý BWD · Liên hệ qua /support để yêu cầu cấp khóa.\n"
                     "Hợp đồng API: https://github.com/052205001004/bot-telegram-s-n-ph-m-al/blob/main/docs/reseller-openapi.yaml")
         case ["/account"] | ["Tài", "khoản"]:
-            return f"Tài khoản BWD #{owner}\nNgày đăng ký (UTC): {care.register(owner)}"
+            joined = care.register(owner)
+            with closing(care.shop.connect()) as db:
+                count = db.execute("SELECT COUNT(*) FROM orders WHERE owner=?", (owner,)).fetchone()[0]
+            return (f"Tài khoản BWD #{owner}\nNgày đăng ký (UTC): {joined}\n"
+                    f"Số đơn đã tạo: {count}\nXem /orders hoặc /wallet.")
         case ["Hỗ", "trợ"] | ["/support"]:
             return "Gửi yêu cầu bằng /support <mô tả>. Xem trạng thái bằng /tickets."
         case ["/support", *words]:

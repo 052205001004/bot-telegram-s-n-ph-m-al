@@ -51,3 +51,11 @@ class ShopTests(unittest.TestCase):
         self.assertEqual(worker.fulfill_mock(order), first)
         self.assertIsNone(worker.fulfill_mock())
         self.assertEqual(worker.catalog()[0]["stock"], 18)
+
+    def test_order_history_paginates_by_owner(self):
+        orders = [self.shop.checkout(10, 1, 1)[0] for _ in range(12)]
+        self.shop.checkout(20, 1, 1)
+        self.assertEqual([row["id"] for row in self.shop.orders(10, 1)], orders[:1:-1])
+        self.assertEqual([row["id"] for row in self.shop.orders(10, 2)], orders[1::-1])
+        with self.assertRaises(ValueError):
+            self.shop.orders(10, 0)
