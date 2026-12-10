@@ -6,7 +6,7 @@
 - The initial cloud profile check found no Supabase organization or Vercel project. Cloudflare account was accessible, but no app was deployed. Vercel Hobby is not suitable for commercial use.
 - The supplier credential pasted into chat is not used; rotate before any live read. Bot token, owner ID, cloud migration and live staging remain owner/configuration blockers.
 - Final full regression passed **406/406 in 261.413 s**; compileall, Compose config and diff checks pass. A temporary SQLite mock benchmark at 10/50/100 concurrent writes had zero errors but p95 grew to 2,135 ms at concurrency 100.
-- Source commit `16495b05e2359e2bcd9f879e6403d0ae3ea5baca` is pushed and matches fetched `origin/main`; this final documentation checkpoint follows.
+- Source commit `16495b05e2359e2bcd9f879e6403d0ae3ea5baca` and docs commit `1ea768ebe9cabbed7f32b540f62e2a77e48c36ca` are pushed and fetch-verified; this records the final report checkpoint.
 
 ## V9.1 continuation — 2026-12-10 (active)
 

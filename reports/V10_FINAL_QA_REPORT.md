@@ -2,7 +2,7 @@
 
 Date: 2026-12-11 (Asia/Bangkok). Base source: `e223bbb73ca72081aa9f0aefc33367e040a7425d` on `main`.
 
-Shipped source checkpoint: `16495b05e2359e2bcd9f879e6403d0ae3ea5baca`; pushed to `origin/main` and fetch-verified equal.
+Shipped source checkpoint: `16495b05e2359e2bcd9f879e6403d0ae3ea5baca`; final report checkpoint `1ea768ebe9cabbed7f32b540f62e2a77e48c36ca`. Both were pushed to `origin/main` and fetch-verified equal at their respective checkpoints.
 
 ## Current status
 

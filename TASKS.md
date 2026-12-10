@@ -9,7 +9,7 @@
 - [x] Finish full regression (406/406), static checks, local performance evidence, reports.
 - [x] Full regression 406/406 in 261.413 s; compileall, Compose config and diff check passed.
 - [x] Commit source changes and verify fetched `origin/main` SHA (`16495b05e2359e2bcd9f879e6403d0ae3ea5baca`).
-- [ ] Push final documentation checkpoint and verify its SHA.
+- [x] Push documentation checkpoint `1ea768ebe9cabbed7f32b540f62e2a77e48c36ca`; fetch verified `HEAD == origin/main`.
 - [ ] Rotate exposed HitMeow API key before authenticated read-only supplier verification.
 - [ ] Cloud staging awaits compatible webhook/database/queue boundary and owner terms/billing decision.
 - [ ] Bot activation, Telegram test token, verified owner ID and customer-authored Terms/privacy remain pending.
