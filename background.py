@@ -28,9 +28,9 @@ def background(commerce, call, *, refresh=False, notify=None):
     if commerce is not None:
         threads.append(Thread(target=loop, args=(stop, lambda: commerce.work(call), 1),
                               name="bwd-fulfillment", daemon=True))
-        if refresh:
-            threads.append(Thread(target=loop, args=(stop, commerce.refresh, 10),
-                                  name="bwd-catalog", daemon=True))
+    if refresh:
+        threads.append(Thread(target=loop, args=(stop, refresh, 10),
+                              name="bwd-catalog", daemon=True))
     if notify is not None:
         threads.append(Thread(target=loop, args=(stop, lambda: notify(call), 2),
                               name="bwd-restock", daemon=True))

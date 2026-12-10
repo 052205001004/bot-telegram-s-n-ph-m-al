@@ -174,6 +174,10 @@ def main():
     admin = TelegramAdmin(shop, admin_ids, mock=mode == "MOCK")
     live_catalog = CatalogSnapshot(shop) if mode == "LIVE_READ_ONLY" or live_sales else None
     restock = Restock(shop) if mode == "MOCK" else None
+    if live_catalog is not None:
+        from supplier_restock import SupplierRestock
+
+        restock = SupplierRestock(shop, checkout=live_sales)
     sandbox = None
     if testing_stars:
         from stars_sandbox import StarsSandbox
@@ -226,8 +230,15 @@ def main():
 
     offset = 0
     allowed = ["message", "pre_checkout_query"] if sandbox else ["message"]
-    notify = restock.deliver_one if restock and os.getenv("MOCK_RESTOCK_PUSH") == "1" else None
-    with background(sandbox, call, refresh=live_sales, notify=notify):
+    push_setting = "LIVE_RESTOCK_PUSH" if live_catalog is not None else "MOCK_RESTOCK_PUSH"
+    notify = restock.deliver_one if restock and os.getenv(push_setting) == "1" else None
+    def refresh_catalog():
+        from time import time
+
+        started = time()
+        live_catalog.store(fetch_products(supplier_key), started)
+
+    with background(sandbox, call, refresh=refresh_catalog if live_catalog else None, notify=notify):
         while True:
             for update in call("getUpdates", offset=offset, timeout=2 if sandbox else 25,
                                allowed_updates=allowed):
@@ -263,8 +274,7 @@ def main():
                     ):
                         page = int(args[1]) if args[0] == "/catalog" and len(args) == 2 else 1
                         query = " ".join(args[1:]) if args[0] == "/search" else ""
-                        fetch_catalog = None if live_sales else lambda: fetch_products(supplier_key)
-                        answer = live_catalog.show(fetch_catalog, price, page, query, checkout=live_sales)
+                        answer = live_catalog.show(None, price, page, query, checkout=live_sales)
                     else:
                         if args == ["/start"]:
                             care.register(owner)

@@ -43,49 +43,49 @@ END;
 
 
 class Restock:
+    def sql(self, statement):
+        return statement
+
     def __init__(self, shop: Shop):
         self.shop = shop
         with closing(shop.connect()) as db:
-            db.executescript(RESTOCK_SCHEMA)
-        migrate(shop.path, "restock_delivery", ((
+            db.executescript(self.sql(RESTOCK_SCHEMA))
+        migrate(shop.path, self.sql("restock_delivery"), (tuple(self.sql(stmt) for stmt in (
             """ALTER TABLE restock_inbox ADD COLUMN send_state TEXT NOT NULL DEFAULT 'PENDING'
                CHECK(send_state IN ('PENDING','SENDING','SENT','NEEDS_REVIEW','CANCELED'))""",
             "CREATE INDEX restock_pending ON restock_inbox(send_state, event, owner)",
-        ),))
+        )),))
 
     def subscribe(self, owner: int, product: int) -> None:
         with closing(self.shop.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT 1 FROM products WHERE id=?", (product,)).fetchone() is None:
+            db.execute(self.sql("BEGIN IMMEDIATE"))
+            if db.execute(self.sql("SELECT 1 FROM products WHERE id=?"), (product,)).fetchone() is None:
                 raise ValueError("Không tìm thấy sản phẩm.")
-            db.execute(
-                "INSERT OR IGNORE INTO restock_subscriptions VALUES (?, ?)", (owner, product)
+            db.execute(self.sql("INSERT OR IGNORE INTO restock_subscriptions VALUES (?, ?)"), (owner, product)
             )
 
     def unsubscribe(self, owner: int, product: int) -> None:
         with closing(self.shop.connect()) as db, db:
-            db.execute(
-                "DELETE FROM restock_subscriptions WHERE owner=? AND product=?", (owner, product)
+            db.execute(self.sql("DELETE FROM restock_subscriptions WHERE owner=? AND product=?"), (owner, product)
             )
 
-            db.execute(
-                "UPDATE restock_inbox SET send_state='CANCELED' WHERE owner=? "
-                "AND send_state='PENDING' AND event IN (SELECT id FROM restock_events WHERE product=?)",
+            db.execute(self.sql("UPDATE restock_inbox SET send_state='CANCELED' WHERE owner=? "
+                "AND send_state='PENDING' AND event IN (SELECT id FROM restock_events WHERE product=?)"),
                 (owner, product),
             )
 
     def deliver_one(self, send):
         with closing(self.shop.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            job = db.execute("""
+            db.execute(self.sql("BEGIN IMMEDIATE"))
+            job = db.execute(self.sql("""
                 SELECT e.*, i.owner FROM restock_inbox i JOIN restock_events e ON e.id=i.event
                 JOIN restock_subscriptions s ON s.owner=i.owner AND s.product=e.product
                 WHERE i.send_state='PENDING' AND i.read_at IS NULL
                 ORDER BY i.event, i.owner LIMIT 1
-            """).fetchone()
+            """)).fetchone()
             if job is None:
                 return False
-            db.execute("UPDATE restock_inbox SET send_state='SENDING' WHERE owner=? AND event=?",
+            db.execute(self.sql("UPDATE restock_inbox SET send_state='SENDING' WHERE owner=? AND event=?"),
                        (job["owner"], job["id"]))
         try:
             send("sendMessage", chat_id=job["owner"], text=self.format_event(job))
@@ -94,7 +94,7 @@ class Restock:
         else:
             result = "SENT"
         with closing(self.shop.connect()) as db, db:
-            db.execute("UPDATE restock_inbox SET send_state=? WHERE owner=? AND event=?",
+            db.execute(self.sql("UPDATE restock_inbox SET send_state=? WHERE owner=? AND event=?"),
                        (result, job["owner"], job["id"]))
         return result == "SENT"
 
@@ -108,16 +108,14 @@ class Restock:
 
     def unread(self, owner: int):
         with closing(self.shop.connect()) as db:
-            return db.execute(
-                "SELECT e.* FROM restock_inbox i JOIN restock_events e ON e.id=i.event "
-                "WHERE i.owner=? AND i.read_at IS NULL ORDER BY i.event LIMIT 10", (owner,)
+            return db.execute(self.sql("SELECT e.* FROM restock_inbox i JOIN restock_events e ON e.id=i.event "
+                "WHERE i.owner=? AND i.read_at IS NULL ORDER BY i.event LIMIT 10"), (owner,)
             ).fetchall()
 
     def acknowledge(self, owner: int, event: int) -> bool:
         with closing(self.shop.connect()) as db, db:
-            return db.execute(
-                "UPDATE restock_inbox SET read_at=COALESCE(read_at,CURRENT_TIMESTAMP) "
-                "WHERE owner=? AND event=?", (owner, event)
+            return db.execute(self.sql("UPDATE restock_inbox SET read_at=COALESCE(read_at,CURRENT_TIMESTAMP) "
+                "WHERE owner=? AND event=?"), (owner, event)
             ).rowcount == 1
 
 

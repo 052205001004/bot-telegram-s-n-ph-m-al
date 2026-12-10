@@ -2,7 +2,7 @@ FROM python:3.11-slim
 WORKDIR /app
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt
-COPY shop.py care.py supplier.py schema.py worker.py restock.py stars.py fulfillment.py purchase.py stars_sandbox.py refunds.py catalog_snapshot.py live_commerce.py supplier_checkout.py background.py telegram_admin.py pricing.py ./
+COPY shop.py care.py supplier.py schema.py worker.py restock.py stars.py fulfillment.py purchase.py stars_sandbox.py refunds.py catalog_snapshot.py live_commerce.py supplier_checkout.py background.py telegram_admin.py pricing.py supplier_restock.py ./
 ENV PYTHONUNBUFFERED=1 SHOP_DB=/data/shop.sqlite
 VOLUME ["/data"]
 CMD ["python", "shop.py"]

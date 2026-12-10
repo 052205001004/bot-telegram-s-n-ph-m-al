@@ -37,3 +37,5 @@ Quy tắc giá CanBoSo: admin dùng `/admin_markup shop * 1300`, `/admin_markup 
 Dashboard local có biểu mẫu Quy tắc giá dùng cùng dữ liệu với bot. Với sản phẩm thử nghiệm ID 1, chọn SKU và nhập `mock:1`. Quy tắc áp dụng cho đơn mới, giá đã lưu ở đơn cũ vẫn giữ nguyên.
 
 Thông báo gửi chủ động cho hàng mock mặc định tắt. Khi dùng bot thử nghiệm riêng, `MOCK_RESTOCK_PUSH=1` cho phép worker gửi thông báo đến khách đã đăng ký qua /subscribe. Nếu hủy đăng ký trước khi worker lấy thông báo, lượt gửi bị hủy. Timeout chuyển sang đối soát và không tự gửi lại.
+
+Danh mục CanBoSo có ID sản phẩm để dùng với /subscribe. Inbox nhập hàng dùng được trong chế độ đọc và mua. Đặt `LIVE_RESTOCK_PUSH=1` nếu muốn gửi thông báo tới người đã đăng ký; mặc định chỉ hiện trong inbox.

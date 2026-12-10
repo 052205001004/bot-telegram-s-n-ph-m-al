@@ -70,7 +70,7 @@ class CatalogSnapshot:
                     raise
                 stale = True
             _, items = self.read()
-        products = [(f"{row['id']}. {row['name']}" if checkout else row["name"],
+        products = [(f"{row['id']}. {row['name']}" ,
                      self.pricing.resolve(row["cost"], row["sku"], row["kind"]), row["stock"])
                     for row in items]
         result = render_catalog(products, lambda retail: retail, page, query)

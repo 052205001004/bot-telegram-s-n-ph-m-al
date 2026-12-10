@@ -80,3 +80,22 @@ class RestockTests(unittest.TestCase):
         with closing(self.shop.connect()) as db:
             self.assertEqual(db.execute("SELECT send_state FROM restock_inbox").fetchone()[0],
                              "NEEDS_REVIEW")
+
+    def test_supplier_snapshot_generates_separate_opt_in_events(self):
+        from unittest.mock import Mock
+        from catalog_snapshot import CatalogSnapshot
+        from supplier import SupplierProduct
+        from supplier_restock import SupplierRestock
+
+        snapshot = CatalogSnapshot(self.shop)
+        feed = SupplierRestock(self.shop)
+        snapshot.store([SupplierProduct("sku", "Fixture", 159000, 0, "account")], 1)
+        feed.subscribe(12, 1)
+        snapshot.store([SupplierProduct("sku", "Fixture", 159000, 2, "account")], 2)
+        snapshot.store([SupplierProduct("sku", "Fixture", 159000, 2, "account")], 3)
+        self.assertEqual(len(feed.unread(12)), 1)
+        self.assertEqual(self.restock.unread(12), [])
+        send = Mock()
+        self.assertTrue(feed.deliver_one(send))
+        self.assertIn("/catalog", send.call_args.kwargs["text"])
+        self.assertFalse(feed.deliver_one(send))

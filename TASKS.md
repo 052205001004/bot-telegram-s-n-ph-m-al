@@ -69,3 +69,5 @@
 - Web admin có xem/lưu quy tắc giá, bảo vệ bằng đăng nhập và CSRF. Shop mock và API đại lý áp dụng giá mới cho đơn mới.
 
 - Worker gửi thông báo nhập kho mock theo opt-in, mặc định tắt, có dedupe khi restart và trạng thái NEEDS_REVIEW. Đã kiểm thử transport giả lập. Chưa có thông báo nền cho danh mục CanBoSo live.
+
+- Thông báo CanBoSo tạo từ snapshot tăng tồn, tách khỏi inbox mock. LIVE_RESTOCK_PUSH mặc định tắt. Đã kiểm thử giả lập, chưa gửi qua Telegram thật.

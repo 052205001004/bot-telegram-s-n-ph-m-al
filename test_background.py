@@ -16,7 +16,7 @@ class BackgroundTests(unittest.TestCase):
         commerce = Mock()
         commerce.work.side_effect = work
         commerce.refresh.side_effect = refreshed.set
-        with background(commerce, Mock(), refresh=True):
+        with background(commerce, Mock(), refresh=commerce.refresh):
             try:
                 self.assertTrue(delivering.wait(2))
                 self.assertTrue(refreshed.wait(2))
