@@ -8,7 +8,7 @@
 - [x] Confirm SePay skill already installed; read-only dashboard check showed OCB API connected and owner VA active, with no received balance event and no OCB webhook configured.
 - [x] Add isolated, disabled-by-default OCB HMAC/intents/event-store primitives and safe empty `.env.example` placeholders; retain Telegram Stars separation and live lock.
 - [x] Focused mock suite: `test_sepay_payments` **13/13** passed, including duplicate/concurrent delivery, strict bank/account/VA/amount/time checks and database-failure retry.
-- [x] Full regression **419/419 in 249.237 s**, `compileall`, `git diff --check`, and `docker compose config --quiet` pass; complete review and source/docs push checkpoint remain.
+- [x] Full regression **419/419 in 249.237 s**, `compileall`, `git diff --check`, and `docker compose config --quiet` pass; source commit `488d2aee6c0e55af3a341ba85f42b3b1707c4ded` is pushed and fetch-verified against `origin/main`.
 - [ ] QR rendering, public webhook, SePay Test Mode, separate external storefront/order and supplier fulfillment integration, payment review dashboard, cloud staging, live payments and production readiness remain gated; see [SePay OCB report](reports/SEPAY_INTEGRATION_REPORT.md).
 
 - [x] Inspect latest `main`/`origin/main` and preserve `work/`.

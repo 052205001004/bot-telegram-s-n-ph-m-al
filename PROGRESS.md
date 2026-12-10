@@ -6,7 +6,7 @@
 
 - OCB account/API connection and active owner VA were visible in SePay dashboard; no incoming balance event and no OCB webhook. Read-only inspection only.
 - Added isolated mock/sandbox HMAC payment primitives, strict OCB/account/VA/amount/reference/time matching, encrypted payload persistence, and retry-safe DB transaction behavior. Telegram Stars remains separate; no QR, public endpoint, storefront integration, or supplier/delivery wiring exists yet.
-- Focused tests **13/13**, full regression **419/419 in 249.237 s**, compileall, diff check and Compose config pass. The isolated source review is complete; GitHub checkpoint remains. Gate-by-gate evidence is in `reports/SEPAY_INTEGRATION_REPORT.md`.
+- Focused tests **13/13**, full regression **419/419 in 249.237 s**, compileall, diff check and Compose config pass. Source commit `488d2aee6c0e55af3a341ba85f42b3b1707c4ded` is pushed and fetch-verified; the documentation checkpoint records this SHA. Gate-by-gate evidence is in `reports/SEPAY_INTEGRATION_REPORT.md`.
 
 - Brand/logo integration and authenticated Dashboard asset route are under verification; internal schema, IDs, existing source and `work/` are preserved.
 - The initial cloud profile check found no Supabase organization or Vercel project. Cloudflare account was accessible, but no app was deployed. Vercel Hobby is not suitable for commercial use.

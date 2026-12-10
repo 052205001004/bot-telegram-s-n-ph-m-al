@@ -1,7 +1,7 @@
 # SePay OCB integration — V10 continuation
 
 Updated: 2026-12-11 (Asia/Bangkok)
-Source base: `0dd17b011b5ee40f38cb689df8af4c9d5e946ba3` (`main`, equal to `origin/main` at start of this slice).
+Source base: `0dd17b011b5ee40f38cb689df8af4c9d5e946ba3` (`main`, equal to `origin/main` at start of this slice). Source checkpoint: `488d2aee6c0e55af3a341ba85f42b3b1707c4ded` (pushed and fetch-verified against `origin/main`).
 
 This report records the OCB-specific continuation. The OCB account and VA replace the earlier VPBank payment configuration request. Telegram digital goods remain on Telegram Stars; a SePay channel is allowed only for a separate non-Telegram storefront. No bank details, QR data, transaction payloads, tokens, or account holder data are committed here.
 

@@ -6,7 +6,7 @@
 
 - The user redirected the earlier VPBank addendum to OCB. Read-only SePay dashboard inspection showed the owner's OCB API connection and VA active; no balance event had arrived and no OCB webhook was present. No dashboard setting was changed.
 - `sepay_payments.py` now contains isolated, fail-closed mock/sandbox payment intents and HMAC verification, but is not wired to HTTP, QR, Telegram orders, Stars, supplier purchase, delivery, or admin review. `SEPAY_ENABLED=0` and placeholder-only values are in `.env.example`.
-- Focused tests **13/13** and full regression **419/419 in 249.237 s** passed; `compileall`, diff check and Compose config pass. Source review found no remaining blocking issue in this isolated slice. Do not describe this as sandbox/live verified.
+- Focused tests **13/13** and full regression **419/419 in 249.237 s** passed; `compileall`, diff check and Compose config pass. Source commit `488d2aee6c0e55af3a341ba85f42b3b1707c4ded` was pushed and fetch-verified. Source review found no remaining blocking issue in this isolated slice. Do not describe this as sandbox/live verified.
 - Report: `reports/SEPAY_INTEGRATION_REPORT.md`. No transfer, real purchase/refund, webhook creation, resource creation, paid service, or deployment occurred.
 
 - Started from `e223bbb73ca72081aa9f0aefc33367e040a7425d`; `origin/main` matched at kickoff. Preserve the pre-existing untracked `work/` directory.
