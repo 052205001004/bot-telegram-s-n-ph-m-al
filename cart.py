@@ -11,6 +11,7 @@ class ProductView:
     name: str
     price: int
     stock: int | None
+    checkout: bool = True
 
 
 class Cart:
@@ -75,8 +76,17 @@ class Cart:
                 stock = item.stock if item.stock is not None else tr(locale, "chưa rõ", "unknown")
                 details = tr(locale, f"Giá tham khảo {item.price:,} đ · Tồn {stock}",
                              f"Estimated price {item.price:,} VND · Stock {stock}")
-                add = tr(locale, "Thêm vào giỏ", "Add to cart")
-                return f"#{ident} · {item.name[:160]}\n{details}\n{add}: /cart_set {ident} 1"
+                if not checkout:
+                    action = tr(locale, "Danh mục chỉ xem.", "This catalog is read-only.")
+                elif not item.checkout:
+                    action = tr(locale, "Sản phẩm chưa hỗ trợ mua tự động.",
+                                "This product does not support automatic purchase.")
+                elif item.stock is None or item.stock < 1:
+                    action = tr(locale, "Sản phẩm hiện hết hàng.", "This product is currently out of stock.")
+                else:
+                    add = tr(locale, "Thêm vào giỏ", "Add to cart")
+                    action = f"{add}: /cart_set {ident} 1"
+                return f"#{ident} · {item.name[:160]}\n{details}\n{action}"
             case ["/cart_set", product, quantity]:
                 self.set(owner, int(product), int(quantity))
                 return tr(locale, "Đã cập nhật giỏ hàng. Xem bằng /cart.", "Cart updated. View it with /cart.")

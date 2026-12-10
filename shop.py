@@ -157,6 +157,7 @@ def main():
     from catalog_ui import catalog_request, category_help
     from supplier import render_catalog
     from bot_locale import command_args, customer_error, customer_invoice, language_reply, main_keyboard
+    from telegram_ui import TelegramUI, catalog_keyboard, product_screen
 
     mode = os.getenv("SHOP_MODE", "MOCK")
     if mode not in ("MOCK", "LIVE_READ_ONLY", "STARS_TEST", "LIVE_PURCHASE"):
@@ -238,7 +239,8 @@ def main():
             headers={"Content-Type": content_type}
         )
         try:
-            with urlopen(request, timeout=5 if method == "answerPreCheckoutQuery" else 40) as response:
+            timeout = 5 if method in ("answerPreCheckoutQuery", "answerCallbackQuery") else 40
+            with urlopen(request, timeout=timeout) as response:
                 data = json.load(response)
         except OSError:
             raise OSError("Không thể gọi Telegram Bot API.") from None
@@ -253,7 +255,7 @@ def main():
                 if row["id"] == product_id:
                     return ProductView(
                         row["name"], shop.pricing.resolve(row["cost"], row["sku"], row["kind"]),
-                        row["stock"],
+                        row["stock"], row["kind"] == "account",
                     )
         else:
             for row in shop.catalog():
@@ -262,14 +264,14 @@ def main():
         return None
 
     cart = Cart(shop, "canboso" if live_catalog else mode, product_view)
+    telegram_ui = TelegramUI(shop, cart)
     if sandbox:
         migrate(shop.path, "telegram_updates", ((
             "CREATE TABLE IF NOT EXISTS rejected_test_updates (id INTEGER PRIMARY KEY)",
         ),))
     offset = 0
     allowed = ["message", "pre_checkout_query"] if sandbox else ["message"]
-    if restock is not None:
-        allowed.append("callback_query")
+    allowed.append("callback_query")
     push_setting = "LIVE_RESTOCK_PUSH" if live_catalog is not None else "MOCK_RESTOCK_PUSH"
     notify = restock.deliver_one if restock and os.getenv(push_setting) == "1" else None
     def refresh_catalog():
@@ -285,7 +287,11 @@ def main():
                 offset = update["update_id"] + 1
                 callback = update.get("callback_query")
                 if callback is not None:
-                    handle_restock_callback(callback, restock, shop, sandbox, mode, call)
+                    data = callback.get("data", "")
+                    if isinstance(data, str) and data.startswith("restock_buy:"):
+                        handle_restock_callback(callback, restock, shop, sandbox, mode, call)
+                    else:
+                        telegram_ui.handle_callback(callback, sandbox, mode, call)
                     continue
                 if sandbox:
                     try:
@@ -309,6 +315,7 @@ def main():
                     continue
                 locale = shop.languages.get(owner)
                 has_notifications = restock is not None
+                reply_markup = main_keyboard(locale, notifications=has_notifications)
                 selection = language_reply(shop.languages, owner, args, locale,
                                            notifications=has_notifications)
                 if selection is not None:
@@ -320,6 +327,19 @@ def main():
                         document = export_orders(shop, owner, mode, locale)
                         call("sendDocument", chat_id=owner, document=document)
                         continue
+                    elif args and args[0] == "/product":
+                        answer = cart.reply(owner, args, checkout=mode != "LIVE_READ_ONLY", locale=locale)
+                        if len(args) == 2:
+                            try:
+                                product = int(args[1])
+                                _, product_markup = product_screen(
+                                    cart, owner, product, checkout=mode != "LIVE_READ_ONLY",
+                                    mode=mode, locale=locale,
+                                )
+                                if product_markup:
+                                    reply_markup = product_markup
+                            except ValueError:
+                                pass
                     elif args[0] == "/order":
                         if len(args) == 2:
                             answer = order_detail(shop, owner, args[1], mode, locale)
@@ -348,11 +368,12 @@ def main():
                         if live_catalog is not None:
                             answer = live_catalog.show(None, price, page, query,
                                                        checkout=live_sales, kind=kind, locale=locale)
+                            catalog_rows = [row for row in live_catalog.read()[1]
+                                            if kind is None or row["kind"] == kind]
                         else:
-                            products = [
-                                (f"{row['id']}. {row['name']}", shop.mock_price(row), row["stock"])
-                                for row in shop.catalog() if kind in (None, "account")
-                            ]
+                            catalog_rows = [row for row in shop.catalog() if kind in (None, "account")]
+                            products = [(f"{row['id']}. {row['name']}", shop.mock_price(row), row["stock"])
+                                        for row in catalog_rows]
                             answer = render_catalog(
                                 products, lambda value: value, page, query, locale=locale, action=tr(
                                     locale, "Xem /product <mã> hoặc đặt /buy <mã> <số lượng>.",
@@ -360,6 +381,7 @@ def main():
                                 ),
                             )
                         answer += tr(locale, "\nXem nhóm bằng /categories.", "\nBrowse categories with /categories.")
+                        reply_markup = catalog_keyboard(catalog_rows, page, query, locale=locale) or reply_markup
                     else:
                         if args == ["/start"]:
                             care.register(owner)
@@ -376,7 +398,7 @@ def main():
                     answer = str(error) if args[0] in admin.commands else customer_error(error, locale)
                 call(
                     "sendMessage", chat_id=owner, text=answer,
-                    reply_markup=main_keyboard(locale, notifications=has_notifications),
+                    reply_markup=reply_markup,
                 )
 
 

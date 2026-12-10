@@ -13,6 +13,8 @@ class CartTests(unittest.TestCase):
             view = lambda ident: ProductView("Fixture", 180000, 3) if ident == 1 else None
             cart = Cart(shop, "MOCK", view)
             self.assertIn("180,000", cart.reply(7, ["/product", "1"]))
+            self.assertIn("read-only", cart.reply(7, ["/product", "1"], checkout=False, locale="en"))
+            self.assertNotIn("Add to cart", cart.reply(7, ["/product", "1"], checkout=False, locale="en"))
             with self.assertRaises(ValueError):
                 cart.set(7, 1, 4)
             cart.set(7, 1, 2)

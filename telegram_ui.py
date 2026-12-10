@@ -1,0 +1,229 @@
+"""Inline catalog, product, and checkout buttons for private Telegram chats."""
+from contextlib import closing
+
+from bot_locale import customer_error, customer_invoice, tr
+from schema import migrate
+from supplier import CatalogError
+
+
+def catalog_keyboard(products, page, query="", *, locale="vi"):
+    """Build product buttons for the same eight matching rows shown as text."""
+    filtered = [row for row in products if query.casefold() in row["name"].casefold()]
+    pages = max(1, (len(filtered) + 7) // 8)
+    if type(page) is not int or not 1 <= page <= pages:
+        return None
+    rows = filtered[(page - 1) * 8:page * 8]
+    if not rows:
+        return None
+    return {
+        "inline_keyboard": [[{
+            "text": f"#{item['id']} · {item['name'][:42]}",
+            "callback_data": f"shop:product:{item['id']}",
+        }] for item in rows]
+    }
+
+
+def product_screen(cart, owner, product, *, checkout, mode, locale="vi"):
+    item = cart.product(product)
+    if item is None:
+        return tr(locale, "Không tìm thấy sản phẩm.", "Product not found."), None
+    try:
+        quantity = cart.quantity(owner, product)
+    except ValueError:
+        quantity = 1
+    can_buy = checkout and item.checkout and item.stock is not None and item.stock > 0
+    quantity_limit = min(99, item.stock or 0, 10 if mode == "STARS_TEST" else 99) if can_buy else 1
+    quantity = min(quantity, quantity_limit) if can_buy else quantity
+    stock = item.stock if item.stock is not None else tr(locale, "chưa rõ", "unknown")
+    currency = tr(locale, "đ", "VND")
+    text = (
+        f"#{product} · {item.name[:160]}\n"
+        + tr(locale, f"Giá tham khảo {item.price:,} {currency} · Tồn {stock}",
+             f"Estimated price {item.price:,} {currency} · Stock {stock}")
+        + "\n"
+        + tr(locale, f"Số lượng: {quantity} · Tạm tính: {item.price * quantity:,} {currency}",
+             f"Quantity: {quantity} · Estimated total: {item.price * quantity:,} {currency}")
+    )
+    if not checkout:
+        return text + "\n" + tr(locale, "Danh mục chỉ xem.", "This catalog is read-only."), None
+    if not item.checkout:
+        return text + "\n" + tr(locale, "Sản phẩm chưa hỗ trợ mua tự động.",
+                                  "This product does not support automatic purchase."), None
+    if item.stock is None or item.stock < 1:
+        return text + "\n" + tr(locale, "Sản phẩm hiện hết hàng.", "This product is currently out of stock."), None
+    buttons = []
+    adjust = []
+    if quantity > 1:
+        adjust.append({
+            "text": tr(locale, "− Bớt", "− Less"),
+            "callback_data": f"shop:quantity:{product}:{quantity - 1}",
+        })
+    if quantity < quantity_limit:
+        adjust.append({
+            "text": tr(locale, "+ Thêm", "+ More"),
+            "callback_data": f"shop:quantity:{product}:{quantity + 1}",
+        })
+    if adjust:
+        buttons.append(adjust)
+    buttons.append([{
+        "text": tr(locale, "🛒 Thêm vào giỏ", "🛒 Add to cart"),
+        "callback_data": f"shop:add:{product}:{quantity}",
+    }])
+    buttons.append([{
+        "text": tr(locale, "Mua ngay", "Buy now"),
+        "callback_data": f"shop:buy:{product}",
+        "style": "primary",
+    }])
+    return text, {"inline_keyboard": buttons}
+
+
+class TelegramUI:
+    def __init__(self, shop, cart):
+        self.shop = shop
+        self.cart = cart
+        migrate(shop.path, "telegram_ui", ((
+            """CREATE TABLE ui_checkout_intents (
+                owner INTEGER NOT NULL,
+                message_id INTEGER NOT NULL,
+                product INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(owner, message_id, product)
+            )""",
+        ),))
+
+    def claim_checkout(self, owner, message_id, product):
+        with closing(self.shop.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            result = db.execute(
+                "INSERT OR IGNORE INTO ui_checkout_intents(owner,message_id,product) VALUES (?,?,?)",
+                (owner, message_id, product),
+            )
+            return result.rowcount == 1
+
+    def handle_callback(self, query, sandbox, mode, call):
+        query_id = query.get("id")
+        if not isinstance(query_id, str) or not query_id:
+            return True
+        message = query.get("message") or {}
+        chat = message.get("chat") or {}
+        sender = query.get("from") or {}
+        owner = sender.get("id")
+        data = query.get("data", "")
+        parts = data.split(":") if isinstance(data, str) else []
+        action = parts[1] if len(parts) > 1 and parts[0] == "shop" else ""
+        valid_shape = (
+            action == "product" and len(parts) == 3
+            or action in ("quantity", "add") and len(parts) == 4
+            or action == "buy" and len(parts) == 3
+        )
+        callback_text = None
+        if chat.get("type") != "private" or type(owner) is not int or chat.get("id") != owner:
+            callback_text = "This button is available in your private chat."
+        elif not valid_shape:
+            callback_text = tr(self.shop.languages.get(owner), "Nút này không hợp lệ hoặc đã hết hạn.",
+                               "This button is invalid or expired.")
+        call("answerCallbackQuery", callback_query_id=query_id, **(
+            {"text": callback_text} if callback_text else {}
+        ))
+        if callback_text:
+            return True
+
+        locale = self.shop.languages.get(owner)
+        product_text = parts[2]
+        if not product_text.isascii() or not product_text.isdigit() or len(product_text) > 19:
+            call("sendMessage", chat_id=owner,
+                 text=tr(locale, "Mã sản phẩm không hợp lệ.", "Invalid product ID."))
+            return True
+        product = int(product_text)
+        if not 0 < product < 2**63:
+            call("sendMessage", chat_id=owner,
+                 text=tr(locale, "Mã sản phẩm không hợp lệ.", "Invalid product ID."))
+            return True
+
+        if action == "product":
+            text, keyboard = product_screen(
+                self.cart, owner, product, checkout=mode != "LIVE_READ_ONLY", mode=mode, locale=locale
+            )
+            call("sendMessage", chat_id=owner, text=text, **({"reply_markup": keyboard} if keyboard else {}))
+            return True
+
+        if action == "quantity":
+            quantity = self.parse_quantity(parts[3], locale, call, owner)
+            if quantity is None:
+                return True
+            message_id = message.get("message_id")
+            if type(message_id) is not int or message_id < 1:
+                call("sendMessage", chat_id=owner,
+                     text=tr(locale, "Màn hình cũ đã hết hạn. Mở lại sản phẩm.",
+                             "This screen expired. Open the product again."))
+                return True
+            try:
+                self.cart.set(owner, product, quantity)
+                text, keyboard = product_screen(
+                    self.cart, owner, product, checkout=mode != "LIVE_READ_ONLY", mode=mode, locale=locale
+                )
+                call("editMessageText", chat_id=owner, message_id=message_id, text=text,
+                     **({"reply_markup": keyboard} if keyboard else {}))
+            except ValueError as error:
+                call("sendMessage", chat_id=owner, text=customer_error(error, locale))
+            return True
+
+        if action == "add":
+            quantity = self.parse_quantity(parts[3], locale, call, owner)
+            if quantity is None:
+                return True
+            try:
+                self.cart.set(owner, product, quantity)
+                call("sendMessage", chat_id=owner, text=tr(
+                    locale, "Đã thêm vào giỏ. Xác nhận bằng /confirm_cart <mã>.",
+                    f"Added to cart. Confirm with /confirm_cart {product}.",
+                ))
+            except ValueError as error:
+                call("sendMessage", chat_id=owner, text=customer_error(error, locale))
+            return True
+
+        if action == "buy":
+            if mode == "LIVE_READ_ONLY":
+                call("sendMessage", chat_id=owner, text=tr(locale, "Giao dịch đang khóa.", "Purchases are disabled."))
+                return True
+            message_id = message.get("message_id")
+            if type(message_id) is not int or message_id < 1:
+                call("sendMessage", chat_id=owner,
+                     text=tr(locale, "Không thể xác nhận nút cũ. Mở lại sản phẩm.",
+                             "This old button cannot be confirmed. Open the product again."))
+                return True
+            if not self.claim_checkout(owner, message_id, product):
+                call("sendMessage", chat_id=owner,
+                     text=tr(locale, "Nút này đã được dùng. Mở lại sản phẩm nếu muốn đặt thêm.",
+                             "This button was already used. Reopen the product to place another order."))
+                return True
+            try:
+                quantity = self.cart.quantity(owner, product)
+            except ValueError:
+                quantity = 1
+            try:
+                if sandbox:
+                    invoice = sandbox.create_invoice(owner, product, quantity)
+                    call("sendInvoice", **customer_invoice(invoice, locale))
+                else:
+                    from shop import mock_reply
+
+                    answer = mock_reply(self.shop, owner, ["/buy", str(product), str(quantity)], mode, locale)
+                    call("sendMessage", chat_id=owner, text=answer)
+            except (ValueError, CatalogError) as error:
+                call("sendMessage", chat_id=owner, text=customer_error(error, locale))
+            return True
+        return True
+
+    @staticmethod
+    def parse_quantity(text, locale, call, owner):
+        if not isinstance(text, str) or not text.isascii() or not text.isdigit() or len(text) > 2:
+            call("sendMessage", chat_id=owner,
+                 text=tr(locale, "Số lượng không hợp lệ.", "Invalid quantity."))
+            return None
+        quantity = int(text)
+        if not 1 <= quantity <= 99:
+            call("sendMessage", chat_id=owner,
+                 text=tr(locale, "Số lượng phải từ 1 đến 99.", "Quantity must be between 1 and 99."))
+            return None
+        return quantity

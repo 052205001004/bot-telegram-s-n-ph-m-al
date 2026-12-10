@@ -1,0 +1,173 @@
+from contextlib import closing
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+from cart import Cart, ProductView
+from shop import Shop
+from telegram_ui import TelegramUI, catalog_keyboard, product_screen
+
+
+class TelegramInlineUITests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.shop = Shop(Path(self.folder.name) / "shop.sqlite")
+        self.shop.seed()
+        self.cart = Cart(
+            self.shop, "MOCK",
+            lambda product: ProductView("Fixture", self.shop.mock_price(self.shop.catalog()[0]), 20)
+            if product == 1 else None,
+        )
+        self.ui = TelegramUI(self.shop, self.cart)
+
+    @staticmethod
+    def query(owner, data, message_id=11, *, chat_type="private"):
+        return {
+            "id": f"callback-{message_id}-{data}", "from": {"id": owner}, "data": data,
+            "message": {"message_id": message_id, "chat": {"type": chat_type, "id": owner}},
+        }
+
+    def test_catalog_keyboard_uses_same_page_size_and_only_ids(self):
+        products = [{"id": ident, "name": f"Fixture {ident}"} for ident in range(1, 10)]
+        first = catalog_keyboard(products, 1, "Fixture", locale="en")
+        self.assertEqual(len(first["inline_keyboard"]), 8)
+        self.assertEqual(first["inline_keyboard"][0][0]["callback_data"], "shop:product:1")
+        self.assertEqual(first["inline_keyboard"][-1][0]["callback_data"], "shop:product:8")
+        second = catalog_keyboard(products, 2, "Fixture")
+        self.assertEqual(second["inline_keyboard"][0][0]["callback_data"], "shop:product:9")
+        self.assertLessEqual(len(second["inline_keyboard"][0][0]["callback_data"].encode()), 64)
+        self.assertIsNone(catalog_keyboard(products, 3, "Fixture"))
+
+    def test_mock_product_quantity_and_checkout_replay_create_one_order(self):
+        self.shop.languages.set(7, "en")
+        call = Mock()
+        self.ui.handle_callback(self.query(7, "shop:product:1", 10), None, "MOCK", call)
+        detail = next(value for value in call.call_args_list if value.args == ("sendMessage",))
+        buttons = detail.kwargs["reply_markup"]["inline_keyboard"]
+        self.assertEqual(buttons[-1][0]["callback_data"], "shop:buy:1")
+        self.assertEqual(buttons[-1][0]["style"], "primary")
+
+        self.ui.handle_callback(self.query(7, "shop:quantity:1:2", 11), None, "MOCK", call)
+        self.assertEqual(self.cart.quantity(7, 1), 2)
+        edit = next(value for value in call.call_args_list if value.args == ("editMessageText",))
+        self.assertIn("Quantity: 2", edit.kwargs["text"])
+
+        self.ui.handle_callback(self.query(7, "shop:buy:1", 11), None, "MOCK", call)
+        self.ui.handle_callback(self.query(7, "shop:buy:1", 11), None, "MOCK", call)
+        self.assertEqual(call.call_args_list[0].args, ("answerCallbackQuery",))
+        with closing(self.shop.connect()) as db:
+            rows = db.execute("SELECT owner,qty FROM orders").fetchall()
+        self.assertEqual([(row["owner"], row["qty"]) for row in rows], [(7, 2)])
+        self.assertTrue(any("already used" in value.kwargs.get("text", "") for value in call.call_args_list))
+
+    def test_stars_test_product_button_creates_invoice_and_dedupes_screen(self):
+        from stars_sandbox import StarsSandbox
+
+        sandbox = StarsSandbox(self.shop, bytes(32), 10)
+        call = Mock()
+        query = self.query(9, "shop:buy:1", 21)
+        self.ui.handle_callback(query, sandbox, "STARS_TEST", call)
+        self.assertEqual(call.call_args_list[0].args, ("answerCallbackQuery",))
+        invoices = [value for value in call.call_args_list if value.args == ("sendInvoice",)]
+        self.assertEqual(len(invoices), 1)
+        self.assertEqual(invoices[0].kwargs["currency"], "XTR")
+        self.ui.handle_callback(self.query(9, "shop:buy:1", 21), sandbox, "STARS_TEST", call)
+        invoices = [value for value in call.call_args_list if value.args == ("sendInvoice",)]
+        self.assertEqual(len(invoices), 1)
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders WHERE owner=9").fetchone()[0], 1)
+
+    def test_live_purchase_uses_existing_supplier_quote_and_never_calls_supplier_inline(self):
+        from catalog_snapshot import CatalogSnapshot
+        from live_commerce import LiveCommerce
+        from purchase import PurchaseResult
+        from supplier import SupplierProduct
+
+        live_shop = Shop(Path(self.folder.name) / "live.sqlite")
+        catalog = CatalogSnapshot(live_shop)
+        catalog.store([SupplierProduct("fixture-sku", "Fixture", 159000, 3, "account")], 100)
+        buy = Mock(return_value=PurchaseResult("fixture", "COMPLETED", (("demo", "example"),)))
+        commerce = LiveCommerce(live_shop, catalog, Mock(), buy, bytes(32), 1000, clock=lambda: 100)
+        live_cart = Cart(live_shop, "canboso", lambda product: ProductView("Fixture", 180000, 3)
+                         if product == 1 else None)
+        ui = TelegramUI(live_shop, live_cart)
+        call = Mock()
+
+        ui.handle_callback(self.query(14, "shop:buy:1", 31), commerce, "LIVE_PURCHASE", call)
+        self.assertEqual(call.call_args_list[0].args, ("answerCallbackQuery",))
+        invoice = next(value for value in call.call_args_list if value.args == ("sendInvoice",))
+        self.assertEqual(invoice.kwargs["currency"], "XTR")
+        self.assertEqual(invoice.kwargs["chat_id"], 14)
+        buy.assert_not_called()
+        with closing(live_shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM supplier_jobs").fetchone()[0], 1)
+
+    def test_group_callback_is_rejected_and_read_only_does_not_checkout(self):
+        call = Mock()
+        group = self.query(7, "shop:buy:1", 41, chat_type="group")
+        group["message"]["chat"]["id"] = -100
+        self.ui.handle_callback(group, None, "MOCK", call)
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 0)
+        self.assertIn("private chat", call.call_args.kwargs["text"])
+
+        readonly_text, readonly_markup = product_screen(
+            self.cart, 7, 1, checkout=False, mode="LIVE_READ_ONLY", locale="en"
+        )
+        self.assertIn("read-only", readonly_text)
+        self.assertIsNone(readonly_markup)
+        self.ui.handle_callback(self.query(7, "shop:buy:1", 42), None, "LIVE_READ_ONLY", call)
+        self.assertEqual(self.shop.orders(7), [])
+
+    def test_stale_supplier_snapshot_rejects_inline_invoice(self):
+        from catalog_snapshot import CatalogSnapshot
+        from live_commerce import LiveCommerce
+        from supplier import SupplierProduct
+
+        live_shop = Shop(Path(self.folder.name) / "stale.sqlite")
+        catalog = CatalogSnapshot(live_shop)
+        catalog.store([SupplierProduct("fixture-sku", "Fixture", 159000, 3, "account")], 80)
+        commerce = LiveCommerce(live_shop, catalog, Mock(), Mock(), bytes(32), 1000, clock=lambda: 100)
+        live_cart = Cart(live_shop, "canboso", lambda product: ProductView("Fixture", 180000, 3)
+                         if product == 1 else None)
+        ui = TelegramUI(live_shop, live_cart)
+        call = Mock()
+        ui.handle_callback(self.query(15, "shop:buy:1", 51), commerce, "LIVE_PURCHASE", call)
+        self.assertFalse(any(value.args == ("sendInvoice",) for value in call.call_args_list))
+        with closing(live_shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 0)
+
+    def test_unsupported_supplier_kind_and_empty_mock_stock_have_no_checkout(self):
+        from catalog_snapshot import CatalogSnapshot
+        from live_commerce import LiveCommerce
+        from supplier import SupplierProduct
+        live_shop = Shop(Path(self.folder.name) / "slot.sqlite")
+        catalog = CatalogSnapshot(live_shop)
+        catalog.store([SupplierProduct("slot-sku", "Slot", 159000, 3, "slot")], 100)
+        commerce = LiveCommerce(live_shop, catalog, Mock(), Mock(), bytes(32), 1000, clock=lambda: 100)
+        live_cart = Cart(live_shop, "canboso", lambda product: ProductView("Slot", 180000, 3, False)
+                         if product == 1 else None)
+        text, markup = product_screen(live_cart, 16, 1, checkout=True, mode="LIVE_PURCHASE", locale="en")
+        self.assertIn("does not support automatic purchase", text)
+        self.assertIsNone(markup)
+        call = Mock()
+        TelegramUI(live_shop, live_cart).handle_callback(
+            self.query(16, "shop:buy:1", 61), commerce, "LIVE_PURCHASE", call
+        )
+        with closing(live_shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 0)
+
+        with closing(self.shop.connect()) as db, db:
+            db.execute("UPDATE products SET stock=0 WHERE id=1")
+        self.cart.product = lambda product: ProductView("Fixture", 180000, 0) if product == 1 else None
+        text, markup = product_screen(self.cart, 17, 1, checkout=True, mode="MOCK", locale="en")
+        self.assertIn("out of stock", text)
+        self.assertIsNone(markup)
+        self.ui.handle_callback(self.query(17, "shop:buy:1", 62), None, "MOCK", call)
+        self.assertEqual(self.shop.orders(17), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
