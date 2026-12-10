@@ -8,7 +8,7 @@ from pricing import Pricing
 
 class TelegramAdmin:
     commands = {"/admin", "/admin_tickets", "/admin_ticket", "/admin_warranties", "/admin_close",
-                "/admin_products", "/admin_stock", "/admin_markup"}
+                "/admin_products", "/admin_stock", "/admin_markup", "/admin_orders", "/admin_order"}
 
     def __init__(self, shop, ids, *, mock=False):
         self.shop = shop
@@ -32,8 +32,26 @@ class TelegramAdmin:
             case ["/admin"]:
                 stock_menu = "\n/admin_stock <mã> <tồn kho>" if self.mock else ""
                 return ("Quản trị BWD\n/admin_tickets\n/admin_warranties\n/admin_ticket <mã>\n"
-                        "/admin_close <mã> [phản hồi cho khách]\n/admin_products\n"
+                        "/admin_close <mã> [phản hồi cho khách]\n/admin_orders [trang]\n"
+                        "/admin_order <mã đơn>\n/admin_products\n"
                         "/admin_markup <shop|kind|sku> <mục> <điểm cơ bản>" + stock_menu)
+            case ["/admin_orders", *params]:
+                if params and (len(params) != 1 or not params[0].isascii() or not params[0].isdigit()
+                               or len(params[0]) > 8 or int(params[0]) == 0):
+                    return "Dùng /admin_orders <trang>."
+                page = int(params[0]) if params else 1
+                rows = self.order_rows(limit=11, offset=(page - 1) * 10)
+                lines = [self.order_line(row) for row in rows[:10]]
+                if not lines:
+                    return "Không có đơn trên trang này."
+                if len(rows) > 10:
+                    lines.append(f"/admin_orders {page + 1}")
+                return "\n\n".join(lines)
+            case ["/admin_order", order]:
+                if not order or len(order) > 128:
+                    return "Dùng /admin_order <mã đơn>."
+                rows = self.order_rows(order=order)
+                return self.order_line(rows[0]) if rows else "Không tìm thấy đơn."
             case ["/admin_tickets"] | ["/admin_warranties"]:
                 queue = (" WHERE order_id IS NOT NULL AND status='OPEN' ORDER BY id" if args[0] == "/admin_warranties"
                          else " ORDER BY id DESC")
@@ -79,6 +97,62 @@ class TelegramAdmin:
                 return self.change(owner, "set_stock", int(product), quantity)
             case _:
                 return "Dùng /admin để xem các lệnh khả dụng."
+
+    def order_rows(self, *, order=None, limit=1, offset=0):
+        with closing(self.shop.connect()) as db:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            fields = [
+                "o.id", "o.owner", "p.name AS product", "o.qty", "o.total",
+                "(o.delivery IS NOT NULL) AS delivered", "0 AS mock_paid",
+                "NULL AS stars_amount", "0 AS stars_paid", "NULL AS stars_state",
+                "NULL AS supplier_state", "NULL AS refund_state",
+            ]
+            joins = []
+            if "mock_payments" in tables:
+                fields[6] = "(mp.order_id IS NOT NULL) AS mock_paid"
+                joins.append("LEFT JOIN mock_payments mp ON mp.order_id=o.id")
+            if "stars_invoices" in tables:
+                fields[7] = "i.amount AS stars_amount"
+                fields[8] = "(i.charge_id IS NOT NULL) AS stars_paid"
+                joins.append("LEFT JOIN stars_invoices i ON i.order_id=o.id")
+            if "stars_jobs" in tables:
+                fields[9] = "sj.state AS stars_state"
+                joins.append("LEFT JOIN stars_jobs sj ON sj.order_id=o.id")
+            if "supplier_jobs" in tables:
+                fields[10] = "purch.state AS supplier_state"
+                joins.append("LEFT JOIN supplier_jobs purch ON purch.order_id=o.id")
+            if "stars_refunds" in tables:
+                fields[11] = "refund.state AS refund_state"
+                joins.append("LEFT JOIN stars_refunds refund ON refund.order_id=o.id")
+            where = " WHERE o.id=?" if order is not None else ""
+            parameters = (order,) if order is not None else (limit, offset)
+            sql = ("SELECT " + ",".join(fields) + " FROM orders o JOIN products p ON p.id=o.product "
+                   + " ".join(joins) + where + " ORDER BY o.rowid DESC LIMIT ? OFFSET ?")
+            if order is not None:
+                sql = ("SELECT " + ",".join(fields) + " FROM orders o JOIN products p ON p.id=o.product "
+                       + " ".join(joins) + where + " LIMIT 1")
+            return db.execute(sql, parameters).fetchall()
+
+    @staticmethod
+    def order_line(row):
+        payment = (f"Stars: {'đã trả' if row['stars_paid'] else 'chờ thanh toán'} "
+                   f"({row['stars_amount']} XTR)" if row["stars_amount"] is not None else
+                   "Thanh toán thử: đã xác nhận" if row["mock_paid"] else "Chưa ghi nhận thanh toán")
+        delivery_states = {
+            "QUEUED": "đã thanh toán, chờ xử lý", "READY": "chờ gửi", "SENDING": "đang gửi",
+            "SENT": "đã gửi", "NEEDS_REVIEW": "chờ đối soát",
+        }
+        delivery = delivery_states.get(row["stars_state"], "đã giao" if row["delivered"] else "chưa giao")
+        lines = [
+            f"#{row['id']} · khách {row['owner']} · {row['product'][:80]} × {row['qty']}",
+            f"Tổng {row['total']:,} VND · {payment}",
+            f"Giao hàng: {delivery}",
+        ]
+        if row["supplier_state"]:
+            lines.append(f"Mua nhà cung cấp: {row['supplier_state']}")
+        if row["refund_state"]:
+            lines.append(f"Hoàn Stars: {row['refund_state']}")
+        return "\n".join(lines)
 
     def change(self, owner, action, target, value=None, *, resolution=None):
         with closing(self.shop.connect()) as db, db:
