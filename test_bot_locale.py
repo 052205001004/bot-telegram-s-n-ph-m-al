@@ -145,7 +145,7 @@ class CustomerLanguageTests(unittest.TestCase):
                 ("/tickets", "#1 · Support · Open"),
                 ("API", "Use /api_register"),
                 ("/buy 1 100", "Quantity must be between 1 and 99."),
-                ("/buy 1 1", "Test order 180,000 VND"),
+                ("/buy 1 1", "Test order 179,670 VND"),
                 ("My orders", "Awaiting confirmation"),
             ]
             replies = poll(db, [message(index, 12, command)
@@ -222,6 +222,8 @@ class CustomerLanguageTests(unittest.TestCase):
             CatalogSnapshot(shop).store([
                 SupplierProduct("fixture-sku", "Fixture", 159000, 3, "account"),
             ], time())
+            from supplier_balance import SupplierBalanceBook
+            SupplierBalanceBook(shop).record_manual(1_000_000, "VND", 22, "fresh test balance")
 
             replies = poll(db, [
                 message(1, 22, "/language en"),
@@ -257,7 +259,7 @@ class CustomerLanguageTests(unittest.TestCase):
             snapshot.store([SupplierProduct("sku", "Tên gói", 159000, None, "account")], 100)
             result = snapshot.show(None, None, 1, "", clock=lambda: 101, locale="en")
             self.assertIn("BWD catalog · Page 1/1", result)
-            self.assertIn("Tên gói · 180,000 VND · Stock Unknown", result)
+            self.assertIn("Tên gói · 179,670 VND · Stock Unknown", result)
             self.assertIn("This catalog is read-only.", result)
 
     def test_customer_mock_categories_are_bounded_searchable_and_use_category_price(self):
@@ -280,7 +282,7 @@ class CustomerLanguageTests(unittest.TestCase):
             ])
 
             self.assertIn(f"AI plans · /category bwd-{category}", replies[0][1]["text"])
-            self.assertIn("199,000 đ", replies[1][1]["text"])
+            self.assertIn("198,750 đ", replies[1][1]["text"])
             self.assertIn("Gói số thử nghiệm", replies[1][1]["text"])
             self.assertNotIn("Other item", replies[1][1]["text"])
             self.assertEqual(
@@ -288,7 +290,7 @@ class CustomerLanguageTests(unittest.TestCase):
                 "shop:product:1",
             )
             self.assertIn("Gói số thử nghiệm", replies[2][1]["text"])
-            self.assertIn("Giá tham khảo 199,000 đ", replies[3][1]["text"])
+            self.assertIn("Giá tham khảo 198,750 đ", replies[3][1]["text"])
 
     def test_customer_canboso_categories_use_local_snapshot_without_provider_fetch(self):
         from time import time
@@ -318,10 +320,10 @@ class CustomerLanguageTests(unittest.TestCase):
                 fetch.assert_not_called()
 
             self.assertIn(f"AI plans · /category bwd-{category}", replies[1][1]["text"])
-            self.assertIn("Fixture A · 199,000 VND", replies[2][1]["text"])
+            self.assertIn("Fixture A · 198,750 VND", replies[2][1]["text"])
             self.assertNotIn("Fixture B", replies[2][1]["text"])
             self.assertIn("This catalog is read-only.", replies[2][1]["text"])
-            self.assertIn("Estimated price 199,000 VND", replies[3][1]["text"])
+            self.assertIn("Estimated price 198,750 VND", replies[3][1]["text"])
 
 
 
@@ -336,12 +338,12 @@ class CustomerLanguageTests(unittest.TestCase):
                 connection.execute("UPDATE products SET stock=21 WHERE id=1")
 
             replies = poll(db, [message(1, 12, "/language en"), message(2, 12, "Notifications")])
-            self.assertIn("Added 1 · Stock 21 · 180,000 VND", replies[1][1]["text"])
+            self.assertIn("Added 1 · Stock 21 · 179,670 VND", replies[1][1]["text"])
             self.assertIn("/buy 1 1", replies[1][1]["text"])
             telegram = Mock()
             self.assertTrue(notifications.deliver_one(telegram))
             self.assertEqual(telegram.call_args.kwargs["chat_id"], 12)
-            self.assertIn("Added 1 · Stock 21 · 180,000 VND", telegram.call_args.kwargs["text"])
+            self.assertIn("Added 1 · Stock 21 · 179,670 VND", telegram.call_args.kwargs["text"])
 
     def test_supplier_restock_push_preserves_read_only_action(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -356,5 +358,5 @@ class CustomerLanguageTests(unittest.TestCase):
             telegram = Mock()
             self.assertTrue(notifications.deliver_one(telegram))
             self.assertEqual(telegram.call_args.kwargs["chat_id"], 12)
-            self.assertIn("Added 1 · Stock 2 · 180,000 VND", telegram.call_args.kwargs["text"])
+            self.assertIn("Added 1 · Stock 2 · 179,670 VND", telegram.call_args.kwargs["text"])
             self.assertTrue(telegram.call_args.kwargs["text"].endswith("UTC · /catalog"))

@@ -53,6 +53,7 @@ class OrderCostSnapshotTests(unittest.TestCase):
             stars = Stars(shop, bytes(32))
             checkout = SupplierCheckout(shop, catalog, stars, Fulfillment(stars), 1000,
                                         clock=lambda: 100)
+            checkout.balance.record_manual(1_000_000, "VND", 17, "fresh test balance")
             invoice = checkout.quote(17, 1, 2)
             with closing(shop.connect()) as db:
                 snapshot = db.execute(

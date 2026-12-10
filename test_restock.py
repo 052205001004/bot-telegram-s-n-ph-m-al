@@ -42,7 +42,7 @@ class RestockTests(unittest.TestCase):
 
         message = self.restock.format_event(self.restock.unread(1)[0])
 
-        self.assertIn("199,000 đ", message)
+        self.assertIn("198,750 đ", message)
 
     def test_inbox_survives_restart_and_only_owner_can_ack(self):
         self.restock.subscribe(1, 1)

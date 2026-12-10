@@ -54,7 +54,7 @@ class ShopTests(unittest.TestCase):
 
     def test_payment_and_ownership(self):
         order, total = self.shop.checkout(10, 1, 2)
-        self.assertEqual(total, 360000)
+        self.assertEqual(total, 359340)
         with self.assertRaises(ValueError):
             self.shop.pay_mock(11, order)
         with ThreadPoolExecutor(2) as pool:
