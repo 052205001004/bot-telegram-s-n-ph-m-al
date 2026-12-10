@@ -126,16 +126,3 @@ class SupplierBalanceBook:
             low = amount <= Decimal(threshold["amount"])
         return BalanceAssessment("INSUFFICIENT" if insufficient else "SUFFICIENT",
                                  amount, row["currency"], age, row["source"], low)
-
-    def can_purchase(self, order_id, sku, quantity):
-        if (not isinstance(sku, str) or not sku.strip() or type(quantity) is not int
-                or quantity < 1 or not isinstance(order_id, str) or not order_id):
-            raise ValueError("Invalid supplier purchase gate request.")
-        with closing(self.shop.connect()) as db:
-            row = db.execute("""SELECT q.cost FROM supplier_quotes q
-                JOIN supplier_jobs j ON j.order_id=q.order_id
-                WHERE j.order_id=? AND j.sku=?""", (order_id, sku)).fetchone()
-        if row is None:
-            return False
-        return self.assess(row["cost"] * quantity, "VND").status == "SUFFICIENT"
-

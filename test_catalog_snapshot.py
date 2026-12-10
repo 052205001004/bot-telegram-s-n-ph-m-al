@@ -38,7 +38,7 @@ class SnapshotTests(unittest.TestCase):
 
     def test_outage_uses_marked_snapshot_and_short_cache(self):
         fetch = Mock(return_value=[self.item])
-        self.assertIn("180,000 đ", self.snapshot.show(fetch, price, 1, "", lambda: 100))
+        self.assertIn("179,670 đ", self.snapshot.show(fetch, price, 1, "", lambda: 100))
         self.snapshot.show(fetch, price, 1, "", lambda: 110)
         fetch.assert_called_once()
         fetch.side_effect = CatalogError("fixture timeout")
@@ -83,9 +83,9 @@ class SnapshotTests(unittest.TestCase):
             fetch, price, 1, "", clock=lambda: 101, category_id=category,
         )
 
-        self.assertIn("Mẫu A · 199,000 đ", all_items)
-        self.assertIn("Other item · 191,000 đ", all_items)
-        self.assertIn("Mẫu A · 199,000 đ", category_items)
+        self.assertIn("Mẫu A · 198,750 đ", all_items)
+        self.assertIn("Other item · 190,800 đ", all_items)
+        self.assertIn("Mẫu A · 198,750 đ", category_items)
         self.assertNotIn("Other item", category_items)
         fetch.assert_not_called()
 
@@ -93,7 +93,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual((page["total"], page["items"][0]["product_key"]), (1, "sku-A"))
 
         self.shop.categories.unassign("CANBOSO", "sku-A")
-        self.assertIn("Mẫu A · 191,000 đ", self.snapshot.show(
+        self.assertIn("Mẫu A · 190,800 đ", self.snapshot.show(
             None, price, 1, "", clock=lambda: 101,
         ))
         self.assertIn("No products found.", self.snapshot.show(

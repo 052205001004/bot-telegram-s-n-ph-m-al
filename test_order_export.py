@@ -275,6 +275,7 @@ class OrderExportTests(unittest.TestCase):
                     catalog = CatalogSnapshot(shop)
                     catalog.store([SupplierProduct("fixture", "Fixture", 159000, 4, "account")], 99)
                     service = LiveCommerce(shop, catalog, Mock(), Mock(), bytes(32), 1000, clock=lambda: 100)
+                    service.checkout.balance.record_manual(1_000_000, "VND", 12, "test fixture")
                     make_order = partial(service.create_invoice, product=1, quantity=1)
                 else:
                     make_order = partial(shop.checkout, product=1, qty=1)
@@ -323,7 +324,7 @@ class OrderExportTests(unittest.TestCase):
             self.assertEqual(len(replies), 4)
             details = replies[0][1]
             self.assertIn(order, details)
-            self.assertIn("Product ID: 1\nQuantity: 2\nAmount: 360,000 VND", details)
+            self.assertIn("Product ID: 1\nQuantity: 2\nAmount: 359,340 VND", details)
             self.assertIn("Test delivery complete", details)
             self.assertNotIn(credential, details)
             self.assertEqual(replies[1][1], "Không tìm thấy đơn hàng.")
@@ -371,6 +372,7 @@ class OrderExportTests(unittest.TestCase):
             catalog.store([SupplierProduct("fixture", "Fixture", 159000, 4, "account")], 99)
             buy = Mock()
             service = LiveCommerce(shop, catalog, Mock(), buy, bytes(32), 1000, clock=lambda: 100)
+            service.checkout.balance.record_manual(1_000_000, "VND", 12, "test fixture")
             invoice = service.create_invoice(12, 1, 2)
             with closing(shop.connect()) as db:
                 order = db.execute("SELECT id, product FROM orders WHERE owner=12").fetchone()

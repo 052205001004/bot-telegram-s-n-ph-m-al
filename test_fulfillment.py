@@ -115,6 +115,7 @@ class FulfillmentTests(unittest.TestCase):
         with closing(self.shop.connect()) as db, db:
             db.execute("DROP TABLE supplier_observations")
             db.execute("DROP TABLE supplier_purchase_charges")
+            db.execute("DROP TABLE supplier_pending_charges")
             db.execute("DROP TABLE supplier_jobs")
             db.execute("DELETE FROM schema_versions WHERE component='fulfillment'")
             db.execute("""
@@ -183,3 +184,57 @@ class FulfillmentTests(unittest.TestCase):
         self.assertEqual((charge["supplier_order"], charge["amount"], charge["currency"],
                           charge["balance_after"]), ("S2", "1.25", "USD", "8.75"))
         balance.record_purchase_response.assert_called_once_with(Decimal("8.75"), "USD", unittest.mock.ANY)
+
+    def test_completed_charge_is_recorded_when_delivery_payload_needs_review(self):
+        from contextlib import closing
+        from supplier_balance import SupplierBalanceBook
+
+        self.flow.bind(12, self.order, "sku")
+        self.stars.precheckout(12, self.event)
+        self.stars.paid(12, self.event)
+        balance = SupplierBalanceBook(self.shop)
+        buy = Mock(return_value=PurchaseResult(
+            "S3", "COMPLETED", (("user", "x" * 4100),), Decimal("159000"),
+            "VND", Decimal("841000"),
+        ))
+        self.assertEqual(self.flow.process_one(buy, balance_book=balance), "NEEDS_REVIEW")
+        with closing(self.shop.connect()) as db:
+            charge = db.execute("SELECT amount,currency,balance_after FROM supplier_purchase_charges "
+                                "WHERE order_id=?", (self.order,)).fetchone()
+            pending = db.execute("SELECT COUNT(*) FROM supplier_pending_charges WHERE order_id=?",
+                                 (self.order,)).fetchone()[0]
+        self.assertEqual(tuple(charge), ("159000", "VND", "841000"))
+        self.assertEqual(pending, 0)
+        self.assertEqual(balance.assess(1, "VND").amount, Decimal("841000"))
+
+    def test_pending_charge_is_promoted_only_after_completed_reconciliation(self):
+        from contextlib import closing
+        from purchase import OrderObservation
+        from supplier_balance import SupplierBalanceBook
+
+        self.flow.bind(12, self.order, "sku")
+        self.stars.precheckout(12, self.event)
+        self.stars.paid(12, self.event)
+        balance = SupplierBalanceBook(self.shop)
+        buy = Mock(return_value=PurchaseResult(
+            "S4", "PENDING", (), Decimal("159000"), "VND", Decimal("841000")
+        ))
+        self.assertEqual(self.flow.process_one(buy, balance_book=balance), "NEEDS_REVIEW")
+        with closing(self.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM supplier_purchase_charges WHERE order_id=?",
+                                        (self.order,)).fetchone()[0], 0)
+            pending = db.execute("SELECT amount,currency,balance_after,state FROM supplier_pending_charges "
+                                 "WHERE order_id=?", (self.order,)).fetchone()
+        self.assertEqual(tuple(pending), ("159000", "VND", "841000", "PENDING"))
+        self.assertEqual(balance.assess(1, "VND").amount, Decimal("841000"))
+        result = self.flow.reconcile(
+            self.order, Mock(return_value=OrderObservation("S4", "completed", 1))
+        )
+        self.assertEqual(result.status, "completed")
+        with closing(self.shop.connect()) as db:
+            charge = db.execute("SELECT amount,currency FROM supplier_purchase_charges WHERE order_id=?",
+                                (self.order,)).fetchone()
+            state = db.execute("SELECT state FROM supplier_pending_charges WHERE order_id=?",
+                               (self.order,)).fetchone()[0]
+        self.assertEqual(tuple(charge), ("159000", "VND"))
+        self.assertEqual(state, "CONFIRMED")

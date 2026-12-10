@@ -99,8 +99,11 @@ class SupplierCheckout:
                 or selected["stock"] is None or selected["stock"] < quantity):
             raise ValueError("Sản phẩm không đủ hàng hoặc chưa hỗ trợ mua tự động.")
         balance = self.balance.assess(selected["cost"] * quantity, "VND")
-        if balance.status == "INSUFFICIENT":
-            raise ValueError("Số dư nhà cung cấp đã xác nhận không đủ để đặt hàng.")
+        if balance.status != "SUFFICIENT":
+            message = ("Số dư nhà cung cấp đã xác nhận không đủ để đặt hàng."
+                       if balance.status == "INSUFFICIENT" else
+                       "Chưa có số dư nhà cung cấp mới để xác minh checkout.")
+            raise ValueError(message)
         order = uuid4().hex
         existing = None
         with closing(self.shop.connect()) as db, db:
@@ -180,6 +183,6 @@ class SupplierCheckout:
                 or match["stock"] is None or match["stock"] < match["qty"]
                 or match["cost"] != match["quoted_cost"] or match["total"] != expected):
             return False
-        if self.balance.assess(match["quoted_cost"] * match["qty"], "VND").status == "INSUFFICIENT":
+        if self.balance.assess(match["quoted_cost"] * match["qty"], "VND").status != "SUFFICIENT":
             return False
         return self.stars.precheckout(owner, query)

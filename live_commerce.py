@@ -57,11 +57,5 @@ class LiveCommerce(StarsSandbox):
         return True
 
     def work(self, call):
-        self.fulfillment.process_one(
-            self.buy,
-            purchase_gate=lambda order, sku, quantity: self.checkout.balance.can_purchase(
-                order, sku, quantity
-            ),
-            balance_book=self.checkout.balance,
-        )
+        self.fulfillment.process_one(self.buy, balance_book=self.checkout.balance)
         return self.stars.deliver_one(call)

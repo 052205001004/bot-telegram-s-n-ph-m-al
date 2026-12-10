@@ -328,6 +328,7 @@ class TelegramInlineUITests(unittest.TestCase):
         now = {"value": 100}
         commerce = LiveCommerce(live_shop, catalog, Mock(), Mock(), bytes(32), 1000,
                                 clock=lambda: now["value"])
+        commerce.checkout.balance.record_manual(1_000_000, "VND", 34, "test fixture")
         cart = Cart(live_shop, "canboso", lambda product: ProductView("Fixture", 180000, 3)
                     if product == 1 else None)
         ui = TelegramUI(live_shop, cart)
@@ -369,6 +370,7 @@ class TelegramInlineUITests(unittest.TestCase):
         now = {"value": 100}
         commerce = LiveCommerce(live_shop, catalog, Mock(), Mock(), bytes(32), 1000,
                                 clock=lambda: now["value"])
+        commerce.checkout.balance.record_manual(1_000_000, "VND", 37, "test fixture")
         cart = Cart(live_shop, "canboso", lambda product: ProductView("Fixture", 180000, 3)
                     if product == 1 else None)
         ui = TelegramUI(live_shop, cart)
@@ -462,6 +464,7 @@ class TelegramInlineUITests(unittest.TestCase):
         catalog.store([SupplierProduct("fixture-sku", "Fixture", 159000, 3, "account")], 100)
         buy = Mock(return_value=PurchaseResult("fixture", "COMPLETED", (("demo", "example"),)))
         commerce = LiveCommerce(live_shop, catalog, Mock(), buy, bytes(32), 1000, clock=lambda: 100)
+        commerce.checkout.balance.record_manual(1_000_000, "VND", 14, "test fixture")
         live_cart = Cart(live_shop, "canboso", lambda product: ProductView("Fixture", 180000, 3)
                          if product == 1 else None)
         ui = TelegramUI(live_shop, live_cart)

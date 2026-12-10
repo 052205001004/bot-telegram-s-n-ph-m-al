@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from contextlib import closing
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -22,9 +23,11 @@ class SupplierCheckoutTests(unittest.TestCase):
         self.fulfillment = Fulfillment(self.stars)
         self.catalog = CatalogSnapshot(shop)
         self.catalog.store([SupplierProduct("fixture-sku", "Fixture", 159000, 4, "account")], 99)
+        self.now = 100
         self.checkout = SupplierCheckout(
-            shop, self.catalog, self.stars, self.fulfillment, 1000, clock=lambda: 100
+            shop, self.catalog, self.stars, self.fulfillment, 1000, clock=lambda: self.now
         )
+        self.checkout.balance.record_manual(1_000_000, "VND", 99, "mock supplier balance")
 
     def event(self):
         invoice = self.checkout.quote(12, 1, 2)
@@ -47,19 +50,55 @@ class SupplierCheckoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Số dư nhà cung cấp"):
             self.checkout.quote(12, 1, 1)
 
-    def test_unknown_balance_allows_invoice_but_quarantines_paid_purchase(self):
+    def test_missing_balance_blocks_quote(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        shop = Shop(Path(directory.name) / "no-balance.sqlite")
+        stars = Stars(shop, bytes(32))
+        fulfillment = Fulfillment(stars)
+        catalog = CatalogSnapshot(shop)
+        catalog.store([SupplierProduct("fixture-sku", "Fixture", 159000, 4, "account")], 99)
+        checkout = SupplierCheckout(shop, catalog, stars, fulfillment, 1000, clock=lambda: 100)
+        with self.assertRaisesRegex(ValueError, "Chưa có số dư"):
+            checkout.quote(12, 1, 1)
+
+    def test_stale_balance_blocks_quote(self):
+        self.checkout.balance.freshness_seconds = 30
+        self.now = 131
+        with self.assertRaisesRegex(ValueError, "Chưa có số dư"):
+            self.checkout.quote(12, 1, 1)
+
+    def test_stale_balance_blocks_precheckout(self):
+        event = self.event()
+        self.assertTrue(self.checkout.precheckout(12, event))
+        self.checkout.balance.freshness_seconds = 30
+        self.now = 131
+        self.assertFalse(self.checkout.precheckout(12, event))
+
+    def test_balance_without_matching_checkout_currency_blocks_precheckout(self):
+        event = self.event()
+        self.checkout.balance.record_manual(Decimal("1000"), "USD", 99, "mock other currency")
+        self.assertFalse(self.checkout.precheckout(12, event))
+
+    def test_unknown_balance_after_verified_payment_does_not_stick_paid_order(self):
         event = self.event()
         self.assertTrue(self.checkout.precheckout(12, event))
         order = self.stars.paid(12, event)
-        buy = Mock(side_effect=AssertionError("unknown balance must not purchase"))
-        state = self.fulfillment.process_one(
-            buy,
-            purchase_gate=lambda order_id, sku, quantity: self.checkout.balance.can_purchase(
-                order_id, sku, quantity
-            ),
-        )
-        self.assertEqual(state, "NEEDS_REVIEW")
-        buy.assert_not_called()
+        self.checkout.balance.freshness_seconds = 30
+        self.now = 131
+        buy = Mock(return_value=PurchaseResult("fixture-1", "COMPLETED", (("one", "fixture"),)))
+        state = self.fulfillment.process_one(buy)
+        self.assertEqual(state, "READY")
+        buy.assert_called_once_with("fixture-sku", 2, order)
+
+    def test_confirmed_balance_depletion_does_not_strand_paid_job(self):
+        event = self.event()
+        self.assertTrue(self.checkout.precheckout(12, event))
+        self.stars.paid(12, event)
+        self.checkout.balance.record_manual(100, "VND", 99, "mock balance depleted")
+        buy = Mock(return_value=PurchaseResult("fixture-1", "COMPLETED", (("one", "fixture"),)))
+        self.assertEqual(self.fulfillment.process_one(buy), "READY")
+        buy.assert_called_once_with("fixture-sku", 2, unittest.mock.ANY)
 
     def test_price_change_and_stock_drop_reject_existing_quote(self):
         event = self.event()

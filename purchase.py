@@ -54,7 +54,7 @@ def parse_purchase(data, product_id, quantity):
             raise ValueError
         charged_amount, charged_currency, balance_after = _payment(data)
         if order["status"] == "paid":
-            return PurchaseResult(code, "PENDING")
+            return PurchaseResult(code, "PENDING", (), charged_amount, charged_currency, balance_after)
         if order["status"] != "completed":
             raise ValueError
         accounts = data["delivery"]["accounts"]

@@ -46,6 +46,18 @@ class PurchaseTests(unittest.TestCase):
         self.assertEqual(result.charged_currency, "VND")
         self.assertEqual(result.balance_after, Decimal("841000"))
 
+    def test_pending_response_preserves_supplier_charge_until_order_is_confirmed(self):
+        self.example["order"]["status"] = "paid"
+        self.example["payment"] = {"amount": 159000, "currency": "VND", "balance": 841000}
+        self.opener.open.return_value = io.BytesIO(json.dumps(self.example).encode())
+        result = CanBoSoPurchase("fixture", enabled=True, opener=self.opener).buy(
+            "sku", 1, "order-123"
+        )
+        self.assertEqual(result.state, "PENDING")
+        self.assertEqual(result.charged_amount, Decimal("159000"))
+        self.assertEqual(result.charged_currency, "VND")
+        self.assertEqual(result.balance_after, Decimal("841000"))
+
     def test_timeout_and_mismatched_response_fail_closed(self):
         client = CanBoSoPurchase("fixture", enabled=True, opener=self.opener)
         self.opener.open.side_effect = TimeoutError
