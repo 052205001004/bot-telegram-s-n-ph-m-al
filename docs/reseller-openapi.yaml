@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: BWD Auto Shop Reseller API
   version: 1.0.0
-  description: Local mock catalog and pending order creation. No payments or fulfillment are initiated by this API.
+  description: Local mock catalog, checkout and simulated delivery.
 servers:
   - url: http://127.0.0.1:8081
 security:
@@ -109,6 +109,41 @@ paths:
                 $ref: '#/components/schemas/Order'
         '404':
           description: Order absent or owned by a different reseller
+  /api/v1/orders/{order_id}/mock-confirm:
+    post:
+      summary: Confirm and fulfill an owned mock order
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [total_vnd]
+              properties:
+                total_vnd:
+                  type: integer
+      responses:
+        '200':
+          description: Confirmed mock order with a mock_delivery string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mock_delivery:
+                    type: string
+        '403':
+          description: Mock confirmation disabled
+        '404':
+          description: Order missing or owned by another reseller
+        '409':
+          description: Amount mismatch or stock unavailable
 components:
   securitySchemes:
     resellerKey:

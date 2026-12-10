@@ -80,3 +80,23 @@ class ResellerTests(unittest.TestCase):
         self.assertEqual(self.api.lookup(self.id, limit=1, offset=1), [first])
         self.api.revoke(self.id)
         self.assertIsNone(self.api.rotate(self.id))
+
+    def test_mock_confirmation_owner_price_and_concurrent_replay(self):
+        order = self.api.checkout(self.id, "confirmation", 1, 2)
+        other, _ = self.api.issue("other")
+        with self.assertRaises(ApiError) as missing:
+            self.api.confirm_mock(other, order["id"], order["total_vnd"])
+        self.assertEqual(missing.exception.status, 404)
+        with self.assertRaises(ApiError) as invalid:
+            self.api.confirm_mock(self.id, order["id"], 1)
+        self.assertEqual(invalid.exception.status, 409)
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(
+                lambda _: self.api.confirm_mock(self.id, order["id"], order["total_vnd"]),
+                range(2)
+            ))
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0]["status"], "delivered")
+        self.assertIn("BWD-", results[0]["mock_delivery"])
+        self.assertEqual(self.shop.catalog()[0]["stock"], 18)
+        self.assertNotIn("mock_delivery", self.api.lookup(self.id, order["id"]))

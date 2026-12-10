@@ -79,3 +79,5 @@
 - Menu Ví hiển thị tối đa 10 giao dịch của chủ đơn theo chế độ, gồm trạng thái hoàn Stars. Không giữ số dư nạp. Menu API dẫn tới hợp đồng BWD và luồng liên hệ hỗ trợ cấp khóa.
 
 - Bot đã có /categories, /category và tìm kiếm/phân trang trên cả mock và CanBoSo. Tài liệu luồng BWD phân biệt phần thiết kế với hành vi tham chiếu chưa quan sát.
+
+- API đại lý mock đã có bước xác nhận và giao, kiểm tra quyền theo khóa, số tiền và xử lý gọi lặp. Không có giao dịch tiền thật qua API đại lý.

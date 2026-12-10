@@ -144,6 +144,21 @@ class Resellers:
                 raise ApiError(404, "Không tìm thấy đơn.")
             return self.summary(row)
 
+    def confirm_mock(self, key_id, order, amount):
+        self.lookup(key_id, order)
+        if type(amount) is not int:
+            raise ApiError(400, "Số tiền phải là số nguyên VND.")
+        try:
+            self.shop.confirm_mock(-key_id, order, amount)
+            delivery = self.shop.fulfill_mock(order)
+        except ValueError as error:
+            raise ApiError(409, str(error)) from None
+        if delivery is None:
+            raise ApiError(409, "Đơn chưa giao được.")
+        result = self.lookup(key_id, order)
+        result["mock_delivery"] = delivery
+        return result
+
     @staticmethod
     def summary(row):
         return {"id": row["id"], "product_id": row["product"], "quantity": row["qty"],
@@ -177,6 +192,17 @@ def handler_for(api, mode="MOCK"):
                     result = api.lookup(key_id, limit=limit, offset=offset)
                 elif not post and path.startswith("/api/v1/orders/"):
                     result = api.lookup(key_id, path.rsplit("/", 1)[-1])
+                elif post and path.startswith("/api/v1/orders/") and path.endswith("/mock-confirm"):
+                    if mode != "MOCK":
+                        raise ApiError(403, "Chức năng xác nhận giả lập đang khóa.")
+                    components = path.split("/")
+                    if len(components) != 6 or not components[4]:
+                        raise ApiError(404, "Đường dẫn không tồn tại.")
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 4096:
+                        raise ValueError
+                    body = json.loads(self.rfile.read(length))
+                    result = api.confirm_mock(key_id, components[4], body["total_vnd"])
                 elif post and path == "/api/v1/orders":
                     if mode != "MOCK":
                         raise ApiError(403, "Chức năng tạo đơn đang khóa.")
