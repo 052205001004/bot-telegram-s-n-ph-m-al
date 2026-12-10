@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test test/worker.test.mjs",
-    "check": "node --check src/index.mjs"
+    "test:postgres": "node --test test/postgres.integration.test.mjs",
+    "check": "node --check src/index.mjs && node --check test/postgres.integration.test.mjs"
   },
   "dependencies": {
     "vietqr": "1.2.0"

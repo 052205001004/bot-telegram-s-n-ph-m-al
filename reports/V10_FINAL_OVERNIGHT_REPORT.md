@@ -21,12 +21,13 @@ The mock migration now passes on an isolated PostgreSQL 16 instance. The first e
 - Storefront + Supabase SQL source contracts: **13/13 passed**. These inspect source only.
 - npm production dependency audit: **0 vulnerabilities**.
 - Node syntax and `git diff --check`: passed at focused checkpoint.
-- Full Python regression after this migration fix: **432/432 passed in 151.727 seconds** using the project virtual environment.
-- Focused Supabase migration source tests: **8/8 passed**. The Worker suite remains **18/18** from the unchanged Worker source checkpoint.
+- Full Python regression after the migration fix: **432/432 passed in 151.727 seconds**.
+- Worker unit suite: **18/18 passed**; migration source contracts: **8/8 passed**.
+- Reusable `npm run test:postgres --prefix cloudflare/worker`: **1/1 passed in 57.881 seconds**. It starts a disposable PostgreSQL 16 container, applies the migration, routes Worker PostgREST requests through a local `psql` adapter, and removes its temporary container/image.
 
 ## Cloud state and actual-runtime evidence
 
-- Supabase project `dncznikfkuqdbtgmdmer`: dashboard Healthy, Mumbai (`ap-south-1`), no cloud migrations/backups; not a separate staging branch. The migration executed successfully against a disposable local PostgreSQL 16 database with Supabase role stubs and the `extensions` schema. The SQL Editor migration was not applied to the cloud project, so cloud runtime remains unverified.
+- Supabase project `dncznikfkuqdbtgmdmer`: dashboard Healthy, Mumbai (`ap-south-1`), no cloud migrations/backups; not a separate staging branch. The migration and the Worker checkout → signed fake webhook → SQL ledger → scheduled MOCK fulfillment → order lookup path pass against disposable local PostgreSQL 16 with Supabase role stubs and the `extensions` schema. The Worker adapter blocks non-local requests. This is not a SePay Test Mode event and does not call HitMeow. The SQL Editor migration was not applied to the cloud project, so cloud runtime remains unverified.
 - Cloudflare: authenticated dashboard showed no Worker/Pages project or URL. Wrangler dry-run was attempted via npm but package resolution/install stalled and was stopped; no deployment was invoked.
 - SePay: no Test Mode webhook, sandbox OCB receiver, sandbox secrets, reference prefix, or inbound sandbox event confirmed. No real payment occurred.
 - VietQR: local generated PNG and payload path are mock-tested only, not bank-scanned or live verified.
@@ -39,6 +40,7 @@ The mock migration now passes on an isolated PostgreSQL 16 instance. The first e
 |---|---|---|
 | `DYNAMIC_VIETQR_VERIFIED` | PARTIAL (mock) | Offline PNG generated with fixture; no provider scan.
 | `LOCAL_POSTGRES_MIGRATION_PASS` | PASS (isolated local PostgreSQL 16) | Migration applied to a disposable DB; mock order, payment, exact replay, changed-payload review, transaction rollback, fulfillment, ledger cost, append-only rejection, RLS and RPC grants passed. Not Supabase cloud.
+| `LOCAL_WORKER_POSTGRES_E2E_PASS` | PASS (fixture only) | Worker catalog/checkout, locally generated QR, fake signed webhook, DB payment ledger, repeat webhook, scheduled mock inventory fulfillment and order lookup passed. No SePay Test Mode or HitMeow API call.
 | `SUPABASE_DATABASE_VERIFIED` | BLOCKED | Cloud project is healthy, but migration remains unapplied there.
 | `CLOUDFLARE_WORKER_DEPLOYED` | BLOCKED | No Worker URL; Wrangler dry-run did not start.
 | `SEPAY_SANDBOX_END_TO_END_PASS` | NOT RUN | No sandbox webhook/event.
@@ -51,4 +53,4 @@ No parity denominator was changed. No 95%, 99%, or 100% parity claim is made. Th
 
 ## Owner actions
 
-See [`OWNER_ACTION_REQUIRED.md`](OWNER_ACTION_REQUIRED.md): rotate the exposed supplier key; configure dedicated SePay OCB sandbox receiver/VA and secrets; apply the mock-only migration to the existing healthy empty Supabase project; provide owner-authored Terms/privacy; and authenticate a supported Wrangler deployment route. No card, paid service, resource deployment, real transfer, purchase, refund or sales opening occurred.
+Rerun the isolated integrated check with `npm run test:postgres --prefix cloudflare/worker` (requires Docker Desktop; first run may fetch `postgres:16-alpine`). See [`OWNER_ACTION_REQUIRED.md`](OWNER_ACTION_REQUIRED.md): rotate the exposed supplier key; configure dedicated SePay OCB sandbox receiver/VA and secrets; apply the mock-only migration to the existing healthy empty Supabase project; provide owner-authored Terms/privacy; and authenticate a supported Wrangler deployment route. No card, paid service, resource deployment, real transfer, purchase, refund or sales opening occurred.

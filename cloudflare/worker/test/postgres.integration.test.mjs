@@ -1,0 +1,264 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import test from "node:test";
+import worker from "../src/index.mjs";
+
+const image = process.env.POSTGRES_TEST_IMAGE || "postgres:16-alpine";
+const container = `lhb-worker-pg-${process.pid}-${Date.now().toString(36)}`;
+const root = resolve(process.cwd(), "../..");
+const migration = resolve(root, "supabase/migrations/20261211000100_web_store_mock_sandbox.sql");
+const dbOrigin = "https://postgres-adapter.test.invalid";
+const dbKey = "local-integration-fixture-only";
+const adapterErrors = [];
+const webhookSecret = "local-webhook-fixture-only";
+const ocAccount = "1234567890";
+const virtualAccount = "SBX12345";
+const serviceEnv = {
+  PAYMENT_MODE: "SANDBOX",
+  SUPPLIER_MODE: "MOCK",
+  CHECKOUT_ENABLED: "1",
+  SUPABASE_URL: dbOrigin,
+  SUPABASE_SERVICE_ROLE_KEY: dbKey,
+  SEPAY_WEBHOOK_SECRET: webhookSecret,
+  WEBHOOK_EVENT_ENCRYPTION_KEY: "2".repeat(64),
+  OCB_ACCOUNT_NUMBER: ocAccount,
+  OCB_VIRTUAL_ACCOUNT: virtualAccount,
+  SEPAY_PAYMENT_REFERENCE_PREFIX: "TST",
+  STORE_TERMS_VERSION: "local-integration-v1",
+  STORE_TERMS_URL: "https://shop.example.invalid/terms",
+  VIETQR_BANK_BIN: "970448",
+  VIETQR_ACCOUNT_NUMBER: ocAccount,
+  VIETQR_ACCOUNT_NAME: "LOCAL MOCK TEST",
+};
+
+function docker(args, input) {
+  return execFileSync("docker", args, {
+    input,
+    encoding: "utf8",
+    stdio: input === undefined ? ["ignore", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
+    maxBuffer: 8 * 1024 * 1024,
+    windowsHide: true,
+  }).trim();
+}
+
+function psql(sql, variables = {}) {
+  const variableArgs = Object.entries(variables).flatMap(([key, value]) => [
+    "-v", `${key}=${value !== null && typeof value === "object" ? JSON.stringify(value) : String(value)}`,
+  ]);
+  return docker([
+    "exec", "-i", container, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+    "-U", "postgres", "-d", "postgres", ...variableArgs,
+  ], sql);
+}
+
+function sqlLiteral(variable) {
+  return `:'${variable}'`;
+}
+
+function rpc(name, params) {
+  let sql;
+  switch (name) {
+    case "create_web_store_order":
+      sql = `select public.create_web_store_order(${sqlLiteral("p_lines")}::jsonb,${sqlLiteral("p_locale")},${sqlLiteral("p_idempotency_key")},${sqlLiteral("p_access_token")},${sqlLiteral("p_terms_version")},${sqlLiteral("p_terms_accepted")}::boolean)::text`;
+      break;
+    case "confirm_sepay_payment":
+      sql = `select public.confirm_sepay_payment(${sqlLiteral("p_transaction_id")}::bigint,${sqlLiteral("p_reference")},${sqlLiteral("p_amount")}::bigint,${sqlLiteral("p_gateway")},${sqlLiteral("p_account_last4")},${sqlLiteral("p_sub_account_hash")},${sqlLiteral("p_account_matches")}::boolean,${sqlLiteral("p_sub_account_matches")}::boolean,${sqlLiteral("p_transfer_type")},${sqlLiteral("p_transaction_at")}::timestamptz,${sqlLiteral("p_payload_sha256")},decode(substr(${sqlLiteral("p_encrypted_payload")},3),'hex'),${sqlLiteral("p_bank_reference")})::text`;
+      break;
+    case "get_web_store_order":
+      sql = `select public.get_web_store_order(${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_access_token")}::text)::text`;
+      break;
+    case "process_web_store_fulfillment":
+      sql = "select public.process_web_store_fulfillment()::text";
+      break;
+    case "expire_web_store_orders":
+      sql = "select public.expire_web_store_orders()::text";
+      break;
+    default:
+      throw new Error(`Unimplemented local RPC: ${name}`);
+  }
+  const output = psql(sql, params);
+  return JSON.parse(output);
+}
+
+function dbFetch(input, options = {}) {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.origin !== dbOrigin) throw new Error("Integration adapter blocks non-local network requests");
+  const headers = new Headers(options.headers || (input instanceof Request ? input.headers : undefined));
+  if (headers.get("apikey") !== dbKey || headers.get("authorization") !== `Bearer ${dbKey}`) {
+    return Promise.resolve(new Response("unauthorized local adapter credential", { status: 401 }));
+  }
+  if (options.method !== "POST" && input instanceof Request && input.method !== "GET") {
+    return Promise.resolve(new Response("unsupported adapter method", { status: 405 }));
+  }
+  try {
+    if (url.pathname === "/rest/v1/web_store_settings" && (options.method || "GET") === "GET") {
+      const row = psql("select row_to_json(s)::text from (select mode,checkout_enabled,payment_code_prefix from public.web_store_settings where singleton) s");
+      return Promise.resolve(new Response(`[${row}]`, { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    if (url.pathname === "/rest/v1/web_store_products" && (options.method || "GET") === "GET") {
+      const rows = psql("select coalesce(json_agg(row_to_json(p)),'[]'::json)::text from (select id,sku,title,price_vnd,stock_on_hand,stock_reserved,active,source_mode from public.web_store_products where active and source_mode='MOCK' order by sku) p");
+      return Promise.resolve(new Response(rows, { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    const match = /^\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url.pathname);
+    if (!match || options.method !== "POST") return Promise.resolve(new Response("not found", { status: 404 }));
+    const params = JSON.parse(String(options.body || "{}"));
+    return Promise.resolve(new Response(JSON.stringify(rpc(match[1], params)), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }));
+  } catch (error) {
+    adapterErrors.push(String(error.message || error));
+    return Promise.resolve(new Response(JSON.stringify({ adapter_error: String(error.message || error) }), {
+      status: 500,
+      headers: { "content-type": "application/json" },
+    }));
+  }
+}
+
+async function hmac(timestamp, body) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(webhookSecret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const prefix = new TextEncoder().encode(`${timestamp}.`);
+  const message = new Uint8Array(prefix.length + body.length);
+  message.set(prefix);
+  message.set(body, prefix.length);
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, message));
+  return `sha256=${Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function vietnamTime(date) {
+  return new Date(date.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 19).replace("T", " ");
+}
+
+test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time mock delivery", { timeout: 120_000 }, async (t) => {
+  const originalFetch = globalThis.fetch;
+  let imageWasPresent = false;
+  try {
+    try { docker(["image", "inspect", image, "--format", "{{.Id}}"]); imageWasPresent = true; } catch { /* pull below */ }
+    if (!imageWasPresent) docker(["pull", image]);
+    docker(["run", "-d", "--rm", "--name", container, "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD=local-only", image]);
+    const deadline = Date.now() + 60_000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      try { docker(["exec", container, "pg_isready", "-U", "postgres", "-d", "postgres"]); ready = true; break; }
+      catch { await new Promise((resolveWait) => setTimeout(resolveWait, 500)); }
+    }
+    assert.equal(ready, true, "temporary PostgreSQL becomes ready");
+
+    psql("create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls; create schema extensions;");
+    docker(["cp", migration, `${container}:/tmp/migration.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/migration.sql"]);
+    assert.equal(psql("select case when checkout_enabled=false and mode='MOCK' then 'ok' else 'bad' end from public.web_store_settings where singleton"), "ok");
+
+    const fixtureId = psql("select id::text from public.web_store_products where sku='V10-MOCK-159K'");
+    assert.match(fixtureId, /^[0-9a-f-]{36}$/i, "migration seeded the deterministic mock fixture");
+    psql("update public.web_store_settings set checkout_enabled=true,payment_code_prefix='TST' where singleton");
+    const env = { ...serviceEnv };
+    globalThis.fetch = dbFetch;
+
+    const config = await worker.fetch(new Request("https://shop.example.invalid/api/config"), env);
+    assert.equal((await config.json()).checkout_enabled, true, "Worker reads sandbox-only local DB settings");
+    const catalog = await worker.fetch(new Request("https://shop.example.invalid/api/products"), env);
+    const catalogBody = await catalog.json();
+    assert.equal(catalog.status, 200);
+    assert.equal(catalogBody.products[0].id, fixtureId);
+    assert.equal(catalogBody.products[0].price_vnd, 180000);
+
+    const accessToken = "a".repeat(64);
+    const checkout = await worker.fetch(new Request("https://shop.example.invalid/api/orders", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "local-e2e-order-0001" },
+      body: JSON.stringify({
+        locale: "en",
+        lines: [{ product_id: fixtureId, quantity: 1 }],
+        access_token: accessToken,
+        terms_version: env.STORE_TERMS_VERSION,
+        terms_accepted: true,
+      }),
+    }), env);
+    const order = await checkout.json();
+    assert.equal(checkout.status, 201, JSON.stringify({ order, adapterErrors }));
+    assert.equal(order.state, "pending_payment");
+    assert.equal(order.payment.amount_vnd, 180000);
+    assert.match(order.payment.reference, /^TST[A-F0-9]{16}$/);
+    assert.match(order.payment.qr_payload, /^data:image\/png;base64,/);
+    assert.equal(psql(`select count(*)::text from public.web_store_orders where id='${order.id}'::uuid and state='pending_payment'`), "1");
+    assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${order.id}'::uuid`), "0", "checkout does not create payment or supplier ledger entries");
+
+    await new Promise((resolveWait) => setTimeout(resolveWait, 1500));
+    const event = {
+      id: 910000003,
+      gateway: "OCB",
+      transactionDate: vietnamTime(new Date(Date.now() + 1000)),
+      accountNumber: ocAccount,
+      subAccount: virtualAccount,
+      code: order.payment.reference,
+      transferType: "in",
+      transferAmount: 180000,
+      referenceCode: "FAKE-LOCAL-E2E",
+    };
+    const raw = new TextEncoder().encode(JSON.stringify(event));
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signedHeaders = {
+      "x-sepay-timestamp": timestamp,
+      "x-sepay-signature": await hmac(timestamp, raw),
+      "content-type": "application/json",
+    };
+    const webhookRequest = () => new Request("https://shop.example.invalid/webhooks/sepay", {
+      method: "POST", headers: signedHeaders, body: raw.slice(),
+    });
+    const paymentResponse = await worker.fetch(webhookRequest(), env);
+    assert.equal(paymentResponse.status, 200, JSON.stringify(adapterErrors));
+    assert.deepEqual(await paymentResponse.json(), { success: true, outcome: "confirmed" }, JSON.stringify(adapterErrors));
+
+    const duplicateResponse = await worker.fetch(webhookRequest(), env);
+    assert.equal(duplicateResponse.status, 200, JSON.stringify(adapterErrors));
+    assert.deepEqual(await duplicateResponse.json(), { success: true, outcome: "duplicate_confirmed" }, JSON.stringify(adapterErrors));
+
+    const waits = [];
+    await worker.scheduled({}, env, { waitUntil: (promise) => waits.push(promise) });
+    await Promise.all(waits);
+    const repeatedWaits = [];
+    await worker.scheduled({}, env, { waitUntil: (promise) => repeatedWaits.push(promise) });
+    await Promise.all(repeatedWaits);
+
+    const orderLookup = await worker.fetch(new Request(`https://shop.example.invalid/api/orders/${order.id}`, {
+      headers: { authorization: `Bearer ${accessToken}` },
+    }), env);
+    const delivered = await orderLookup.json();
+    assert.equal(orderLookup.status, 200, JSON.stringify(adapterErrors));
+    assert.equal(delivered.state, "fulfilled", JSON.stringify(adapterErrors));
+    assert.match(delivered.delivery, /^MOCK:/);
+
+    const persisted = JSON.parse(psql(`select json_build_object(
+      'order_state',(select state from public.web_store_orders where id='${order.id}'::uuid),
+      'payment_events',(select count(*) from public.web_store_payment_events where transaction_id=910000003 and outcome='confirmed'),
+      'ledger_entries',(select count(*) from public.web_store_financial_ledger where order_id='${order.id}'::uuid),
+      'customer_payment',(select amount_vnd from public.web_store_financial_ledger where order_id='${order.id}'::uuid and entry_type='customer_payment'),
+      'mock_cost',(select amount_vnd from public.web_store_financial_ledger where order_id='${order.id}'::uuid and entry_type='mock_supplier_cost'),
+      'job_state',(select state from public.web_store_fulfillment_jobs where order_id='${order.id}'::uuid),
+      'job_attempts',(select attempts from public.web_store_fulfillment_jobs where order_id='${order.id}'::uuid),
+      'delivered_inventory',(select count(*) from public.web_store_mock_inventory where delivered_order_id='${order.id}'::uuid and state='delivered'),
+      'review_events',(select count(*) from public.web_store_review_events where order_id='${order.id}'::uuid)
+    )::text`));
+    assert.deepEqual(persisted, {
+      order_state: "fulfilled",
+      payment_events: 1,
+      ledger_entries: 2,
+      customer_payment: 180000,
+      mock_cost: 159000,
+      job_state: "delivered",
+      job_attempts: 1,
+      delivered_inventory: 1,
+      review_events: 0,
+    });
+    assert.equal(psql("select count(*)::text from public.web_store_financial_ledger where idempotency_key like 'mock-cost:%'"), "1");
+    t.diagnostic("LOCAL_POSTGRES_WORKER_E2E=PASS; fake HMAC webhook only; no SePay sandbox/live payment");
+  } finally {
+    globalThis.fetch = originalFetch;
+    try { docker(["rm", "-f", container]); } catch { /* already removed */ }
+    if (!imageWasPresent) {
+      try { docker(["image", "rm", image]); } catch { /* retain only if Docker still has a dependent object */ }
+    }
+  }
+});
