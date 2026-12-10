@@ -148,6 +148,7 @@ def main():
     from telegram_admin import TelegramAdmin
     from cart import Cart, ProductView
     from wallet import wallet_reply
+    from order_export import export_orders, telegram_csv
     from catalog_ui import catalog_request, category_help
     from supplier import render_catalog
 
@@ -220,10 +221,14 @@ def main():
     test_path = "/test" if testing_stars else ""
 
     def call(method, **payload):
+        if method == "sendDocument":
+            data_to_send, content_type = telegram_csv(payload["chat_id"], payload["document"])
+        else:
+            data_to_send, content_type = json.dumps(payload).encode(), "application/json"
         request = Request(
             "https://api.telegram.org/bot" + token + test_path + "/" + method,
-            data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"}
+            data=data_to_send,
+            headers={"Content-Type": content_type}
         )
         try:
             with urlopen(request, timeout=5 if method == "answerPreCheckoutQuery" else 40) as response:
@@ -288,7 +293,10 @@ def main():
                 owner = message["from"]["id"]
                 args = message["text"].split()
                 try:
-                    if len(args) == 2 and args[0] == "/confirm_cart":
+                    if args == ["/orders_export"]:
+                        call("sendDocument", chat_id=owner, document=export_orders(shop, owner, mode))
+                        continue
+                    elif len(args) == 2 and args[0] == "/confirm_cart":
                         if mode == "LIVE_READ_ONLY":
                             answer = "Giao dịch đang khóa."
                         else:
@@ -365,7 +373,7 @@ def mock_reply(shop, owner, args, mode):
                 ("Đã giao thử" if o["delivery"] else "Chờ xác nhận")
                 for o in shop.orders(owner, page)
             ) or "Không có đơn hàng ở trang này."
-            answer += f"\nTrang {page} · /orders {page + 1}"
+            answer += f"\nTrang {page} · /orders {page + 1} · /orders_export"
         case _:
             answer = ("BWD Auto Shop · Chế độ chỉ xem" if mode == "LIVE_READ_ONLY" else "BWD Auto Shop · Cửa hàng thử nghiệm") + "\nChọn Danh mục để bắt đầu."
     return answer

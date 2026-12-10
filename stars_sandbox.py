@@ -61,7 +61,7 @@ class StarsSandbox:
                 for row in self.stars.history(owner, page)
             ]
             call("sendMessage", chat_id=owner, text=("\n".join(lines) or "Không có đơn Stars ở trang này.") +
-                 f"\nTrang {page} · /orders {page + 1}")
+                 f"\nTrang {page} · /orders {page + 1} · /orders_export")
             return True
         if args[0] == "Đơn":
             return False
