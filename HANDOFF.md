@@ -299,3 +299,5 @@ The latest orchestration and staging record is [reports/V11_OVERNIGHT_PROGRESS.m
 The orchestration register is committed as `70fa8d8544ebe23c808b0519829c447a4a764c71`, pushed and remote-matched; exact-SHA GitHub Actions run `48884877755` passed. Customer order history/warranty cannot safely be exposed to Telegram users yet because `web_store_orders` has no customer/Telegram ownership key.
 
 An independent read-only review found the two new migrations safe with no RLS or RPC grant defect. It flags active Worker version/traffic as P1: the matching asset and unauthenticated 401 probes do not prove that the cart callback handler is serving traffic. Documentation follow-up `8dcb4c0b2d5fc0cb68ca860dd221ce5a51de483e` is pushed and exact-SHA CI run `48885318395` passed.
+
+Latest documentation checkpoint `4861fa862972107f9f8c1cfba3ce15c8734aeb78` is also pushed and remote-matched; exact-SHA GitHub Actions run [48885597408](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48885597408) passed.

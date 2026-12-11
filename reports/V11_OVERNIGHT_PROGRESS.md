@@ -2,6 +2,8 @@
 
 Updated: 2026-12-12 (Asia/Bangkok)
 
+Latest documentation checkpoint: `4861fa862972107f9f8c1cfba3ce15c8734aeb78`, pushed to `main` and exact-SHA CI passed in run [48885597408](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48885597408).
+
 ## Run contract
 
 This run continues V10.1–V10.9 on `main` without changing the customer-website branch. The V11 request defines autonomous orchestration and says to execute Tasks 01–15, but only Task 01 is specified in the material available in this workspace. Tasks 02–15 remain placeholders until their acceptance criteria are supplied; no requirements or pass states are inferred.
