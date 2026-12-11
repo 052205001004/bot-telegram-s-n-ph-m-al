@@ -1,4 +1,13 @@
 
+## SePay Test Mode / Telegram 503 verification — 2026-12-12
+
+- [x] SePay Skill v1.0.4 loaded. No SePay MCP is connected and the `sepay` CLI is unavailable; no package/MCP was installed.
+- [x] Owner dashboard shows one active Test Mode API Access entry named `LHBAppPremiumAI Shop test mode`; only the masked value was observed. The setup checklist remains 7/8. Clicking **Thử kết nối API** returns to API Access and does not perform or display an authentication result.
+- [x] SePay docs specify `GET https://userapi-sandbox.sepay.vn/v2/bank-accounts` with `Authorization: Bearer …` as the connection test. Worker Settings currently has no SePay API token secret, so actual API authentication and transaction listing remain blocked pending a safe owner-controlled credential path. Do not create another key.
+- [x] Read-only public runtime probe: `/api/config` = HTTP 200, `MOCK`, checkout/payments false; unauthenticated `/webhooks/telegram` = HTTP 401; unauthenticated `/webhooks/sepay` = HTTP 503. This confirms the observed 503 is the deliberate SePay MOCK guard, not evidence of Telegram 503. No Telegram token or webhook secret was read.
+- [x] Local verification: Worker tests **45/45**, syntax check passes, PostgreSQL E2E **1/1**. These cover fixture HMAC validation/replay, dynamic local VietQR, payment verification, ledger and mock fulfillment idempotency only; no SePay API call or SePay Test Mode transaction was run.
+- [ ] Remaining: owner-controlled API token storage if an approved server-side read-only adapter is added; matching fresh Test Mode HMAC must be safely configured before a signed SePay delivery; actual SePay API auth/query, webhook delivery, and cloud ledger acceptance are still NOT VERIFIED. Continue to keep payment mode MOCK.
+
 ## V10.7 Admin-only integration checkpoint — 2026-12-12
 
 - [x] Integrate isolated Admin UI and owner-only Worker APIs on `main`; preserve the separate customer website branch.

@@ -1,6 +1,15 @@
 # SePay OCB integration — V10 continuation
 
-Updated: 2026-12-11 (Asia/Bangkok)
+## Fresh Test Mode / Telegram 503 check — 2026-12-12
+
+- SePay Skill v1.0.4 is loaded. No SePay MCP is connected and the `sepay` CLI is not installed. No package or MCP was installed.
+- The owner-controlled Test Mode API Access page displayed one active key named `LHBAppPremiumAI Shop test mode`; the value remained masked. The setup checklist is still 7/8. Selecting **Thử kết nối API** returned to the API Access page without displaying a connection result.
+- Current SePay documentation defines the connection test as `GET https://userapi-sandbox.sepay.vn/v2/bank-accounts` with a Bearer token. Cloudflare Worker Settings contains no SePay API token secret. API authentication and transaction listing therefore remain **NOT VERIFIED**; do not create a duplicate key or copy the token into chat/repo.
+- Public staging probe (no credentials supplied): `/api/config` returned HTTP 200 with `mode=MOCK`, checkout false, payments false; unauthenticated `/webhooks/telegram` returned 401; unauthenticated `/webhooks/sepay` returned 503. Source confirms the latter is the deliberate `PAYMENT_MODE=MOCK` guard. This probe did not reproduce a Telegram 503, and does not establish authenticated Telegram delivery.
+- Worker tests **45/45**, `npm run check` passed, and PostgreSQL Worker integration **1/1** passed. Fixture coverage includes HMAC validation/replay protection, local dynamic VietQR, payment checks, ledger persistence, mock fulfillment and duplicate suppression. These are **mock/local only**, not SePay API or Test Mode evidence.
+- `SEPAY_WEBHOOK_SECRET` exists as an encrypted Worker secret, but its value and match against the Test Mode webhook were not read or verified. The historical handoff requires a fresh matching sandbox HMAC through owner-controlled secret entry before a signed delivery. `PAYMENT_MODE` remains MOCK.
+
+Updated: 2026-12-12 (Asia/Bangkok)
 Source base: `0dd17b011b5ee40f38cb689df8af4c9d5e946ba3` (`main`, equal to `origin/main` at start of this slice). Source checkpoint: `488d2aee6c0e55af3a341ba85f42b3b1707c4ded` (pushed and fetch-verified against `origin/main`).
 
 ## V10 staging continuation — current checkpoint
