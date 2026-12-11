@@ -335,4 +335,6 @@ Reused the existing Telegram cart, shared order records, receipt/outbox and Cron
 
 Local verification passed: Worker 49/49, syntax check and PostgreSQL 16 Worker integration 1/1. These tests use fixtures/fakes and do not prove live Telegram behavior. The implementation does not create payment intents, QR codes, supplier purchases or fulfillment jobs.
 
+Feature commit `482b74d6eaa76feceeb97a575025bec7043dbce0` is pushed to `main`; fetched `origin/main` matched. Exact-SHA GitHub Actions run [48901697503](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48901697503) passed both Python and Worker/PostgreSQL jobs.
+
 Open items: variant/duration line choices, coupon Admin UI, and automatic expiry customer notice. Cloudflare deployment/active traffic and live Telegram testing remain unverified. Do not mark Telegram runtime as verified live. Task 06 requirements have not yet been supplied.

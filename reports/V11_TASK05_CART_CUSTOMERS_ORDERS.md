@@ -30,5 +30,5 @@ Date: 2026-12-12 (Asia/Bangkok)
 
 ## Release state
 
-- Source, migration and staging postflight are complete. The final checkpoint SHA is the corresponding Git commit on `main`. Keep Cloudflare deployment and live Telegram acceptance blocked until an authorized deployment path is available.
+- Feature commit `482b74d6eaa76feceeb97a575025bec7043dbce0` is pushed to `main` and remote-matched. Exact-SHA GitHub Actions [run 48901697503](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48901697503) passed Python and Worker/PostgreSQL jobs. Source, migration and staging postflight are complete. Keep Cloudflare deployment and live Telegram acceptance blocked until an authorized deployment path is available.
 - No website branch, secret, credential, live payment, supplier API, or production project was changed.

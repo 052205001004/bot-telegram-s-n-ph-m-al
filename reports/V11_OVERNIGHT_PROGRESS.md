@@ -118,4 +118,6 @@ See [Telegram customer interface report](TELEGRAM_CUSTOMER_INTERFACE.md) for scr
 | Cloudflare version/traffic and live Telegram replies | BLOCKED | No supported Cloudflare deploy/control-plane access in this session. No actual bot-authored response or live purchase is claimed. |
 | Variants/duration, coupon Admin UI, expiry notice | TODO | Current catalog has no validated variant/cart-line option contract; coupon configuration is trusted database-only; cron does not message customers when an order expires. |
 
-Task 05 source and staging schema are ready for commit/push. Task 06 remains TODO pending its prompt. See [Task 05 report](V11_TASK05_CART_CUSTOMERS_ORDERS.md).
+Task 05 source and staging schema are committed/pushed. Task 06 remains TODO pending its prompt. See [Task 05 report](V11_TASK05_CART_CUSTOMERS_ORDERS.md).
+
+Task 05 feature checkpoint `482b74d6eaa76feceeb97a575025bec7043dbce0` was pushed to `main`; remote SHA matched. Exact-SHA GitHub Actions [run 48901697503](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48901697503) passed Python and Worker/PostgreSQL jobs.
