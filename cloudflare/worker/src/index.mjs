@@ -436,11 +436,17 @@ async function handleTelegram(request, env) {
     }
     return json({ ok: true, ignored: true });
   }
-  if (command.command === "admin_product_add" && !telegramAdminAllowed(command.actorId, env.TELEGRAM_ADMIN_IDS)) {
+  const adminProductCommand = ["admin_product_add", "admin_product_state"].includes(command.command);
+  if (adminProductCommand && !telegramAdminAllowed(command.actorId, env.TELEGRAM_ADMIN_IDS)) {
     // Do not leak whether an administrator allowlist exists or which IDs it contains.
     return json({ ok: true, ignored: true });
   }
   if (command.command === "admin_product_add" && command.args.length > 3500) return json({ error: "invalid_request" }, 400);
+  let productState = null;
+  if (command.command === "admin_product_state") {
+    const match = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+(draft|published|hidden|archived)$/i.exec(command.args.trim());
+    if (match) productState = { productId: match[1], state: match[2].toLowerCase() };
+  }
   let product = null;
   if (command.command === "admin_product_add") {
     try { product = JSON.parse(command.args); } catch { return json({ ok: true, status: "rejected" }); }
@@ -449,7 +455,8 @@ async function handleTelegram(request, env) {
   const catalogCommand = ["products", "catalog", "categories"].includes(command.command) && !command.args;
   const supported = command.command === "start" && !command.args
     || catalogCommand
-    || command.command === "admin_product_add" && Boolean(product);
+    || command.command === "admin_product_add" && Boolean(product)
+    || command.command === "admin_product_state" && Boolean(productState);
   // The catalog reply needs the separately reviewed hybrid schema. Older
   // staging projects still queue the durable welcome when that RPC is missing.
   const acceptedCommand = catalogCommand ? "catalog" : supported ? command.command : "start";
@@ -458,12 +465,19 @@ async function handleTelegram(request, env) {
       p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
     };
     const procedure = acceptedCommand === "catalog" ? "accept_telegram_catalog"
-      : acceptedCommand === "admin_product_add" ? "create_hybrid_product" : "accept_telegram_start";
+      : acceptedCommand === "admin_product_add" ? "create_hybrid_product"
+        : acceptedCommand === "admin_product_state" ? "set_hybrid_product_state" : "accept_telegram_start";
     const params = acceptedCommand === "admin_product_add" ? {
       p_update_id: command.updateId,
       p_chat_id: command.chatId,
       p_actor_telegram_id: command.actorId,
       p_product: product,
+    } : acceptedCommand === "admin_product_state" ? {
+      p_update_id: command.updateId,
+      p_chat_id: command.chatId,
+      p_actor_telegram_id: command.actorId,
+      p_product_id: productState.productId,
+      p_state: productState.state,
     } : startParams;
     let result;
     let usedCatalogFallback = false;
@@ -478,7 +492,9 @@ async function handleTelegram(request, env) {
     const effectiveCommand = usedCatalogFallback ? "start" : acceptedCommand;
     const acceptable = effectiveCommand === "admin_product_add"
       ? ["created", "duplicate", "duplicate_sku", "invalid_product"]
-      : ["queued", "duplicate"];
+      : effectiveCommand === "admin_product_state"
+        ? ["updated", "duplicate", "unchanged", "not_found", "source_unverified"]
+        : ["queued", "duplicate"];
     if (!outcome || !acceptable.includes(outcome.status)) {
       console.warn("telegram", { event: "private_update", command: command.command, outcome: "rpc_rejected" });
       return json({ error: "update_unavailable" }, 503);

@@ -645,6 +645,30 @@ test("hybrid Telegram product creation rejects unknown fields without logging su
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("product lifecycle changes require the numeric Telegram admin allowlist and call only the private RPC", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), body: JSON.parse(options.body) });
+    return new Response(JSON.stringify({ status: "updated", state: "hidden", active: false }), { status: 200 });
+  };
+  const productId = "b9ea88a5-2648-4c44-82ae-cb286ac12009";
+  try {
+    const denied = await worker.fetch(telegramRequest(telegramStart({ text: `/admin_product_state ${productId} hidden` })), telegramEnv({ TELEGRAM_ADMIN_IDS: "9000" }));
+    assert.deepEqual(await denied.json(), { ok: true, ignored: true });
+    assert.equal(calls.length, 0, "non-owner command never reaches the service-role RPC");
+
+    const allowed = await worker.fetch(telegramRequest(telegramStart({ text: `/admin_product_state ${productId} hidden` })), telegramEnv({ TELEGRAM_ADMIN_IDS: "5001" }));
+    assert.deepEqual(await allowed.json(), { ok: true, status: "updated" });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /\/rpc\/set_hybrid_product_state$/);
+    assert.deepEqual(calls[0].body, {
+      p_update_id: 101, p_chat_id: 5001, p_actor_telegram_id: 5001,
+      p_product_id: productId, p_state: "hidden",
+    });
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("manual service owner notification is fail-closed and marked once after send", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];

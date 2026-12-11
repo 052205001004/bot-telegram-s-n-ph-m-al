@@ -13,6 +13,7 @@ const migration = resolve(root, "supabase/migrations/20261211000100_web_store_mo
 const grantsMigration = resolve(root, "supabase/migrations/20261211000200_limit_staging_service_role.sql");
 const telegramMigration = resolve(root, "supabase/migrations/20261211000300_telegram_webhook_mock.sql");
 const hybridMigration = resolve(root, "supabase/migrations/20261211000400_hybrid_catalog_mock.sql");
+const productLifecycleMigration = resolve(root, "supabase/migrations/20261211000500_hybrid_product_lifecycle.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
 const adapterErrors = [];
@@ -94,6 +95,9 @@ function rpc(name, params) {
       break;
     case "create_hybrid_product":
       sql = `select public.create_hybrid_product(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_product")}::jsonb)::text`;
+      break;
+    case "set_hybrid_product_state":
+      sql = `select public.set_hybrid_product_state(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_product_id")}::uuid,${sqlLiteral("p_state")})::text`;
       break;
     case "claim_telegram_outbox":
       sql = "select coalesce(public.claim_telegram_outbox(),'null'::jsonb)::text";
@@ -214,6 +218,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram.sql"]);
     docker(["cp", hybridMigration, `${container}:/tmp/hybrid.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/hybrid.sql"]);
+    docker(["cp", productLifecycleMigration, `${container}:/tmp/product-lifecycle.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/product-lifecycle.sql"]);
     assert.equal(psql(`select case when
       has_column_privilege('service_role','public.web_store_products','sku','select')
       and has_column_privilege('service_role','public.web_store_products','price_vnd','select')
@@ -438,6 +444,22 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     }).status, "duplicate", "replayed admin update does not create a second product");
     const manualProductId = createdManual.product_id;
     assert.equal(psql(`select source_type || ':' || active::text from public.web_store_products where id='${manualProductId}'::uuid`), "MANUAL_SERVICE:true");
+    assert.equal(psql(`select publication_state from public.web_store_products where id='${manualProductId}'::uuid`), "published");
+    assert.deepEqual(rpc("set_hybrid_product_state", {
+      p_update_id: 77105, p_chat_id: 88001, p_actor_telegram_id: 88001,
+      p_product_id: manualProductId, p_state: "hidden",
+    }), { status: "updated", state: "hidden", active: false });
+    assert.equal(psql(`select publication_state || ':' || active::text from public.web_store_products where id='${manualProductId}'::uuid`), "hidden:false");
+    assert.deepEqual(rpc("set_hybrid_product_state", {
+      p_update_id: 77105, p_chat_id: 88001, p_actor_telegram_id: 88001,
+      p_product_id: manualProductId, p_state: "hidden",
+    }), { status: "duplicate" }, "replayed state command cannot repeat the state change");
+    assert.deepEqual(rpc("set_hybrid_product_state", {
+      p_update_id: 77106, p_chat_id: 88001, p_actor_telegram_id: 88001,
+      p_product_id: manualProductId, p_state: "published",
+    }), { status: "updated", state: "published", active: true });
+    assert.equal(psql(`select publication_state || ':' || active::text from public.web_store_products where id='${manualProductId}'::uuid`), "published:true");
+    assert.equal(psql(`select count(*)::text from public.web_store_product_audit where product_id='${manualProductId}'::uuid and action='state_change'`), "2");
     const sharedCatalog = await worker.fetch(new Request("https://shop.example.invalid/api/products"), env);
     const sharedRows = (await sharedCatalog.json()).products;
     assert.ok(sharedRows.some((row) => row.id === manualProductId && row.source_type === "MANUAL_SERVICE"
@@ -463,6 +485,11 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(createdSupplier.status, "created");
     assert.equal(psql(`select active::text from public.web_store_products where id='${createdSupplier.product_id}'::uuid`), "false",
       "supplier mappings stay hidden until the supplier catalog is verified");
+    assert.deepEqual(rpc("set_hybrid_product_state", {
+      p_update_id: 77107, p_chat_id: 88001, p_actor_telegram_id: 88001,
+      p_product_id: createdSupplier.product_id, p_state: "published",
+    }), { status: "source_unverified" }, "supplier products cannot bypass the unverified source gate");
+    assert.equal(psql(`select publication_state || ':' || active::text from public.web_store_products where id='${createdSupplier.product_id}'::uuid`), "draft:false");
 
     const localProduct = { ...productBase, source_type: "LOCAL_INVENTORY", sku: "MOCK-LOCAL-1",
       stock_on_hand: 1, cost_vnd: 1200, price_vnd: 12000, quantity_limit: 2, featured: false, active: true };

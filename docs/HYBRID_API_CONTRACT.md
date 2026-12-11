@@ -11,10 +11,10 @@ Status: canonical source contract for coordination with WEB V2.3. This document 
 | `POST /api/orders` | Validates order lines, terms version and idempotency, then calls `create_web_store_order`. | Currently fails closed while checkout is disabled; no public payment is enabled. |
 | `GET /api/orders/{uuid}` | Reads an order through the access-token RPC. | Bearer order access token; no customer PII or credential is returned. |
 | `GET /api/orders/{uuid}/payment` | Returns payment state; only builds a local QR for an eligible pending intent. | Same bearer order token; unavailable while checkout is disabled. |
-| `POST /webhooks/telegram` | Verifies Telegram's webhook secret header, deduplicates update IDs, and supports `/start`, `/products`, `/catalog`, `/categories`, and allowlisted `/admin_product_add <JSON>`. | Server-to-server only. Unsupported private commands currently fall back to the generic welcome reply; they are not implemented business functions. |
+| `POST /webhooks/telegram` | Verifies Telegram's webhook secret header, deduplicates update IDs, and supports `/start`, `/products`, `/catalog`, `/categories`, allowlisted `/admin_product_add <JSON>`, and `/admin_product_state <uuid> <state>` in source. | Server-to-server only. The product-state command requires numeric `TELEGRAM_ADMIN_IDS`; matching Supabase migration must be applied and Worker deployed before cloud availability. Unsupported private commands currently fall back to the generic welcome reply; they are not implemented business functions. |
 | `POST /webhooks/sepay` | Verifies signed webhook input and records/reconciles events in the mock-capable backend. | Server-to-server only. No successful SePay Test Mode event is established by this contract. |
 
-The V2.3 bundle's proposed admin CRUD, category, manual-service action, inventory, customer, and finance routes do not exist in the Worker route table. The current RPCs `create_hybrid_product`, `accept_telegram_catalog`, and owner-notification claim/finish are `service_role` functions, not public APIs. The Telegram command guard checks numeric IDs from `TELEGRAM_ADMIN_IDS`; the RPC itself relies on the Worker authorization boundary.
+The V2.3 bundle's proposed admin CRUD, category, manual-service action, inventory, customer, and finance routes do not exist in the Worker route table. The current RPCs `create_hybrid_product`, `set_hybrid_product_state`, `accept_telegram_catalog`, and owner-notification claim/finish are `service_role` functions, not public APIs. The Telegram command guard checks numeric IDs from `TELEGRAM_ADMIN_IDS`; the RPC itself relies on the Worker authorization boundary. Migration `20261211000500_hybrid_product_lifecycle.sql` has local PostgreSQL coverage but is not yet applied to staging.
 
 ## Canonical product mapping
 
@@ -31,7 +31,7 @@ The V2.3 bundle's proposed admin CRUD, category, manual-service action, inventor
 | `term` | `duration_label` | Public display metadata. |
 | `warranty` | `warranty_policy` | Owner-provided text; provider warranty is not verified merely by storing it. |
 | `limit` | No exact equivalent | Backend `quantity_limit` currently limits units per order. It is not the V2.3 mock's concurrent active-service capacity. |
-| `state` | `active` | Boolean only. New products default inactive/draft; published vs hidden vs archived cannot be represented distinctly. |
+| `state` | `publication_state` + derived `active` | Four database states: `draft`, `published`, `hidden`, `archived`; `active` is true only for `published`. New products default to draft. An allowlisted Telegram `/admin_product_state <uuid> <state>` command performs an audited, update-ID-idempotent change. Public catalog still returns published rows only. `SUPPLIER_API` rows remain unpublishable until an explicit verification mechanism is implemented. |
 | `promo`, `old`, `directCost`, image gallery | No complete equivalent | Promotional pricing, expense detail and gallery management are not implemented in the backend contract. A single HTTPS `image_url` is metadata only. |
 
 ### Capacity semantics required before implementation
@@ -60,4 +60,4 @@ The V2.3 UI states (`PENDING_PAYMENT`, `PAYMENT_VERIFIED`, `WAITING_FOR_OWNER`, 
 
 ## Proposed operations (not routes yet)
 
-Any later contract for product update/copy/state, category CRUD/reorder, owner manual-service actions, inventory import, customer order history, expenses, or finance summaries needs server-side owner/customer authorization, audit and idempotency, with PostgreSQL integration coverage. Use the existing Worker/Supabase backend; do not create a second production backend or import V2.3 localStorage/demo-role authorization.
+Any later contract for product update/copy, category CRUD/reorder, owner manual-service actions, inventory import, customer order history, expenses, or finance summaries needs server-side owner/customer authorization, audit and idempotency, with PostgreSQL integration coverage. Use the existing Worker/Supabase backend; do not create a second production backend or import V2.3 localStorage/demo-role authorization.
