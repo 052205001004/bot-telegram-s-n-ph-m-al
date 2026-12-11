@@ -14,6 +14,7 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 | Category management | RLS-protected category table and owner Worker RPCs. | Local integration creates category and reads it back. | Backend mock/database tested; live UI actions remain gated on Admin login setup. |
 | Dashboard/order reads | `admin_dashboard_snapshot`, `admin_list_orders`; bounded projections omit customer credentials, delivery payload and PII. | Local Worker/PostgreSQL assertions. | Mock/database tested. |
 | Manual-service owner queue | `admin_list_manual_service_jobs`, `admin_set_manual_service_state`; state changes transact across manual job/order/mock fulfillment with mutation replay protection. | PostgreSQL 16 fixture exercises queue redaction, owner_processing → completed, safe replay, idempotency conflict, zero refund ledger writes, and anonymous execute denial. | Applied on staging and Worker source deployed; owner login still pending. |
+| Product audit log | `admin_list_product_audit` exposes the latest 200 product lifecycle events through an owner-only Worker route; actor IDs and customer fields are omitted. | PostgreSQL 16 test verifies create/state events, redacted projection, and service_role-only RPC grants. | Source and tests pass; migration `20261212000300_admin_product_audit_read.sql` is pending staging application and corresponding Worker deployment. |
 | Supplier markup | Supplier-mapped products derive retail price from cost and markup (default 13%). Supplier publish remains blocked until contract verification. | PostgreSQL fixture asserts 159,000 VND cost → 179,670 VND at 13%, and rejects publish. | Mock/database tested; no HitMeow request. |
 | Browser/database boundary | No service key in browser, no direct DB grants for category/idempotency storage; same-origin mutations; HttpOnly/Secure/SameSite cookie. | Unit/static and PostgreSQL privilege tests. | Migration applied to staging; live read-only checks saw both tables and RLS enabled, and `anon` cannot execute the dashboard RPC. Full live role audit is pending; local PostgreSQL assertions cover the complete grant set. |
 
@@ -51,6 +52,7 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 3. Complete and connect admin operations for inventory, customer directory, warranty, refunds/compensation, notifications, financial audit, HitMeow read-only catalog/balance, and Telegram workflow parity. Manual-service queue is now deployed but awaits an authenticated owner UI test.
 4. `/language` responds safely but selection remains unavailable; implement/enable it only after privacy/terms review and the required migration/flag checks.
 5. SePay test mode, HitMeow read-only and any live supplier behavior remain unverified. No payment, supplier purchase, secret readout or opening was performed.
+6. Inventory, customer directory, warranty, refund/compensation, notifications, financial detail, and expanded Telegram workflows remain unimplemented or gated; audit search is currently limited to 200 product events.
 
 ## Handoff
 

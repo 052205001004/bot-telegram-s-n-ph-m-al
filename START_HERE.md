@@ -9,6 +9,12 @@ Latest checkpoint: Supabase Free staging `LHBAppPremiumAI-Staging` is Healthy an
 - CI run [48733084145](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48733084145) passed Worker **20/20**, syntax, PostgreSQL E2E and Python tests at SHA `5d31c535e7c36a7f77d7e4a2f78201f1e6f1c75d`; revalidation of the tracked Wrangler URL is pending. Read-only Worker runtime passed; this does not verify a SePay Test Mode webhook.
 - The supplier API credential disclosed in chat remains exposed and must be rotated. It was not used. Preserve all prior implementation and the existing untracked `work/` directory.
 
+# Latest V10.7 checkpoint — 2026-12-12
+
+Continue from the pushed `main` checkpoint `afea15e95a4041f9d1f81dc430f878bacc402e7c`. The Admin-only Command Center uses the shared Worker/Supabase backend; the customer storefront and `website-ban-al-va-premium` branch remain out of scope. BotFather confirmed staging `/setdomain` for `lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev`. The Admin Login Widget renders, but owner authentication has not been completed in the browser, so protected UI actions remain unverified. Cloudflare lists Git Worker `c3532e8c` at 100% traffic; a separate Wrangler build `6483a235` is Ready without traffic. Checkout, payment and supplier purchase remain disabled.
+
+Current source follow-up adds a read-only product audit API/UI. Local Worker tests **45/45**, syntax/check, and isolated PostgreSQL 16 integration **1/1** pass; the new migration `20261212000300_admin_product_audit_read.sql` is pending staging application and deployment. Continue with authenticated Admin acceptance after owner browser authorization, then implement the still-open inventory, customer, warranty, notifications, owner refund/compensation, finance detail, and Telegram flows. See [V10.7 Admin status](reports/V10_7_ADMIN_INTEGRATION_STATUS.md), [Admin API contract](docs/ADMIN_API_CONTRACT.md), and [TASKS](TASKS.md).
+
 # LHBAppPremiumAI Shop — hướng dẫn bắt đầu
 
 Customer-facing branding in this source is LHBAppPremiumAI Shop; internal BWD identifiers and existing data remain compatible. Owner logo: `assets/brand/logo.png`. Official support default: `@Lehoaibao09` (can be explicitly disabled with an empty `SUPPORT_USERNAME`).

@@ -549,6 +549,10 @@ async function handleAdminApi(request, env, url) {
     try { return json({ orders: await rpc(env, "admin_list_orders", {}) }); }
     catch { return json({ error: "admin_data_unavailable" }, 503); }
   }
+  if (request.method === "GET" && url.pathname === "/api/admin/audit") {
+    try { return json({ entries: await rpc(env, "admin_list_product_audit", {}) }); }
+    catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
   if (request.method === "GET" && url.pathname === "/api/admin/manual-services") {
     try { return json({ jobs: await rpc(env, "admin_list_manual_service_jobs", {}) }); }
     catch { return json({ error: "admin_data_unavailable" }, 503); }

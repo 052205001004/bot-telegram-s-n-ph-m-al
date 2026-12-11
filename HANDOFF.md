@@ -1,4 +1,10 @@
 
+# Latest V10.7 checkpoint — 2026-12-12
+
+`main` is at `afea15e95a4041f9d1f81dc430f878bacc402e7c` before the current product-audit slice is committed. The approved Admin-only UI shares the Worker and Supabase staging backend; no customer storefront was imported and `website-ban-al-va-premium` was not changed. BotFather confirmed the staging Worker domain. The Telegram Login Widget renders, but owner browser authorization has not been completed, so live authenticated Admin flows remain unverified.
+
+Cloudflare deployment table shows Git version `c3532e8c` at 100% traffic. A separate Wrangler build `6483a235` is Ready and has no allocated traffic. The product-audit follow-up is locally tested (Worker **45/45**, Worker checks/syntax, PostgreSQL 16 integration **1/1**) but migration `20261212000300_admin_product_audit_read.sql` still needs staging application and deployment. Checkout/payment/supplier actions remain disabled. See [V10.7 Admin status](reports/V10_7_ADMIN_INTEGRATION_STATUS.md), [Admin API contract](docs/ADMIN_API_CONTRACT.md), and [TASKS](TASKS.md).
+
 
 ## V10.7 manual-service Admin checkpoint — 2026-12-12
 

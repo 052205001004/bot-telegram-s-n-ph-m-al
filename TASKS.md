@@ -334,6 +334,7 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 - [x] Register the staging Worker domain with BotFather `/setdomain` for `@LHBAppPremiumAI_Bot`; the login widget renders after CSP correction. Owner authorization and authenticated UI acceptance remain open.
 - [ ] Reopen and pass `TELEGRAM_START_VERIFIED` only after a fresh owner-sent `/start` yields a bot-authored message. Current owner report says no reply; older success is not current evidence.
 - [x] Add owner-only Admin manual-service queue and idempotent state transitions; local PostgreSQL fixture verifies redacted reads, state consistency, replay/conflict behavior, no supplier call, and no automatic refund. Staging migration and Worker deployment are verified; live authenticated UI action test remains open.
+- [x] Add a read-only product audit panel over existing lifecycle audit records; local PostgreSQL integration verifies owner gating, a 200-entry bound, event visibility, and redaction. Migration `20261212000300_admin_product_audit_read.sql` still needs authorized staging application and deployment.
 - [ ] Implement remaining Admin flows: inventory, customer, warranty, notifications, owner refund/compensation, financial/audit detail, HitMeow read-only sync/balance.
 - [ ] Continue V10 Telegram functions (catalog/search/details, history, warranty/support, VI/EN preferences/admin and safe purchase/delivery mock acceptance) after runtime gate.
 - [ ] Preserve P2/parity denominator and record cloud/live blockers without claiming mock tests as live verification.

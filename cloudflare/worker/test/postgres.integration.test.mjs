@@ -22,6 +22,7 @@ const telegramAdminHelpRollback = resolve(root, "supabase/rollback/2026121100090
 const telegramLanguageMigration = resolve(root, "supabase/migrations/20261211001000_telegram_language_preferences.sql");
 const adminCoreMigration = resolve(root, "supabase/migrations/20261212000100_admin_dashboard_core.sql");
 const adminManualServicesMigration = resolve(root, "supabase/migrations/20261212000200_admin_manual_services.sql");
+const adminAuditMigration = resolve(root, "supabase/migrations/20261212000300_admin_product_audit_read.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
@@ -127,6 +128,7 @@ function rpc(name, params) {
     case "admin_list_hybrid_products": sql = "select public.admin_list_hybrid_products()::text"; break;
     case "admin_list_categories": sql = "select public.admin_list_categories()::text"; break;
     case "admin_list_orders": sql = "select public.admin_list_orders()::text"; break;
+    case "admin_list_product_audit": sql = "select public.admin_list_product_audit()::text"; break;
     case "admin_save_category":
       sql = `select public.admin_save_category(${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_category")}::jsonb)::text`;
       break;
@@ -275,6 +277,13 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/admin-dashboard-core.sql"]);
     docker(["cp", adminManualServicesMigration, `${container}:/tmp/admin-manual-services.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/admin-manual-services.sql"]);
+    docker(["cp", adminAuditMigration, `${container}:/tmp/admin-product-audit.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/admin-product-audit.sql"]);
+    assert.equal(psql(`select case when
+      has_function_privilege('service_role','public.admin_list_product_audit()','execute')
+      and not has_function_privilege('anon','public.admin_list_product_audit()','execute')
+      and not has_function_privilege('authenticated','public.admin_list_product_audit()','execute')
+      then 'ok' else 'bad' end`), "ok", "audit RPC is only executable by the Worker service role");
     assert.equal(psql(`select case when
       has_column_privilege('service_role','public.web_store_products','sku','select')
       and has_column_privilege('service_role','public.web_store_products','price_vnd','select')
@@ -662,6 +671,13 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     const adminProductsResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", { headers: adminHeaders }), adminEnv);
     const adminProducts = (await adminProductsResponse.json()).products;
     assert.ok(adminProducts.some((row) => row.id === adminCreated.id && row.publication_state === "published"));
+    const adminAuditResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/audit", { headers: adminHeaders }), adminEnv);
+    const adminAudit = (await adminAuditResponse.json()).entries;
+    assert.equal(adminAuditResponse.status, 200);
+    assert.ok(adminAudit.some((entry) => entry.product_id === adminCreated.id && entry.sku === "ADMIN-CORE-MOCK-1" && entry.action === "admin_create"));
+    assert.ok(adminAudit.some((entry) => entry.product_id === adminCreated.id && entry.action === "admin_state"));
+    assert.equal(adminAudit.some((entry) => Object.keys(entry).some((key) => /email|token|payload|telegram_id/i.test(key))), false,
+      "audit projection excludes customer data and actor identifiers");
     const sharedAdminCatalog = await worker.fetch(new Request("https://shop.example.invalid/api/products"), adminEnv);
     assert.ok((await sharedAdminCatalog.json()).products.some((row) => row.id === adminCreated.id), "Admin-created product is shared with public/Telegram catalog contract");
     assert.equal(psql("select count(*)::text from public.web_store_product_audit where product_id=(select id from public.web_store_products where sku='ADMIN-CORE-MOCK-1') and action in ('admin_create','admin_state')"), "2");

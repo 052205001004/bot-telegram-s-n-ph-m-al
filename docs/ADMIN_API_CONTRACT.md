@@ -1,6 +1,6 @@
 # LHB Admin API contract — V10.7 source checkpoint
 
-This is the Admin-only API on the existing Cloudflare Worker and Supabase backend. It reuses the shared product catalog; it does not add a second backend. Source/test evidence is not evidence of staging deployment. Migration `20261212000100_admin_dashboard_core.sql` and `20261212000200_admin_manual_services.sql` add owner RPCs and must be applied to staging before their matching Worker version is used.
+This is the Admin-only API on the existing Cloudflare Worker and Supabase backend. It reuses the shared product catalog; it does not add a second backend. Source/test evidence is not evidence of staging deployment. Migrations `20261212000100_admin_dashboard_core.sql`, `20261212000200_admin_manual_services.sql`, and `20261212000300_admin_product_audit_read.sql` add owner RPCs and must be applied to staging before their matching Worker version is used.
 
 ## Authentication
 
@@ -23,6 +23,7 @@ This is the Admin-only API on the existing Cloudflare Worker and Supabase backen
 | `GET` | `/api/admin/orders` | Recent order state, channel, totals, dates and item snapshots; no access token, customer email, Telegram ID or delivery payload. | Local PostgreSQL tested. |
 | `GET` | `/api/admin/manual-services` | Up to 100 manual service jobs; returns order ID, state, channel, amount, timestamps and SKU/title/quantity only. | Applied to staging and Worker deployed; local PostgreSQL integration tested. Live owner login remains unverified. |
 | `POST` | `/api/admin/manual-services/{uuid}/state` | `{ "state": "owner_processing|awaiting_customer|completed|rejected|review" }`; UUID `Idempotency-Key`. | Owner-only, same-origin, transactional state transition with replay protection; no supplier call or automatic refund. Local PostgreSQL integration tested. |
+| `GET` | `/api/admin/audit` | Latest 200 product audit entries with product ID/SKU/title, action, source and timestamp. Excludes actor IDs and customer fields. | Owner-only Worker route and service_role-only read RPC; local PostgreSQL integration tested. Apply migration `20261212000300_admin_product_audit_read.sql` to staging before deployment. |
 
 Product request supports `id`, `sku`, `title`, `title_en`, `description`, `description_en`, `price_vnd`, `cost_vnd`, `markup_percent`, `source_type`, `source_product_key`, `category_key`, `image_url`, `processing_window`, `duration_label`, `warranty_policy`, `quantity_limit`, `show_website`, `show_telegram`, `sort_order`, and `featured`. Unknown fields are rejected in the database function. Supplier products use the entered markup (default 13%) to calculate retail price, remain MOCK, and cannot be published while supplier contract/sync is unverified. Product creates default to draft. Inventory is not mutated by this endpoint.
 
@@ -34,4 +35,4 @@ Manual service actions update the manual-job, order and MOCK fulfillment states 
 
 ## Not implemented in this source slice
 
-Customer directory, warranty decisions, inventory import/stock adjustment, supplier balance/catalog sync, supplier purchase, refund/compensation approval, notifications management, CSV/XLS export and full audit search do not yet have Admin HTTP/RPC flows here. Storefront UI displays these as unavailable and fail-closed. Existing Telegram/local Admin implementations are not proof they are connected to this Worker.
+Customer directory, warranty decisions, inventory import/stock adjustment, supplier balance/catalog sync, supplier purchase, refund/compensation approval, notifications management, CSV/XLS export and full audit search do not yet have Admin HTTP/RPC flows here. The new audit route is read-only and limited to product lifecycle events. Storefront UI displays remaining unsupported flows as unavailable and fail-closed. Existing Telegram/local Admin implementations are not proof they are connected to this Worker.

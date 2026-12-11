@@ -977,6 +977,8 @@ test("Admin APIs fail closed before authentication and login requires same origi
   assert.equal(denied.status, 401);
   const manualQueueDenied = await worker.fetch(new Request("https://shop.example/api/admin/manual-services"), {});
   assert.equal(manualQueueDenied.status, 401);
+  const auditDenied = await worker.fetch(new Request("https://shop.example/api/admin/audit"), {});
+  assert.equal(auditDenied.status, 401);
   const manualMutationDenied = await worker.fetch(new Request("https://shop.example/api/admin/manual-services/11111111-1111-4111-8111-111111111111/state", {
     method: "POST", headers: { "content-type": "application/json", "idempotency-key": "22222222-2222-4222-8222-222222222222", origin: "https://shop.example" },
     body: JSON.stringify({ state: "completed" }),

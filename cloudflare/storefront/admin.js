@@ -1,7 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 const money = (value) => new Intl.NumberFormat("vi-VN").format(Number(value || 0)) + " ₫";
-const state = { view: "overview", products: [], categories: [], orders: [], manualJobs: [], overview: null };
+const state = { view: "overview", products: [], categories: [], orders: [], manualJobs: [], audit: [], overview: null };
 const labels = { overview: "Tổng quan", products: "Sản phẩm", categories: "Danh mục", orders: "Đơn hàng", manual: "Dịch vụ xử lý thủ công", inventory: "Kho riêng", supplier: "Nguồn hàng", finance: "Báo cáo tài chính", audit: "Audit log" };
 const status = (message, bad = false) => { const el = $("#status"); el.textContent = message || ""; el.className = `status-line${bad ? " error" : ""}`; };
 
@@ -37,6 +37,7 @@ async function load(view) {
   if (view === "categories") state.categories = (await api("/api/admin/categories")).categories || [];
   if (view === "orders") state.orders = (await api("/api/admin/orders")).orders || [];
   if (view === "manual") state.manualJobs = (await api("/api/admin/manual-services")).jobs || [];
+  if (view === "audit") state.audit = (await api("/api/admin/audit")).entries || [];
 }
 
 function overviewView() {
@@ -106,15 +107,20 @@ function manualServicesView() {
 }
 
 function placeholderView(view) {
-  const statusMap={inventory:"Nhập kho và phân bổ tồn kho cần RPC ledger an toàn; màn hình sẽ được bật sau bước kiểm chứng. Không ghi trực tiếp bảng tồn kho.",supplier:"HitMeow API chưa được xác minh. Không có balance, sync hoặc purchase live; mọi thao tác mua nhà cung cấp đều khóa.",finance:"Báo cáo đang hiển thị snapshot read-only từ ledger trên trang tổng quan. Refund và compensation chỉ owner-approve sau khi API nghiệp vụ được bổ sung.",audit:"Audit log ghi nhận thay đổi sản phẩm ở database nhưng API xem audit chưa được bật."};
+  const statusMap={inventory:"Nhập kho và phân bổ tồn kho cần RPC ledger an toàn; màn hình sẽ được bật sau bước kiểm chứng. Không ghi trực tiếp bảng tồn kho.",supplier:"HitMeow API chưa được xác minh. Không có balance, sync hoặc purchase live; mọi thao tác mua nhà cung cấp đều khóa.",finance:"Báo cáo đang hiển thị snapshot read-only từ ledger trên trang tổng quan. Refund và compensation chỉ owner-approve sau khi API nghiệp vụ được bổ sung."};
   return `<section class="panel muted-block"><div class="panel-head"><h2>${labels[view]}</h2><span class="pill gold">Chưa bật · fail closed</span></div><p>${statusMap[view]}</p></section>`;
+}
+
+function auditView() {
+  const rows=state.audit.map(entry=>`<tr><td>${new Date(entry.created_at).toLocaleString("vi-VN")}</td><td><code>${esc(entry.sku)}</code></td><td>${esc(entry.title)}</td><td>${esc(entry.action)}</td><td>${esc(entry.source_type)}</td></tr>`).join("");
+  return `<section class="panel"><div class="panel-head"><div><h2>Product audit log</h2><p>Tối đa 200 thay đổi sản phẩm gần nhất. Chỉ đọc; không chứa thông tin khách hàng hay payload giao hàng.</p></div></div><div class="table-wrap"><table><thead><tr><th>Thời gian</th><th>SKU</th><th>Sản phẩm</th><th>Thao tác</th><th>Nguồn</th></tr></thead><tbody>${rows||"<tr><td colspan='5'>Chưa có thay đổi được ghi nhận.</td></tr>"}</tbody></table></div></section>`;
 }
 
 async function render() {
   $("#page-title").textContent = labels[state.view];
   document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("active",b.dataset.view===state.view));
   status("Đang tải dữ liệu từ backend…");
-  try { await load(state.view); $("#view").innerHTML = state.view==="overview"?overviewView():state.view==="products"?productsView():state.view==="categories"?categoriesView():state.view==="orders"?ordersView():state.view==="manual"?manualServicesView():placeholderView(state.view); status(""); bind(); }
+  try { await load(state.view); $("#view").innerHTML = state.view==="overview"?overviewView():state.view==="products"?productsView():state.view==="categories"?categoriesView():state.view==="orders"?ordersView():state.view==="manual"?manualServicesView():state.view==="audit"?auditView():placeholderView(state.view); status(""); bind(); }
   catch (error) { $("#view").innerHTML = `<section class="panel"><h2>Dữ liệu chưa khả dụng</h2><p>${esc(error.message)}</p><p>Worker/API hoặc migration Admin chưa sẵn sàng. Không dùng dữ liệu mock trong trình duyệt.</p></section>`; status("Không tải được dữ liệu Admin.",true); }
 }
 function bind() {
