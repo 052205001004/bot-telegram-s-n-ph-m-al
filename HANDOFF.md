@@ -325,4 +325,14 @@ Latest documentation checkpoint `4861fa862972107f9f8c1cfba3ce15c8734aeb78` is al
 - Audited the current supplier adapter/provider/catalog/balance/purchase code and fetched the public CanBoSo Buyer API 2.3.0 Swagger spec without credentials. The spec confirms only a Telegram Buyer API; it does not establish that HitMeow/@Premikey_bot issues these keys or shares the reseller wallet. No authenticated request or live supplier action was made. See [Task 04 audit](reports/V11_TASK04_HITMEOW_RESELLER.md).
 - Pricing now supports percentage, additive VND, and fixed retail price strategies in the existing owner-admin rule scopes, with versioned SQLite migration and legacy percentage preservation. The default remains 13%. Supplier catalog sync remains isolated from internal/manual inventory.
 - Commit `d64b5cf7efe50d941d5b7dcf0264676b5c2d6564` is pushed and matches `origin/main`. Focused suites passed 135/135 plus a final Admin audit-view test 1/1; exact-SHA GitHub Actions run [48896182955](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48896182955) passed Python and Worker/PostgreSQL jobs.
-- Blocked acceptance: verified HitMeow account/API mapping, safe new credential, authenticated read-only catalog/balance/orders, supplier warranty contract, and supplier cost-change owner notifications. Live purchase stays disabled; ambiguous purchases are never retried. Task05 criteria are not yet supplied.
+- Blocked acceptance: verified HitMeow account/API mapping, safe new credential, authenticated read-only catalog/balance/orders, supplier warranty contract, and supplier cost-change owner notifications. Live purchase stays disabled; ambiguous purchases are never retried. Task 05 is recorded below.
+
+## V11 Task 05 — cart, customers and order management (2026-12-12)
+
+Implementation and acceptance details: [reports/V11_TASK05_CART_CUSTOMERS_ORDERS.md](reports/V11_TASK05_CART_CUSTOMERS_ORDERS.md).
+
+Reused the existing Telegram cart, shared order records, receipt/outbox and Cron. Added numeric private Telegram profile mapping, server-priced MOCK checkout, coupon checks, order history/detail/cancel and expiry cleanup. The staging migration was applied once as `20261211234906:telegram_customer_orders`. Staging remains `MOCK` with checkout disabled; direct customer-table access is denied and only `service_role` may call the RPC.
+
+Local verification passed: Worker 49/49, syntax check and PostgreSQL 16 Worker integration 1/1. These tests use fixtures/fakes and do not prove live Telegram behavior. The implementation does not create payment intents, QR codes, supplier purchases or fulfillment jobs.
+
+Open items: variant/duration line choices, coupon Admin UI, and automatic expiry customer notice. Cloudflare deployment/active traffic and live Telegram testing remain unverified. Do not mark Telegram runtime as verified live. Task 06 requirements have not yet been supplied.

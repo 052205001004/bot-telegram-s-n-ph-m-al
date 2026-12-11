@@ -36,7 +36,7 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 - Focused verification: `test_pricing`, supplier catalog/balance/provider/checkout suites, Telegram admin, and Admin web suite passed **135/135**; the Admin audit-view regression passed **1/1** after the final column selection adjustment. `py_compile` and `git diff --check` pass. Commit `d64b5cf7efe50d941d5b7dcf0264676b5c2d6564` is pushed and remote-matched; exact-SHA GitHub Actions run [48896182955](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48896182955) passed.
 - Official API evidence: public CanBoSo Buyer API Swagger 2.3.0, read without credentials. Rate limits, fields and routes are recorded in `reports/V11_TASK04_HITMEOW_RESELLER.md`.
 - Safety: no credential/API key read or transmitted, no authenticated supplier requests, purchase, wallet deduction, top-up, live payment, or deployment. HitMeow identity and wallet linkage remain unverified; purchase remains locked. The source-level cost-change owner alert also remains open.
-- Task05 prompt is unavailable in the current handoff; it remains TODO until its requirements are provided.
+- Task05 was subsequently provided and is recorded below; Task06 scope remains pending.
 
 ## Current V10 continuation checkpoint
 
@@ -102,3 +102,20 @@ No root cause is claimed for reported no-response, latency, or 503. Traffic allo
 | Cloudflare deploy / active traffic / real Telegram button acceptance | BLOCKED | No Cloudflare deploy/control-plane tool or Wrangler credential is available. Local tests cannot prove that Telegram users receive the new UI. |
 
 See [Telegram customer interface report](TELEGRAM_CUSTOMER_INTERFACE.md) for screen behavior and dependencies. Do not mark `TELEGRAM_RUNTIME_VERIFIED` or Task 03 `VERIFIED` until the Worker deployment and actual Telegram button replies are observed.
+
+## Task 05 — Cart, customers and order management (2026-12-12)
+
+| Gate | Status | Evidence / remaining action |
+|---|---|---|
+| Existing order model reused | TESTED | Telegram uses the shared order and order-item records, existing cart, receipt, outbox, RPC boundary, and Cron. No duplicate order subsystem. |
+| Customer profile and private ownership | TESTED | Numeric `chat_id == telegram_user_id`; private order history/detail/cancel are owner-scoped; local PostgreSQL covers cross-chat denial. |
+| Server price, stock, limits, coupons | TESTED | Local integration verifies stale-price re-read, current availability, quantity limit, percent/fixed coupon, use cap, allowlist and positive total. |
+| Duplicate/concurrent checkout | TESTED | Receipt replay and concurrent per-chat check produced one order; no payment intent or fulfillment job. |
+| Order cancel/expiry | TESTED | Cancellation releases stock/coupon reservation; Cron expiry releases reservations and sets terminal `expired`. |
+| Source routing metadata | TESTED | Order items snapshot one of the three allowed source types; local inventory checkout additionally checks available MOCK inventory. Actual supplier/manual/local fulfillment remains on existing paid-order workflow and was not activated by Telegram test orders. |
+| Worker tests / syntax / PostgreSQL 16 | TESTED | Worker 49/49; `npm run check`; PostgreSQL Worker integration 1/1, local MOCK fixture and fake calls only. |
+| Staging migration and postflight | VERIFIED | `20261211234906:telegram_customer_orders`; RLS and RPC grants verified; staging is `MOCK` / checkout off and existing manual order states remain allowed. |
+| Cloudflare version/traffic and live Telegram replies | BLOCKED | No supported Cloudflare deploy/control-plane access in this session. No actual bot-authored response or live purchase is claimed. |
+| Variants/duration, coupon Admin UI, expiry notice | TODO | Current catalog has no validated variant/cart-line option contract; coupon configuration is trusted database-only; cron does not message customers when an order expires. |
+
+Task 05 source and staging schema are ready for commit/push. Task 06 remains TODO pending its prompt. See [Task 05 report](V11_TASK05_CART_CUSTOMERS_ORDERS.md).

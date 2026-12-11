@@ -387,6 +387,9 @@ function privateTelegramCommand(update, botUsername = "") {
     updateId: update.update_id,
     chatId: message.chat.id,
     actorId: message.from.id,
+    username: typeof message.from.username === "string" ? message.from.username.slice(0, 64) : null,
+    firstName: typeof message.from.first_name === "string" ? message.from.first_name.slice(0, 128) : null,
+    lastName: typeof message.from.last_name === "string" ? message.from.last_name.slice(0, 128) : null,
     // Vietnamese is the store default; an explicit saved preference overrides
     // this fallback inside the server-side screen RPC.
     locale: "vi",
@@ -412,10 +415,13 @@ function privateTelegramCallback(update) {
       || !Number.isSafeInteger(query.from?.id) || query.from.id < 1
       || message?.chat?.type !== "private" || !Number.isSafeInteger(message.chat.id)
       || message.chat.id < 1 || message.chat.id !== query.from.id) return null;
-  const match = /^(shop:(?:home|products|featured|categories|search|language)|shop:product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:category:[a-z0-9][a-z0-9_-]{0,45}(?::[1-9][0-9]{0,3})?|shop:c:[a-z0-9][a-z0-9_-]{0,45}:[1-9][0-9]{0,3}|shop:page:(?:products|featured|categories):[1-9][0-9]{0,3}|shop:language:(?:vi|en)|shop:cart(?::(?:(?:add|remove):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|qty:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:0|[1-9]|10)|clear(?::(?:yes|no))?))?)$/i.exec(query.data);
+  const match = /^(shop:(?:home|products|featured|categories|search|language|orders|checkout)|shop:order(?::cancel)?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:category:[a-z0-9][a-z0-9_-]{0,45}(?::[1-9][0-9]{0,3})?|shop:c:[a-z0-9][a-z0-9_-]{0,45}:[1-9][0-9]{0,3}|shop:page:(?:products|featured|categories):[1-9][0-9]{0,3}|shop:language:(?:vi|en)|shop:cart(?::(?:(?:add|remove):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|qty:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:0|[1-9]|10)|clear(?::(?:yes|no))?))?)$/i.exec(query.data);
   if (!match) return null;
   return {
     updateId: update.update_id, chatId: message.chat.id, actorId: query.from.id,
+    username: typeof query.from.username === "string" ? query.from.username.slice(0, 64) : null,
+    firstName: typeof query.from.first_name === "string" ? query.from.first_name.slice(0, 128) : null,
+    lastName: typeof query.from.last_name === "string" ? query.from.last_name.slice(0, 128) : null,
     queryId: query.id, data: match[1], locale: "vi",
   };
 }
@@ -754,6 +760,33 @@ async function handleTelegram(request, env, ctx) {
         return json({ error: "update_unavailable" }, 503);
       }
     }
+    const orderDetailMatch = /^shop:order:([0-9a-f-]{36})$/i.exec(data);
+    const orderCancelMatch = /^shop:order:cancel:([0-9a-f-]{36})$/i.exec(data);
+    const orderAction = data === "shop:checkout" ? "checkout"
+      : data === "shop:orders" ? "orders"
+        : orderDetailMatch ? "detail" : orderCancelMatch ? "cancel" : null;
+    if (orderAction) {
+      try {
+        const result = await rpc(env, "telegram_order_action", {
+          p_update_id: callback.updateId, p_chat_id: callback.chatId, p_telegram_user_id: callback.actorId,
+          p_locale: callback.locale, p_action: orderAction,
+          p_order_id: orderDetailMatch?.[1] || orderCancelMatch?.[1] || null, p_coupon: null,
+          p_username: callback.username, p_first_name: callback.firstName, p_last_name: callback.lastName,
+        });
+        const outcome = Array.isArray(result) ? result[0] : result;
+        const normal = ["queued", "duplicate", "not_found", "not_cancellable", "cart_changed",
+          "coupon_unavailable", "coupon_not_applicable", "mock_mode_required", "invalid_total"].includes(outcome?.status);
+        if (!normal) return json({ error: "order_unavailable" }, 503);
+        await callbackAck;
+        if (outcome.status === "queued") ctx?.waitUntil?.(sendTelegramOutboxOne(env));
+        console.info("telegram", { event: "customer_order", action: orderAction, outcome: outcome.status });
+        return json({ ok: true, status: outcome.status });
+      } catch {
+        await callbackAck;
+        console.warn("telegram", { event: "customer_order", action: orderAction, outcome: "rpc_failed" });
+        return json({ error: "order_unavailable" }, 503);
+      }
+    }
     const callbackAction = productMatch ? "product" : categoryMatch ? "category" : selectionMatch ? "language" : data.slice("shop:".length);
     const selection = selectionMatch?.[1] || "";
     const procedure = selection ? "accept_telegram_language_preference" : "accept_telegram_callback";
@@ -838,6 +871,14 @@ async function handleTelegram(request, env, ctx) {
     return json({ error: "invalid_request" }, 400);
   }
   const languageSelection = command.args.trim().toLowerCase();
+  const orderArgs = command.args.trim();
+  const orderIdArg = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderArgs)
+    ? orderArgs : null;
+  const couponArg = /^[A-Za-z0-9_-]{3,32}$/.test(orderArgs) ? orderArgs.toUpperCase() : null;
+  const customerOrderAction = command.command === "orders" && !orderArgs ? "orders"
+    : command.command === "checkout" && (!orderArgs || couponArg) ? "checkout"
+      : command.command === "order" && orderIdArg ? "detail"
+        : command.command === "cancel_order" && orderIdArg ? "cancel" : null;
   const validLanguageCommand = command.command === "language"
     && (!languageSelection || ["vi", "en", "off"].includes(languageSelection));
   if (command.command !== "language" && env.TELEGRAM_LANGUAGE_PREFERENCES_ENABLED === "1") {
@@ -872,11 +913,12 @@ async function handleTelegram(request, env, ctx) {
     || validLanguageCommand
     || command.command === "myid" && !command.args
     || validQuery
+    || Boolean(customerOrderAction)
     || command.command === "admin_product_add" && Boolean(product)
     || command.command === "admin_product_state" && Boolean(productState);
   // The catalog reply needs the separately reviewed hybrid schema. Older
   // staging projects still queue the durable welcome when that RPC is missing.
-  const acceptedCommand = catalogCommand ? "catalog" : queryCommand && validQuery ? "product_query" : supported ? command.command : "start";
+  const acceptedCommand = catalogCommand ? "catalog" : queryCommand && validQuery ? "product_query" : customerOrderAction ? "telegram_order" : supported ? command.command : "start";
   try {
     const startParams = {
       p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
@@ -885,6 +927,7 @@ async function handleTelegram(request, env, ctx) {
       ? "accept_telegram_store_screen"
       : acceptedCommand === "language" ? "accept_telegram_language_preference"
       : acceptedCommand === "product_query" ? "accept_telegram_product_query"
+      : acceptedCommand === "telegram_order" ? "telegram_order_action"
       : acceptedCommand === "myid" ? "accept_telegram_identity"
         : ["admin", "language", "menu"].includes(acceptedCommand) ? "accept_telegram_command"
       : acceptedCommand === "admin_product_add" ? "create_hybrid_product"
@@ -913,6 +956,12 @@ async function handleTelegram(request, env, ctx) {
       p_locale: command.locale,
       p_action: command.command,
       p_query: command.args.trim(),
+    } : acceptedCommand === "telegram_order" ? {
+      p_update_id: command.updateId, p_chat_id: command.chatId, p_telegram_user_id: command.actorId,
+      p_locale: command.locale, p_action: customerOrderAction,
+      p_order_id: customerOrderAction === "detail" || customerOrderAction === "cancel" ? orderIdArg : null,
+      p_coupon: customerOrderAction === "checkout" ? couponArg : null,
+      p_username: command.username, p_first_name: command.firstName, p_last_name: command.lastName,
     } : acceptedCommand === "admin_product_add" ? {
       p_update_id: command.updateId,
       p_chat_id: command.chatId,
@@ -1248,6 +1297,7 @@ export default {
     console.info("telegram", { event: "scheduled", outcome: "started" });
     ctx.waitUntil(Promise.all([
       rpc(env, "expire_web_store_orders", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "order_expiry", outcome: "failed" })),
+      rpc(env, "expire_telegram_mock_orders", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "telegram_order_expiry", outcome: "failed" })),
       rpc(env, "process_web_store_fulfillment", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "mock_fulfillment", outcome: "failed" })),
       rpc(env, "review_stale_telegram_outbox", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "telegram_stale_review", outcome: "failed" })),
       ensureTelegramWebhook(env).then((ready) => console.info("telegram", { event: "scheduled_task", task: "webhook_setup", outcome: ready ? "ready" : "not_ready" })),

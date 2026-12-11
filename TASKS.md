@@ -422,3 +422,13 @@ Feature checkpoint: `56ae9d41a6b4ea42c2138c93139acf014c611545` is pushed to `mai
 - [ ] Mark Task 03 VERIFIED only after deployment and real Telegram button replies pass. Until then `TELEGRAM_RUNTIME_VERIFIED` remains BLOCKED.
 
 Report: [reports/TELEGRAM_CUSTOMER_INTERFACE.md](reports/TELEGRAM_CUSTOMER_INTERFACE.md). Progress: [reports/V11_OVERNIGHT_PROGRESS.md](reports/V11_OVERNIGHT_PROGRESS.md).
+
+## V11.0 Task 05 — cart, customers and order management — 2026-12-12
+
+- [x] Reuse Telegram cart, shared web-store order tables, receipt/outbox and Cron; add private customer mapping, server-priced mock checkout, limited-use test coupons, history/detail/cancel and automatic expiration.
+- [x] Preserve source snapshots for `SUPPLIER_API`, `MANUAL_SERVICE`, and `LOCAL_INVENTORY`; check available mock inventory for local-stock products. No supplier call, payment intent, QR, fulfillment job or live transaction is created.
+- [x] Worker 49/49, `npm run check`, PostgreSQL 16 Worker integration 1/1. Details and limitations: [Task 05 report](reports/V11_TASK05_CART_CUSTOMERS_ORDERS.md).
+- [x] Applied staging migration once after local verification. Recorded migration version `20261211234906`; postflight confirms staging remains `MOCK` / checkout disabled, service-role-only RPCs, RLS, and preservation of existing manual-service order states.
+- [ ] Cloudflare Worker deployment/active traffic and actual Telegram interaction are not verified; do not mark runtime acceptance as live.
+- [ ] Variant/duration selection has no validated catalog/cart-line schema yet; coupon Admin UI and automatic-expiry Telegram notice are not implemented.
+- Task 06 criteria have not been supplied in the current conversation. Continue with Task 06 when its scope is provided; do not invent it.
