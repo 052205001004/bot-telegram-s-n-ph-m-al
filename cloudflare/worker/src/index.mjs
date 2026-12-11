@@ -628,12 +628,25 @@ export default {
   },
 
   async scheduled(controller, env, ctx) {
-    if (!ALLOWED_MODES.has(modeOf(env)) || env.SUPPLIER_MODE !== "MOCK" || !env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+    const modeAllowed = ALLOWED_MODES.has(modeOf(env));
+    const supplierMock = env.SUPPLIER_MODE === "MOCK";
+    const supabaseConfigured = Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);
+    if (!modeAllowed || !supplierMock || !supabaseConfigured) {
+      console.warn("telegram", {
+        event: "scheduled",
+        outcome: "skipped",
+        mode_allowed: modeAllowed,
+        supplier_mock: supplierMock,
+        supabase_configured: supabaseConfigured,
+      });
+      return;
+    }
+    console.info("telegram", { event: "scheduled", outcome: "started" });
     ctx.waitUntil(Promise.all([
-      rpc(env, "expire_web_store_orders", {}).catch(() => undefined),
-      rpc(env, "process_web_store_fulfillment", {}).catch(() => undefined),
-      rpc(env, "review_stale_telegram_outbox", {}).catch(() => undefined),
-      ensureTelegramWebhook(env),
+      rpc(env, "expire_web_store_orders", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "order_expiry", outcome: "failed" })),
+      rpc(env, "process_web_store_fulfillment", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "mock_fulfillment", outcome: "failed" })),
+      rpc(env, "review_stale_telegram_outbox", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "telegram_stale_review", outcome: "failed" })),
+      ensureTelegramWebhook(env).then((ready) => console.info("telegram", { event: "scheduled_task", task: "webhook_setup", outcome: ready ? "ready" : "not_ready" })),
       sendTelegramOutboxOne(env),
     ]));
   },

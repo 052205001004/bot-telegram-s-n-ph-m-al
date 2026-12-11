@@ -489,7 +489,12 @@ test("Telegram webhook asks Telegram to retry when durable update persistence fa
 
 test("scheduled Telegram delivery uses the encrypted-store token and marks uncertain sends for review", async () => {
   const originalFetch = globalThis.fetch;
+  const originalInfo = console.info;
+  const originalWarn = console.warn;
   const calls = [];
+  const diagnostics = [];
+  console.info = (...args) => diagnostics.push(JSON.stringify(args));
+  console.warn = (...args) => diagnostics.push(JSON.stringify(args));
   globalThis.fetch = async (url, options = {}) => {
     calls.push({ url: String(url), options });
     if (String(url).endsWith("/rpc/claim_telegram_outbox")) {
@@ -504,6 +509,10 @@ test("scheduled Telegram delivery uses the encrypted-store token and marks uncer
       waitUntil(promise) { waits.push(promise); },
     });
     await Promise.all(waits);
+    const renderedDiagnostics = diagnostics.join("\n");
+    assert.match(renderedDiagnostics, /"event":"scheduled","outcome":"started"/);
+    assert.equal(renderedDiagnostics.includes("mock-token-not-a-real-credential"), false);
+    assert.equal(renderedDiagnostics.includes(telegramSecret), false);
     const telegramCall = calls.find((call) => call.url.includes("api.telegram.org"));
     assert.ok(telegramCall);
     assert.match(telegramCall.url, /mock-token-not-a-real-credential\/sendMessage$/);
@@ -514,7 +523,11 @@ test("scheduled Telegram delivery uses the encrypted-store token and marks uncer
     const finish = calls.find((call) => call.url.endsWith("/rpc/finish_telegram_outbox"));
     assert.ok(finish);
     assert.deepEqual(JSON.parse(finish.options.body), { p_update_id: 101, p_sent: false });
-  } finally { globalThis.fetch = originalFetch; }
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.info = originalInfo;
+    console.warn = originalWarn;
+  }
 });
 
 test("Telegram setup verifies bot identity and registers only the fixed HTTPS route", async () => {
