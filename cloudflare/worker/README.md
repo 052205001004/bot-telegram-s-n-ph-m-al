@@ -6,7 +6,7 @@ This Worker is a separate non-Telegram storefront boundary. Telegram digital goo
 
 - `PAYMENT_MODE` is `MOCK` by default. The Worker accepts only `MOCK` or `SANDBOX`; `LIVE` is rejected.
 - Checkout stays disabled unless explicit sandbox configuration, terms, an owner-confirmed payment reference prefix, a verified local QR renderer, and `SUPPLIER_MODE=MOCK` are present. The checked-in configuration sets `CHECKOUT_ENABLED=0`.
-- The service role key, SePay HMAC secret, webhook encryption key, and OCB sandbox identifiers belong in Cloudflare Worker secrets/variables only. Never place them in the storefront or Git.
+- The Supabase server secret key (`sb_secret_...`) or legacy `service_role` JWT, SePay HMAC secret, webhook encryption key, and OCB sandbox identifiers belong in Cloudflare Worker secrets/variables only. Supabase secret API keys are sent only in the `apikey` header; legacy service-role JWTs are sent in both `apikey` and `Authorization: Bearer`. Never place them in the storefront or Git.
 - Configure a dedicated Supabase sandbox project/database for SePay Test Mode. Never direct sandbox events at production storage.
 - Do not set a production bank account, live webhook secret, live payment code, or live supplier configuration in this Worker.
 

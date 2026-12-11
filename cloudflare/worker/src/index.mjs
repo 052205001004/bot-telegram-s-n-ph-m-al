@@ -139,6 +139,14 @@ async function readJson(request, limit = MAX_API_BYTES) {
   }
 }
 
+function supabaseApiHeaders(apiKey) {
+  const headers = { apikey: apiKey };
+  // Supabase's newer secret keys are API keys, not JWTs. They belong in
+  // apikey only; legacy service_role keys remain JWTs and need Authorization.
+  if (!String(apiKey).startsWith("sb_secret_")) headers.authorization = `Bearer ${apiKey}`;
+  return headers;
+}
+
 async function rpc(env, name, params) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw new Error("database_unavailable");
   const base = String(env.SUPABASE_URL).replace(/\/+$/, "");
@@ -146,8 +154,7 @@ async function rpc(env, name, params) {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-      authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      ...supabaseApiHeaders(env.SUPABASE_SERVICE_ROLE_KEY),
     },
     body: JSON.stringify(params),
   });
@@ -164,7 +171,7 @@ async function supabaseProducts(env) {
   url.searchParams.set("source_mode", "eq.MOCK");
   url.searchParams.set("order", "sku.asc");
   const response = await fetch(url, {
-    headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` },
+    headers: supabaseApiHeaders(env.SUPABASE_SERVICE_ROLE_KEY),
   });
   if (!response.ok) throw new Error("database_request_failed");
   const rows = await response.json();
@@ -187,7 +194,7 @@ async function supabaseSettings(env) {
   url.searchParams.set("singleton", "eq.true");
   url.searchParams.set("limit", "1");
   const response = await fetch(url, {
-    headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` },
+    headers: supabaseApiHeaders(env.SUPABASE_SERVICE_ROLE_KEY),
   });
   if (!response.ok) throw new Error("database_request_failed");
   const rows = await response.json();
@@ -433,4 +440,4 @@ export default {
   },
 };
 
-export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr };
+export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr, supabaseApiHeaders };

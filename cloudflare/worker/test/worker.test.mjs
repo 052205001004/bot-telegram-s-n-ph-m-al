@@ -5,6 +5,14 @@ import worker, { __test } from "../src/index.mjs";
 const secret = "sandbox-secret-for-fixtures-only";
 const now = Math.floor(Date.now() / 1000);
 
+test("Supabase secret API keys use apikey only; legacy JWT keys also use Bearer", () => {
+  assert.deepEqual(__test.supabaseApiHeaders("sb_secret_fixture-only"), { apikey: "sb_secret_fixture-only" });
+  assert.deepEqual(__test.supabaseApiHeaders("legacy-service-role-jwt"), {
+    apikey: "legacy-service-role-jwt",
+    authorization: "Bearer legacy-service-role-jwt",
+  });
+});
+
 async function signature(timestamp, body) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const prefix = new TextEncoder().encode(`${timestamp}.`);
