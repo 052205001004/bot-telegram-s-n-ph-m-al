@@ -164,6 +164,76 @@ test("product listing queries and maps the migration's stock columns", async () 
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("product listing falls back safely when the staging database lacks hybrid columns", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    const requested = new URL(String(url));
+    requests.push(requested);
+    if (requests.length === 1) {
+      return new Response(JSON.stringify({ code: "42703", message: "column web_store_products.title_en does not exist" }), {
+        status: 400, headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify([{
+      id: "11111111-1111-4111-8111-111111111111", sku: "V10-MOCK-159K", title: "Fixture",
+      description: "Staging mock fixture", price_vnd: 180000, stock_on_hand: 1, stock_reserved: 0,
+      active: true, source_mode: "MOCK",
+    }]), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const response = await worker.fetch(new Request("https://shop.example/api/products"), sandboxEnv());
+    assert.equal(response.status, 200);
+    assert.equal(requests.length, 2, "only a missing-column response triggers the legacy read");
+    assert.match(requests[0].searchParams.get("select"), /title_en/);
+    assert.deepEqual(requests[1].searchParams.get("select").split(","), [
+      "id", "sku", "title", "description", "price_vnd", "stock_on_hand", "stock_reserved", "active", "source_mode",
+    ]);
+    assert.equal(requests[1].searchParams.get("active"), "eq.true");
+    assert.equal(requests[1].searchParams.get("source_mode"), "eq.MOCK");
+    const body = await response.json();
+    assert.equal(body.products.length, 1);
+    assert.equal(body.products[0].source_type, "UNCLASSIFIED");
+    assert.deepEqual(body.products[0].channels, { website: true, telegram: false });
+    assert.equal(body.products[0].stock_count, 1);
+    assert.equal(body.products[0].customer_fields.length, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("product listing falls back safely when staging has only the base MOCK schema", async () => {
+  const originalFetch = globalThis.fetch;
+  const requested = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(String(url));
+    requested.push(parsed);
+    if (requested.length === 1) return new Response(JSON.stringify({
+      code: "PGRST204", message: "Could not find the 'title_en' column of 'web_store_products' in the schema cache",
+    }), { status: 400, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify([{
+      id: "22222222-2222-4222-8222-222222222222", sku: "V10-MOCK-159K", title: "Fixture MOCK",
+      description: "Staging fixture", price_vnd: 180000, stock_on_hand: 1, stock_reserved: 0,
+      active: true, source_mode: "MOCK",
+    }]), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const response = await worker.fetch(new Request("https://shop.example/api/products"), sandboxEnv());
+    assert.equal(response.status, 200);
+    assert.equal(requested.length, 2);
+    assert.equal(requested[1].searchParams.get("select"), "id,sku,title,description,price_vnd,stock_on_hand,stock_reserved,active,source_mode");
+    assert.equal(requested[1].searchParams.has("show_website"), false);
+    assert.deepEqual((await response.json()).products[0], {
+      id: "22222222-2222-4222-8222-222222222222", sku: "V10-MOCK-159K", name: "Fixture MOCK",
+      name_vi: "Fixture MOCK", name_en: "Fixture MOCK", source_type: "UNCLASSIFIED",
+      title: { vi: "Fixture MOCK", en: "Fixture MOCK" },
+      description: { vi: "Staging fixture", en: "" },
+      description_vi: "Staging fixture", description_en: "", price_vnd: 180000,
+      stock_count: 1, category_key: null, image_url: null, processing_window: "", duration_label: "",
+      warranty_policy: "", quantity_limit: 1, customer_fields: [],
+      channels: { website: true, telegram: false }, sort_order: 0, featured: false,
+    });
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("webhook rejects missing, stale and forged authentication before database access", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
@@ -497,11 +567,12 @@ test("Telegram webhook acknowledges unsupported private commands through the ded
     assert.equal(replay.status, 200);
     assert.deepEqual(await replay.json(), { ok: true, status: "duplicate" });
     assert.equal(calls.length, 4);
-    assert.ok(calls.every(({ url }) => url.endsWith("/rpc/accept_telegram_start")));
+    assert.match(calls[0].url, /\/rpc\/accept_telegram_catalog$/);
+    assert.ok(calls.slice(1).every(({ url }) => url.endsWith("/rpc/accept_telegram_start")));
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("hybrid catalog command reports through the durable welcome and product creation fails closed for unlisted admins", async () => {
+test("hybrid catalog command uses its catalog RPC and product creation fails closed for unlisted admins", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, options) => {
@@ -511,7 +582,7 @@ test("hybrid catalog command reports through the durable welcome and product cre
   try {
     const catalog = await worker.fetch(telegramRequest(telegramStart({ text: "/products" })), telegramEnv());
     assert.deepEqual(await catalog.json(), { ok: true, status: "queued" });
-    assert.match(calls[0].url, /\/rpc\/accept_telegram_start$/);
+    assert.match(calls[0].url, /\/rpc\/accept_telegram_catalog$/);
     assert.deepEqual(calls[0].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi" });
 
     const product = {
@@ -530,6 +601,25 @@ test("hybrid catalog command reports through the durable welcome and product cre
     assert.deepEqual(calls[1].body, {
       p_update_id: 101, p_chat_id: 5001, p_actor_telegram_id: 5001, p_product: product,
     });
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("catalog command degrades to the durable welcome only when its RPC is absent", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push(String(url));
+    if (calls.at(-1).endsWith("/rpc/accept_telegram_catalog")) {
+      return new Response(JSON.stringify({ code: "PGRST202", message: "function is not in schema cache" }), { status: 404 });
+    }
+    return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+  };
+  try {
+    const response = await worker.fetch(telegramRequest(telegramStart({ text: "/products" })), telegramEnv());
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, status: "queued" });
+    assert.match(calls[0], /\/rpc\/accept_telegram_catalog$/);
+    assert.match(calls[1], /\/rpc\/accept_telegram_start$/);
   } finally { globalThis.fetch = originalFetch; }
 });
 

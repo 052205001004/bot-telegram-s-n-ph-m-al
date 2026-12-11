@@ -163,7 +163,13 @@ async function rpc(env, name, params) {
     },
     body: JSON.stringify(params),
   });
-  if (!response.ok) throw new Error("database_request_failed");
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    const error = new Error("database_request_failed");
+    error.status = response.status;
+    error.code = typeof payload?.code === "string" ? payload.code : null;
+    throw error;
+  }
   return response.json();
 }
 
@@ -176,9 +182,24 @@ async function supabaseProducts(env) {
   url.searchParams.set("source_mode", "eq.MOCK");
   url.searchParams.set("show_website", "eq.true");
   url.searchParams.set("order", "featured.desc,sort_order.asc,sku.asc");
-  const response = await fetch(url, {
+  let response = await fetch(url, {
     headers: supabaseApiHeaders(env.SUPABASE_SERVICE_ROLE_KEY),
   });
+  let legacySchema = false;
+  if (!response.ok && response.status === 400) {
+    // The hybrid catalog migration is not assumed to exist on every staging
+    // database. Fall back only for a missing-column/schema-cache error.
+    const details = await response.text();
+    if (/PGRST204|42703|column .* does not exist|could not find .*column.*schema cache/i.test(details)) {
+      legacySchema = true;
+      const legacyUrl = new URL(`${base}/rest/v1/web_store_products`);
+      legacyUrl.searchParams.set("select", "id,sku,title,description,price_vnd,stock_on_hand,stock_reserved,active,source_mode");
+      legacyUrl.searchParams.set("active", "eq.true");
+      legacyUrl.searchParams.set("source_mode", "eq.MOCK");
+      legacyUrl.searchParams.set("order", "sku.asc");
+      response = await fetch(legacyUrl, { headers: supabaseApiHeaders(env.SUPABASE_SERVICE_ROLE_KEY) });
+    }
+  }
   if (!response.ok) throw new Error("database_request_failed");
   const rows = await response.json();
   if (!Array.isArray(rows)) throw new Error("database_response_invalid");
@@ -188,7 +209,7 @@ async function supabaseProducts(env) {
     name: String(row.title || "").slice(0, 160),
     name_vi: String(row.title || "").slice(0, 160),
     name_en: String(row.title_en || row.title || "").slice(0, 160),
-    source_type: String(row.source_type || "SUPPLIER_API"),
+    source_type: legacySchema ? "UNCLASSIFIED" : String(row.source_type || "SUPPLIER_API"),
     title: { vi: String(row.title || "").slice(0, 160), en: String(row.title_en || row.title || "").slice(0, 160) },
     description: { vi: String(row.description || "").slice(0, 4000), en: String(row.description_en || "").slice(0, 4000) },
     description_vi: String(row.description || "").slice(0, 4000),
@@ -202,9 +223,9 @@ async function supabaseProducts(env) {
     warranty_policy: String(row.warranty_policy || "").slice(0, 1000),
     quantity_limit: parseInteger(row.quantity_limit, { min: 1, max: 20 }) ?? 1,
     customer_fields: Array.isArray(row.customer_fields) ? row.customer_fields.filter((field) => ["email", "display_name", "order_note"].includes(field)) : [],
-    channels: { website: row.show_website === true, telegram: row.show_telegram === true },
+    channels: { website: legacySchema || row.show_website === true, telegram: !legacySchema && row.show_telegram === true },
     sort_order: parseInteger(row.sort_order, { min: -100000, max: 100000 }) ?? 0,
-    featured: row.featured === true,
+    featured: !legacySchema && row.featured === true,
   })).filter((row) => row.sku && row.price_vnd !== null);
 }
 
@@ -423,32 +444,44 @@ async function handleTelegram(request, env) {
     try { product = JSON.parse(command.args); } catch { return json({ ok: true, status: "rejected" }); }
     if (!product || typeof product !== "object" || Array.isArray(product)) return json({ ok: true, status: "rejected" });
   }
+  const catalogCommand = ["products", "catalog", "categories"].includes(command.command) && !command.args;
   const supported = command.command === "start" && !command.args
+    || catalogCommand
     || command.command === "admin_product_add" && Boolean(product);
-  // Staging has only the durable /start receipt/outbox migration today. Reuse its
-  // idempotent welcome for unsupported commands so they are answered and cannot
-  // poison the retry queue; this does not implement the command's business logic.
-  const acceptedCommand = supported ? command.command : "start";
+  // The catalog reply needs the separately reviewed hybrid schema. Older
+  // staging projects still queue the durable welcome when that RPC is missing.
+  const acceptedCommand = catalogCommand ? "catalog" : supported ? command.command : "start";
   try {
-    const procedure = acceptedCommand === "start" ? "accept_telegram_start" : "create_hybrid_product";
-    const params = acceptedCommand === "start" ? {
+    const startParams = {
       p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
-    } : {
+    };
+    const procedure = acceptedCommand === "catalog" ? "accept_telegram_catalog"
+      : acceptedCommand === "admin_product_add" ? "create_hybrid_product" : "accept_telegram_start";
+    const params = acceptedCommand === "admin_product_add" ? {
       p_update_id: command.updateId,
       p_chat_id: command.chatId,
       p_actor_telegram_id: command.actorId,
       p_product: product,
-    };
-    const result = await rpc(env, procedure, params);
+    } : startParams;
+    let result;
+    let usedCatalogFallback = false;
+    try {
+      result = await rpc(env, procedure, params);
+    } catch (error) {
+      if (acceptedCommand !== "catalog" || !["PGRST202", "42883"].includes(error?.code)) throw error;
+      result = await rpc(env, "accept_telegram_start", startParams);
+      usedCatalogFallback = true;
+    }
     const outcome = Array.isArray(result) ? result[0] : result;
-    const acceptable = acceptedCommand === "admin_product_add"
+    const effectiveCommand = usedCatalogFallback ? "start" : acceptedCommand;
+    const acceptable = effectiveCommand === "admin_product_add"
       ? ["created", "duplicate", "duplicate_sku", "invalid_product"]
       : ["queued", "duplicate"];
     if (!outcome || !acceptable.includes(outcome.status)) {
       console.warn("telegram", { event: "private_update", command: command.command, outcome: "rpc_rejected" });
       return json({ error: "update_unavailable" }, 503);
     }
-    console.info("telegram", { event: "private_update", command: command.command, outcome: outcome.status });
+    console.info("telegram", { event: "private_update", command: command.command, outcome: usedCatalogFallback ? "catalog_unavailable_welcome_queued" : outcome.status });
     return json({ ok: true, status: outcome.status === "invalid_product" || outcome.status === "duplicate_sku" ? "rejected" : outcome.status });
   } catch {
     // Telegram retries non-2xx responses. The database RPC claims update_id and

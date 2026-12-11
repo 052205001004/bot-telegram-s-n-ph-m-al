@@ -1,5 +1,14 @@
 
 
+# V10.2 — Worker staging compatibility and Telegram catalog RPC (2026-12-11)
+
+- [x] Verify latest source checkpoint before work: `d027f99b95f926f06ab4a46fb27598667276ddfc` on `main` and `origin/main`; preserve untracked `work/` and `UNIVERSAL_CHATGPT_SKILL_BRIDGE/`.
+- [x] Reproduce live `GET /api/products` failure on the active staging Worker: HTTP 503 because its hybrid-column query targets migration `20261211000400_hybrid_catalog_mock.sql`, which is not applied to staging. `GET /api/config` remains HTTP 200 and reports MOCK with checkout/payments disabled.
+- [x] Add a fail-closed legacy-schema fallback for catalog reads, limited to recognized missing-column/schema-cache errors. Legacy rows are labelled `UNCLASSIFIED`, expose no supplier/cost metadata, and are marked website-only; no Telegram availability is inferred.
+- [x] Route `/products`, `/catalog`, and `/categories` to `accept_telegram_catalog` when the hybrid RPC exists; if only that RPC is missing, queue the existing durable welcome instead of returning a retrying 503. Other missing Telegram business flows remain explicitly unimplemented.
+- [x] Extend tests for schema fallback, catalog RPC, missing-RPC compatibility, replay dedupe, and a local PostgreSQL Worker → catalog outbox → one-time Telegram mock-send flow. Worker tests **37/37**, `npm run check` passed, PostgreSQL harness **1/1** passed; no external payment or purchase was used.
+- [ ] Live staging catalog RPC and Telegram catalog message remain pending because hybrid migration `20261211000400_hybrid_catalog_mock.sql` has not been approved/applied. This migration changes staging product visibility by deactivating all products except the labelled fixture; it is not safe to run without confirming the target and accepting that effect. See `reports/V10.2_TELEGRAM_RUNTIME.md`.
+
 - [x] Add offline VietQR PNG renderer with OCB BIN 970448 check and webhook-account consistency guard; use mock receiver only in tests.
 - [x] Pin `vietqr@1.2.0` (MIT), lock dependencies, audit production dependency tree.
 - [x] Hardening: private replay helper, version-matched Terms on idempotent conflict, deterministic UUID stock locks, reject transaction timestamps before intent creation.

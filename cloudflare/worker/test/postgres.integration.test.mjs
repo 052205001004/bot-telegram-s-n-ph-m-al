@@ -331,14 +331,34 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(psql("select count(*)::text from public.telegram_update_receipts where update_id=77001"), "1");
     assert.equal(psql("select count(*)::text from public.telegram_outbox where update_id=77001"), "1");
 
+    const catalogUpdate = {
+      update_id: 77003,
+      message: { chat: { id: 88001, type: "private" }, from: { id: 88001, language_code: "vi" }, text: "/products" },
+    };
+    const catalogRequest = () => new Request("https://shop.example.invalid/webhooks/telegram", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": telegramSecret },
+      body: JSON.stringify(catalogUpdate),
+    });
+    const catalogAccepted = await worker.fetch(catalogRequest(), telegramEnv);
+    assert.deepEqual(await catalogAccepted.json(), { ok: true, status: "queued" });
+    const catalogReplay = await worker.fetch(catalogRequest(), telegramEnv);
+    assert.deepEqual(await catalogReplay.json(), { ok: true, status: "duplicate" });
+    assert.equal(psql("select count(*)::text from public.telegram_update_receipts where update_id=77003"), "1");
+    assert.equal(psql("select count(*)::text from public.telegram_outbox where update_id=77003"), "1");
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77003"), /V10 Test Product.*180000 VND.*LOCAL_INVENTORY/);
+
     let telegramSends = 0;
     globalThis.fetch = async (input, options) => {
       if (String(input).includes("api.telegram.org")) {
         telegramSends += 1;
-        assert.deepEqual(JSON.parse(options.body), {
-          chat_id: 88001,
-          text: "LHBAppPremiumAI Shop | Tài khoản AI & App Premium\nMọi ứng dụng Premium – Một nơi duy nhất.\nDanh mục đang được hoàn thiện. Hỗ trợ: @Lehoaibao09",
-        });
+        const sent = JSON.parse(options.body);
+        assert.equal(sent.chat_id, 88001);
+        if (telegramSends === 1) {
+          assert.equal(sent.text, "LHBAppPremiumAI Shop | Tài khoản AI & App Premium\nMọi ứng dụng Premium – Một nơi duy nhất.\nDanh mục đang được hoàn thiện. Hỗ trợ: @Lehoaibao09");
+        } else {
+          assert.match(sent.text, /V10 Test Product.*180000 VND.*LOCAL_INVENTORY/);
+        }
         return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 });
       }
       return dbFetch(input, options);
@@ -353,7 +373,12 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     const repeatedWaits = [];
     await worker.scheduled({}, telegramEnv, { waitUntil: (promise) => repeatedWaits.push(promise) });
     await Promise.all(repeatedWaits);
-    assert.equal(telegramSends, 1, "a completed greeting is not sent again by later scheduler runs");
+    assert.equal(telegramSends, 2, "the next scheduled run drains the one queued catalog response");
+    assert.equal(psql("select status from public.telegram_outbox where update_id=77003"), "sent");
+    const noDuplicateWaits = [];
+    await worker.scheduled({}, telegramEnv, { waitUntil: (promise) => noDuplicateWaits.push(promise) });
+    await Promise.all(noDuplicateWaits);
+    assert.equal(telegramSends, 2, "later scheduler runs do not resend either completed Telegram response");
 
     assert.equal(psql("select public.accept_telegram_start(77002,88002,'en')->>'status'"), "queued");
     const uncertainClaim = JSON.parse(psql("select public.claim_telegram_outbox()::text"));
