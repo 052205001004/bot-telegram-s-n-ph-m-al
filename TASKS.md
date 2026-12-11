@@ -7,7 +7,8 @@
 - [x] Applied migration `20261212000400_telegram_inline_store_menu.sql` to verified Supabase staging after read-only preflight found the schema objects absent. Migration history records `20261211211202` as `telegram_inline_store_menu`.
 - [x] Postflight confirms `reply_markup`, pending-action and language-preference tables, RLS on both new tables, 12 security-definer RPCs, zero execute grants to `anon`/`authenticated`, and service-role execute grants. Commerce remains `MOCK`; checkout remains disabled.
 - [x] Re-ran Worker tests **46/46**, syntax check, and isolated PostgreSQL E2E **1/1** after migration; no live payment or supplier action used.
-- [ ] Push checkpoint and verify Cloudflare source SHA, active version and traffic. Do not treat Ready as active traffic.
+- [x] Pushed source plus handoff updates to `main`; remote SHA matches `0c06a32b04ab3befdcfab2a2b012fbe23fd4c911`.
+- [ ] Exact-SHA GitHub Actions run has not appeared yet. Wrangler is unavailable and dashboard browser access is unavailable in this chat, so Cloudflare source SHA, active version, and traffic allocation remain unverified. Public `/api/config` returns HTTP 200 and confirms MOCK/checkout-off only; it does not identify the deployed version.
 - [ ] Verify actual `/start`, category, search, product detail and language replies on `@LHBAppPremiumAI_Bot` after rollout. Unit/PostgreSQL fixtures are not live Telegram evidence. Existing checkout remains disabled.
 - [ ] Remaining Telegram journeys not included in this slice: customer cart/orders/account, warranty request/history, and richer owner controls. Direct support link works. Do not label the full V10.7 Telegram feature set complete.
 

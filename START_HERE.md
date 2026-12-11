@@ -19,7 +19,7 @@ Source SHA `595b45d6bea3fe5bf79da9cce7bb55f8e11d5c0d` is pushed to `main` and ma
 
 ## Latest V10.9 checkpoint (2026-12-12)
 
-Telegram inline menu source checkpoint `76114e5773a0455f0b1f02925aebbe2f3bca0b8c` is on local `main`, one commit ahead of `origin/main`. Migration `20261212000400_telegram_inline_store_menu.sql` is applied to verified Supabase staging and postflight confirms RLS/service-only RPC permissions; payment mode is `MOCK` and checkout is disabled. Worker tests **46/46**, syntax check and isolated PostgreSQL E2E **1/1** pass. Push, Cloudflare active traffic and fresh real Telegram menu replies are still pending; do not claim live menu acceptance yet. Preserve the untracked `work/` and `UNIVERSAL_CHATGPT_SKILL_BRIDGE/` directories.
+Telegram inline menu source checkpoint `76114e5773a0455f0b1f02925aebbe2f3bca0b8c` is included in pushed `main` SHA `0c06a32b04ab3befdcfab2a2b012fbe23fd4c911`, matching `origin/main`. Migration `20261212000400_telegram_inline_store_menu.sql` is applied to verified Supabase staging and postflight confirms RLS/service-only RPC permissions; payment mode is `MOCK` and checkout is disabled. Worker tests **46/46**, syntax check and isolated PostgreSQL E2E **1/1** pass. No exact-SHA Actions run is visible; Cloudflare active version/traffic and fresh real Telegram menu replies remain unverified. Preserve the untracked `work/` and `UNIVERSAL_CHATGPT_SKILL_BRIDGE/` directories.
 
 Customer-facing branding in this source is LHBAppPremiumAI Shop; internal BWD identifiers and existing data remain compatible. Owner logo: `assets/brand/logo.png`. Official support default: `@Lehoaibao09` (can be explicitly disabled with an empty `SUPPORT_USERNAME`).
 
