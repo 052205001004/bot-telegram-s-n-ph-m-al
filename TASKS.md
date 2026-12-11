@@ -9,8 +9,9 @@
 - [x] Fresh Telegram Web check: `/start`, `/admin`, and `/language` each received one actual bot-authored reply. `/language` clearly says selection is unavailable; web Admin login and protected actions remain unverified.
 - [x] `TELEGRAM_START_VERIFIED` is PASS for the new `/start` observation. Prior historical silence was not reproduced; its cause remains undetermined.
 - [x] Admin product panel now loads categories with products, lets draft/hidden items publish and published items hide, and blocks state changes for archived entries. Source contract, JavaScript syntax and diff checks pass.
-- [ ] Roll out the latest product-panel update and verify it through an authenticated Admin session; BotFather domain registration is required for Telegram Login Widget.
-- Worker tests after route fix: **45/45**, PostgreSQL integration **1/1**, `npm run check` passes; exact-SHA GitHub Actions `48839950102` passed. Checkout remains disabled; no real payment/supplier transaction used.
+- [x] Latest product-panel asset is rolled out: public `GET /admin.js` is HTTP 200 and contains category-loading plus publish/hide controls. This does not verify authenticated UI actions.
+- [ ] Register the staging Worker hostname through BotFather `/setdomain` and verify the Admin UI through an authenticated owner session.
+- Worker tests after route fix: **45/45**, PostgreSQL integration **1/1**, `npm run check` passes; exact-SHA GitHub Actions `48841509401` passed on source SHA `84b67019c99c9c5ee88f4bcfdfbc9c35b1384b43`. Checkout remains disabled; no real payment/supplier transaction used.
 
 
 # V10.4 — Telegram acceptance and credential register (2026-12-11)
