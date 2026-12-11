@@ -16,7 +16,7 @@
 - [x] Add authenticated loopback-only, read-only admin reconciliation for MOCK storefront snapshots; compares review orders to payment/cost ledger and expected fulfillment state, and redacts customer, delivery, and bank fields. PostgreSQL DSN remains unset by default.
 - [x] Add optional localhost PostgreSQL reader for the loopback MOCK admin view. It requires a non-privileged RLS role with exact column SELECT grants, has no write path, and remains unconfigured by default; the isolated DB harness verifies it end to end.
 - [x] Measure repeatable low-load local catalog, signed mock webhook, and authenticated admin/PostgreSQL fixture latency; record environment, sample counts, percentiles, reproduction commands, and cloud limitations in [V10 Local Performance Baseline](reports/V10_LOCAL_PERFORMANCE_BASELINE.md). No production performance defect found; no runtime change.
-- [ ] Finish owner-authored terms/privacy, cloud backup/restore strategy and final report. Supabase schema/ACL and Worker read-only catalog connectivity are verified; no cloud order/payment writes have run.
+- [ ] Owner-authored Terms/privacy approval and cloud backup/restore rehearsal remain outstanding. Final acceptance reports are updated. Supabase schema/ACL and Worker read-only catalog connectivity are verified; no cloud order/payment writes have run.
 - [ ] Cloud admin review remains blocked: the optional admin reader only permits loopback PostgreSQL and stays unset by default; no cloud `service_role` access or remote database reader is configured.
 
 ## V10 current checkpoint — 2026-12-11 (MOCK cloud catalog connected)
@@ -37,7 +37,7 @@
 - [x] Update bilingual storefront hero slogan to the requested VI/EN wording; source test passed 6/6.
 - [x] Run final local regression: Python 435/435 (101.986 s), focused supplier/purchase/checkout 52/52, migration contract 9/9, Worker 23/23, PostgreSQL integration 1/1, slogan source 6/6, Worker syntax check. A prior full run had transient Windows socket 10053; isolated test and subsequent full suite passed.
 - [x] Commit/push checkpoint `1c4d722771f91cc383aa401fcecaab349b919e44`; fetch confirmed `HEAD == origin/main`. GitHub Actions run `48743217041` passed on the exact SHA. Pages now serves both hero slogans; HTTPS config remains MOCK with checkout/payments disabled and catalog returns only the fixture.
-- [x] Validate `20261211000200_limit_staging_service_role.sql` in isolated PostgreSQL, apply to staging, and verify limited grants, required RPCs, MOCK mode, disabled checkout, and Worker read-only catalog. GitHub CI remains pending for the source checkpoint.
+- [x] Validate `20261211000200_limit_staging_service_role.sql` in isolated PostgreSQL, apply to staging, and verify limited grants, required RPCs, MOCK mode, disabled checkout, and Worker read-only catalog. Docs-only acceptance checkpoint also passed GitHub Actions run `48743555030`.
 - [ ] Configure and verify public endpoint rate limits after confirming Cloudflare plan/feature.
 - [ ] Remaining external acceptance: rotate HitMeow and SePay credentials; verify HitMeow wallet relationship read-only; accept a SePay sandbox event; resolve Telegram username ownership; configure private cloud admin; validate cloud backup/restore; configure Cloudflare rate limits; owner-approve terms and confirm provider fees.
 
