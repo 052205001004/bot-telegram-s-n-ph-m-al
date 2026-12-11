@@ -1,8 +1,8 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 const money = (value) => new Intl.NumberFormat("vi-VN").format(Number(value || 0)) + " ₫";
-const state = { view: "overview", products: [], categories: [], orders: [], overview: null };
-const labels = { overview: "Tổng quan", products: "Sản phẩm", categories: "Danh mục", orders: "Đơn hàng", inventory: "Kho riêng", supplier: "Nguồn hàng", finance: "Báo cáo tài chính", audit: "Audit log" };
+const state = { view: "overview", products: [], categories: [], orders: [], manualJobs: [], overview: null };
+const labels = { overview: "Tổng quan", products: "Sản phẩm", categories: "Danh mục", orders: "Đơn hàng", manual: "Dịch vụ xử lý thủ công", inventory: "Kho riêng", supplier: "Nguồn hàng", finance: "Báo cáo tài chính", audit: "Audit log" };
 const status = (message, bad = false) => { const el = $("#status"); el.textContent = message || ""; el.className = `status-line${bad ? " error" : ""}`; };
 
 async function api(path, options = {}) {
@@ -36,6 +36,7 @@ async function load(view) {
   }
   if (view === "categories") state.categories = (await api("/api/admin/categories")).categories || [];
   if (view === "orders") state.orders = (await api("/api/admin/orders")).orders || [];
+  if (view === "manual") state.manualJobs = (await api("/api/admin/manual-services")).jobs || [];
 }
 
 function overviewView() {
@@ -93,6 +94,17 @@ function ordersView() {
   return `<section class="panel"><div class="panel-head"><div><h2>Lịch sử đơn hàng</h2><p>Không có email, token truy cập hoặc thông tin giao hàng trong danh sách Admin.</p></div></div><div class="table-wrap"><table><thead><tr><th>Mã đơn</th><th>Trạng thái</th><th>Kênh</th><th>Tổng</th><th>Tạo lúc</th><th>Sản phẩm</th></tr></thead><tbody>${rows||"<tr><td colspan='6'>Chưa có đơn hàng.</td></tr>"}</tbody></table></div></section>`;
 }
 
+function manualServicesView() {
+  const actions = {
+    waiting_owner: [["owner_processing", "Bắt đầu xử lý"], ["rejected", "Từ chối"], ["review", "Cần xem xét"]],
+    owner_processing: [["awaiting_customer", "Chờ khách phản hồi"], ["completed", "Hoàn tất"], ["rejected", "Từ chối"], ["review", "Cần xem xét"]],
+    awaiting_customer: [["owner_processing", "Tiếp tục xử lý"], ["completed", "Hoàn tất"], ["rejected", "Từ chối"], ["review", "Cần xem xét"]],
+    review: [["owner_processing", "Tiếp tục xử lý"], ["rejected", "Từ chối"]],
+  };
+  const rows = state.manualJobs.map(job => `<tr><td><code>${esc(job.order_id)}</code></td><td><span class="pill gold">${esc(job.state)}</span></td><td>${esc(job.order_state)}</td><td>${esc(job.sales_channel)}</td><td>${money(job.amount_vnd)}</td><td>${(job.items||[]).map(i=>`${esc(i.title)} · ${esc(i.sku)} × ${Number(i.quantity)}`).join("<br>")}</td><td>${(actions[job.state]||[]).map(([next,label])=>`<button class="btn secondary" data-manual-state="${esc(job.order_id)}" data-next="${next}">${label}</button>`).join(" ")||"—"}</td></tr>`).join("");
+  return `<section class="panel"><div class="panel-head"><div><h2>Owner xử lý dịch vụ riêng</h2><p>Danh sách chỉ chứa mã đơn, trạng thái, mặt hàng và số tiền. Không có thông tin khách, thông tin giao hàng hoặc credential. Thao tác này không gọi supplier và không tự hoàn tiền.</p></div><button class="btn secondary" id="manual-refresh">Làm mới</button></div><div class="table-wrap"><table><thead><tr><th>Mã đơn</th><th>Hàng đợi</th><th>Đơn hàng</th><th>Kênh</th><th>Tổng</th><th>Sản phẩm</th><th>Owner</th></tr></thead><tbody>${rows||"<tr><td colspan='7'>Không có yêu cầu dịch vụ thủ công.</td></tr>"}</tbody></table></div></section>`;
+}
+
 function placeholderView(view) {
   const statusMap={inventory:"Nhập kho và phân bổ tồn kho cần RPC ledger an toàn; màn hình sẽ được bật sau bước kiểm chứng. Không ghi trực tiếp bảng tồn kho.",supplier:"HitMeow API chưa được xác minh. Không có balance, sync hoặc purchase live; mọi thao tác mua nhà cung cấp đều khóa.",finance:"Báo cáo đang hiển thị snapshot read-only từ ledger trên trang tổng quan. Refund và compensation chỉ owner-approve sau khi API nghiệp vụ được bổ sung.",audit:"Audit log ghi nhận thay đổi sản phẩm ở database nhưng API xem audit chưa được bật."};
   return `<section class="panel muted-block"><div class="panel-head"><h2>${labels[view]}</h2><span class="pill gold">Chưa bật · fail closed</span></div><p>${statusMap[view]}</p></section>`;
@@ -102,7 +114,7 @@ async function render() {
   $("#page-title").textContent = labels[state.view];
   document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("active",b.dataset.view===state.view));
   status("Đang tải dữ liệu từ backend…");
-  try { await load(state.view); $("#view").innerHTML = state.view==="overview"?overviewView():state.view==="products"?productsView():state.view==="categories"?categoriesView():state.view==="orders"?ordersView():placeholderView(state.view); status(""); bind(); }
+  try { await load(state.view); $("#view").innerHTML = state.view==="overview"?overviewView():state.view==="products"?productsView():state.view==="categories"?categoriesView():state.view==="orders"?ordersView():state.view==="manual"?manualServicesView():placeholderView(state.view); status(""); bind(); }
   catch (error) { $("#view").innerHTML = `<section class="panel"><h2>Dữ liệu chưa khả dụng</h2><p>${esc(error.message)}</p><p>Worker/API hoặc migration Admin chưa sẵn sàng. Không dùng dữ liệu mock trong trình duyệt.</p></section>`; status("Không tải được dữ liệu Admin.",true); }
 }
 function bind() {
@@ -112,6 +124,8 @@ function bind() {
   document.querySelectorAll("[data-state]").forEach(b=>b.addEventListener("click",async()=>{try{await api(`/api/admin/products/${b.dataset.state}/state`,{method:"POST",headers:{"idempotency-key":crypto.randomUUID()},body:JSON.stringify({state:b.dataset.next})});await refresh()}catch(e){status(`Không đổi được trạng thái: ${e.message}`,true)}}));
   $("#category-form")?.addEventListener("submit",async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.currentTarget));d.sort_order=Number(d.sort_order);d.active=true;try{await api("/api/admin/categories",{method:"PUT",body:JSON.stringify(d)});await refresh()}catch(error){status(`Không lưu được danh mục: ${error.message}`,true)}});
   document.querySelectorAll("[data-category-edit]").forEach(button=>button.addEventListener("click",()=>{const c=state.categories.find(item=>item.category_key===button.dataset.categoryEdit);if(!c)return;const form=$("#category-form");for(const key of ["category_key","title_vi","title_en","sort_order"])form.elements[key].value=c[key];form.scrollIntoView({behavior:"smooth",block:"center"})}));
+  $("#manual-refresh")?.addEventListener("click",refresh);
+  document.querySelectorAll("[data-manual-state]").forEach(button=>button.addEventListener("click",async()=>{try{await api(`/api/admin/manual-services/${button.dataset.manualState}/state`,{method:"POST",headers:{"idempotency-key":crypto.randomUUID()},body:JSON.stringify({state:button.dataset.next})});status("Đã cập nhật trạng thái owner.");await refresh()}catch(error){status(`Không cập nhật được: ${error.message}`,true)}}));
 }
 async function refresh(){await render()}
 $("#nav").addEventListener("click",e=>{const button=e.target.closest("[data-view]");if(!button)return;state.view=button.dataset.view;render()});

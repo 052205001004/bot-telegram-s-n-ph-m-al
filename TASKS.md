@@ -10,7 +10,7 @@
 - [x] `TELEGRAM_START_VERIFIED` is PASS for the new `/start` observation. Prior historical silence was not reproduced; its cause remains undetermined.
 - [x] Admin product panel now loads categories with products, lets draft/hidden items publish and published items hide, and blocks state changes for archived entries. Source contract, JavaScript syntax and diff checks pass.
 - [x] Latest product-panel asset is rolled out: public `GET /admin.js` is HTTP 200 and contains category-loading plus publish/hide controls. This does not verify authenticated UI actions.
-- [ ] Register the staging Worker hostname through BotFather `/setdomain` and verify the Admin UI through an authenticated owner session.
+- [ ] Verify the real Telegram Login Widget owner session on the staging Worker hostname now registered through BotFather `/setdomain`.
 - Worker tests after route fix: **45/45**, PostgreSQL integration **1/1**, `npm run check` passes; exact-SHA GitHub Actions `48841509401` passed on source SHA `84b67019c99c9c5ee88f4bcfdfbc9c35b1384b43`. Checkout remains disabled; no real payment/supplier transaction used.
 
 
@@ -331,8 +331,9 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 - [x] Add shared catalog/category/dashboard/order RPC source plus create/edit/publish/hide operations, 13% supplier markup default and idempotent mutation records.
 - [x] Add PostgreSQL 16 fixture integration for Admin category/product APIs, replay safety, lifecycle, ledger summary and shared catalog visibility.
 - [ ] Apply reviewed V10.7 migration on authorized staging; verify schema, RLS and grants; deploy exact Worker SHA and verify `/admin` over HTTPS.
-- [ ] Register staging Worker domain with BotFather `/setdomain`, then verify real owner Login Widget login.
+- [x] Register the staging Worker domain with BotFather `/setdomain` for `@LHBAppPremiumAI_Bot`; verify login remains a separate live acceptance gate.
 - [ ] Reopen and pass `TELEGRAM_START_VERIFIED` only after a fresh owner-sent `/start` yields a bot-authored message. Current owner report says no reply; older success is not current evidence.
-- [ ] Implement remaining Admin flows: inventory, manual service, customer, warranty, notifications, owner refund/compensation, financial/audit detail, HitMeow read-only sync/balance.
+- [x] Add owner-only Admin manual-service queue and idempotent state transitions; local PostgreSQL fixture verifies redacted reads, state consistency, replay/conflict behavior, no supplier call, and no automatic refund. Staging migration/deploy pending.
+- [ ] Implement remaining Admin flows: inventory, customer, warranty, notifications, owner refund/compensation, financial/audit detail, HitMeow read-only sync/balance.
 - [ ] Continue V10 Telegram functions (catalog/search/details, history, warranty/support, VI/EN preferences/admin and safe purchase/delivery mock acceptance) after runtime gate.
 - [ ] Preserve P2/parity denominator and record cloud/live blockers without claiming mock tests as live verification.

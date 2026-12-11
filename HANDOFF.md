@@ -1,5 +1,12 @@
 
 
+## V10.7 manual-service Admin checkpoint — 2026-12-12
+
+- Added an owner-only Admin queue and state transitions for already-paid manual-service orders, on the existing Worker/Supabase backend. The redacted queue does not return customer PII, order access tokens or delivery payloads. Marking completed/rejected does not call HitMeow, issue a refund, or change financial ledger entries.
+- Local PostgreSQL 16 Worker integration passed with fixture payment and order data; it covers queue redaction, state consistency, replay/conflict handling, and anonymous RPC denial. Worker unit suite **45/45**, storefront source checks **7/7**, Worker syntax/check and `git diff --check` pass. Local-only; no SePay request or real payment.
+- BotFather confirmed `/setdomain` for `lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev` on `@LHBAppPremiumAI_Bot`. The actual Telegram Login Widget session has not yet been verified.
+- Migration `20261212000200_admin_manual_services.sql` and matching rollback are reviewed and locally tested. Staging application, exact Worker deploy, remote SHA/CI verification, and live Admin login remain to do. Preserve checkout-off and existing untracked `work/` and `UNIVERSAL_CHATGPT_SKILL_BRIDGE/`.
+
 ## V10.7 Admin integration continuation — 2026-12-12
 
 - Source checkpoint `84b67019c99c9c5ee88f4bcfdfbc9c35b1384b43` is pushed to `main`; GitHub Actions run `48841509401` passed on that exact SHA. The V2.4.2-style Admin shell and owner-only Worker APIs share the existing backend. The customer website branch was not touched.

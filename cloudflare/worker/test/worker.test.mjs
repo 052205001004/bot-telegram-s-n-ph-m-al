@@ -975,6 +975,13 @@ test("owner Admin cookie is signed, short-lived, and rechecks current allowlist"
 test("Admin APIs fail closed before authentication and login requires same origin", async () => {
   const denied = await worker.fetch(new Request("https://shop.example/api/admin/overview"), {});
   assert.equal(denied.status, 401);
+  const manualQueueDenied = await worker.fetch(new Request("https://shop.example/api/admin/manual-services"), {});
+  assert.equal(manualQueueDenied.status, 401);
+  const manualMutationDenied = await worker.fetch(new Request("https://shop.example/api/admin/manual-services/11111111-1111-4111-8111-111111111111/state", {
+    method: "POST", headers: { "content-type": "application/json", "idempotency-key": "22222222-2222-4222-8222-222222222222", origin: "https://shop.example" },
+    body: JSON.stringify({ state: "completed" }),
+  }), {});
+  assert.equal(manualMutationDenied.status, 401);
   const response = await worker.fetch(new Request("https://shop.example/api/admin/session", {
     method: "POST", headers: { origin: "https://attacker.example", "content-type": "application/json" }, body: "{}",
   }), {});

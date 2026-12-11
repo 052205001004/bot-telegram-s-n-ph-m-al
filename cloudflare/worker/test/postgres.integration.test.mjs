@@ -21,6 +21,7 @@ const telegramAdminHelpMigration = resolve(root, "supabase/migrations/2026121100
 const telegramAdminHelpRollback = resolve(root, "supabase/rollback/20261211000900_telegram_admin_help.sql");
 const telegramLanguageMigration = resolve(root, "supabase/migrations/20261211001000_telegram_language_preferences.sql");
 const adminCoreMigration = resolve(root, "supabase/migrations/20261212000100_admin_dashboard_core.sql");
+const adminManualServicesMigration = resolve(root, "supabase/migrations/20261212000200_admin_manual_services.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
@@ -134,6 +135,10 @@ function rpc(name, params) {
       break;
     case "admin_set_product_state":
       sql = `select public.admin_set_product_state(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_product_id")}::uuid,${sqlLiteral("p_state")})::text`;
+      break;
+    case "admin_list_manual_service_jobs": sql = "select public.admin_list_manual_service_jobs()::text"; break;
+    case "admin_set_manual_service_state":
+      sql = `select public.admin_set_manual_service_state(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_state")})::text`;
       break;
     case "claim_telegram_outbox":
       sql = "select coalesce(public.claim_telegram_outbox(),'null'::jsonb)::text";
@@ -268,6 +273,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-language-preferences.sql"]);
     docker(["cp", adminCoreMigration, `${container}:/tmp/admin-dashboard-core.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/admin-dashboard-core.sql"]);
+    docker(["cp", adminManualServicesMigration, `${container}:/tmp/admin-manual-services.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/admin-manual-services.sql"]);
     assert.equal(psql(`select case when
       has_column_privilege('service_role','public.web_store_products','sku','select')
       and has_column_privilege('service_role','public.web_store_products','price_vnd','select')
@@ -778,6 +785,34 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.match(ownerSends[0].text, /Dịch vụ hỗ trợ thử nghiệm/);
     assert.equal(psql(`select status from public.web_store_owner_notifications where order_id='${manualOrder.id}'::uuid`), "sent");
     globalThis.fetch = dbFetch;
+
+    const manualQueueResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/manual-services", {
+      headers: { cookie: `${__test.ADMIN_SESSION_COOKIE}=${adminSession.value}` },
+    }), adminEnv);
+    assert.equal(manualQueueResponse.status, 200);
+    const manualQueue = await manualQueueResponse.json();
+    assert.equal(manualQueue.jobs.length, 1);
+    assert.equal(manualQueue.jobs[0].order_id, manualOrder.id);
+    assert.equal(JSON.stringify(manualQueue).includes(manualAccess), false, "owner queue must not expose order access tokens");
+    assert.equal(JSON.stringify(manualQueue).includes("customer"), false, "owner queue must not expose customer PII");
+    const stateHeaders = { cookie: `${__test.ADMIN_SESSION_COOKIE}=${adminSession.value}`, origin: "https://shop.example.invalid", "content-type": "application/json" };
+    const processingKey = "4f01b665-ea8f-4d6c-8524-4fc6f5964978";
+    const processingRequest = () => worker.fetch(new Request(`https://shop.example.invalid/api/admin/manual-services/${manualOrder.id}/state`, {
+      method: "POST", headers: { ...stateHeaders, "idempotency-key": processingKey }, body: JSON.stringify({ state: "owner_processing" }),
+    }), adminEnv);
+    assert.equal((await processingRequest()).status, 200);
+    assert.equal((await processingRequest()).status, 200, "replayed owner action is safe");
+    const conflictingReplay = await worker.fetch(new Request(`https://shop.example.invalid/api/admin/manual-services/${manualOrder.id}/state`, {
+      method: "POST", headers: { ...stateHeaders, "idempotency-key": processingKey }, body: JSON.stringify({ state: "rejected" }),
+    }), adminEnv);
+    assert.equal(conflictingReplay.status, 409, "same idempotency key cannot change the action");
+    const completion = await worker.fetch(new Request(`https://shop.example.invalid/api/admin/manual-services/${manualOrder.id}/state`, {
+      method: "POST", headers: { ...stateHeaders, "idempotency-key": "5c26efbd-6724-4f23-a478-9ad277a47d7c" }, body: JSON.stringify({ state: "completed" }),
+    }), adminEnv);
+    assert.equal(completion.status, 200);
+    assert.equal(psql(`select j.state || ':' || o.state || ':' || f.state from public.web_store_manual_service_jobs j join public.web_store_orders o on o.id=j.order_id join public.web_store_fulfillment_jobs f on f.order_id=j.order_id where j.order_id='${manualOrder.id}'::uuid`), "completed:manual_completed:manual_completed");
+    assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${manualOrder.id}'::uuid and entry_type='refund'`), "0", "owner completion does not issue a refund or mutate the ledger");
+    assert.equal(psql(`select has_function_privilege('anon','public.admin_set_manual_service_state(uuid,bigint,uuid,text)','execute')::text`), "false");
 
     assert.equal(psql(`select state from public.web_store_orders where id='${localOrder.id}'::uuid`), "fulfilled");
 

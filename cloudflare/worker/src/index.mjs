@@ -549,6 +549,30 @@ async function handleAdminApi(request, env, url) {
     try { return json({ orders: await rpc(env, "admin_list_orders", {}) }); }
     catch { return json({ error: "admin_data_unavailable" }, 503); }
   }
+  if (request.method === "GET" && url.pathname === "/api/admin/manual-services") {
+    try { return json({ jobs: await rpc(env, "admin_list_manual_service_jobs", {}) }); }
+    catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  const manualStateMatch = /^\/api\/admin\/manual-services\/([0-9a-f-]{36})\/state$/i.exec(url.pathname);
+  if (request.method === "POST" && manualStateMatch) {
+    const requestKey = request.headers.get("idempotency-key") || "";
+    if (!/^[0-9a-f-]{36}$/i.test(requestKey)) return json({ error: "invalid_request" }, 400);
+    const body = await readJson(request, 1024);
+    if (!body || !["owner_processing", "awaiting_customer", "completed", "rejected", "review"].includes(body.state)) {
+      return json({ error: "invalid_request" }, 400);
+    }
+    try {
+      const result = await rpc(env, "admin_set_manual_service_state", {
+        p_request_key: requestKey, p_actor_telegram_id: actorId, p_order_id: manualStateMatch[1], p_state: body.state,
+      });
+      const item = Array.isArray(result) ? result[0] : result;
+      if (["invalid_request", "not_found", "invalid_transition", "idempotency_conflict"].includes(item?.status)) {
+        return json({ error: item.status }, 409);
+      }
+      if (!["updated", "unchanged", "replayed"].includes(item?.status)) return json({ error: "admin_data_unavailable" }, 503);
+      return json(item);
+    } catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
   if (request.method === "POST" && url.pathname === "/api/admin/products") {
     const requestKey = request.headers.get("idempotency-key") || "";
     if (!/^[0-9a-f-]{36}$/i.test(requestKey)) return json({ error: "invalid_request" }, 400);

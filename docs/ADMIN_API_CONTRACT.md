@@ -1,6 +1,6 @@
 # LHB Admin API contract — V10.7 source checkpoint
 
-This is the Admin-only API on the existing Cloudflare Worker and Supabase backend. It reuses the shared product catalog; it does not add a second backend. Source/test evidence is not evidence of staging deployment. Migration `20261212000100_admin_dashboard_core.sql` and Worker changes are currently local source until deployed/applied.
+This is the Admin-only API on the existing Cloudflare Worker and Supabase backend. It reuses the shared product catalog; it does not add a second backend. Source/test evidence is not evidence of staging deployment. Migration `20261212000100_admin_dashboard_core.sql` and `20261212000200_admin_manual_services.sql` add owner RPCs and must be applied to staging before their matching Worker version is used.
 
 ## Authentication
 
@@ -8,7 +8,7 @@ This is the Admin-only API on the existing Cloudflare Worker and Supabase backen
 - Owner signs in through the Telegram Login Widget for `LHBAppPremiumAI_Bot`; Worker verifies Telegram's signed payload, `auth_date` freshness (5 minutes), and current `TELEGRAM_ADMIN_IDS` allowlist.
 - `POST /api/admin/session` accepts the widget payload only from same origin. It returns a 15-minute signed `__Host-lhb_admin` Secure, HttpOnly, SameSite=Strict cookie. Session checks revalidate the current owner allowlist. Bot token stays server-side and is used only to verify the widget signature / sign the session.
 - `GET /api/admin/session` checks session; `DELETE /api/admin/session` expires it. Mutations require same-origin `Origin` and same-origin Fetch Metadata when present.
-- The Telegram Login Widget requires the Worker hostname to be registered with BotFather using `/setdomain`. This setup has not been live-verified for the staging hostname.
+- The Telegram Login Widget requires the Worker hostname to be registered with BotFather using `/setdomain`. BotFather confirmed the staging hostname update on 2026-12-12; actual widget login still needs live verification.
 
 ## Routes
 
@@ -21,6 +21,8 @@ This is the Admin-only API on the existing Cloudflare Worker and Supabase backen
 | `GET` | `/api/admin/categories` | Category list. | Local PostgreSQL tested. |
 | `PUT` | `/api/admin/categories` | `{category_key,title_vi,title_en,sort_order,active}`. | Upsert tested locally; input key/length/order bounded. |
 | `GET` | `/api/admin/orders` | Recent order state, channel, totals, dates and item snapshots; no access token, customer email, Telegram ID or delivery payload. | Local PostgreSQL tested. |
+| `GET` | `/api/admin/manual-services` | Up to 100 manual service jobs; returns order ID, state, channel, amount, timestamps and SKU/title/quantity only. | Local PostgreSQL and authenticated Worker integration tested; staging migration/deploy pending. |
+| `POST` | `/api/admin/manual-services/{uuid}/state` | `{ "state": "owner_processing|awaiting_customer|completed|rejected|review" }`; UUID `Idempotency-Key`. | Owner-only, same-origin, transactional state transition with replay protection; no supplier call or automatic refund. Local PostgreSQL integration tested. |
 
 Product request supports `id`, `sku`, `title`, `title_en`, `description`, `description_en`, `price_vnd`, `cost_vnd`, `markup_percent`, `source_type`, `source_product_key`, `category_key`, `image_url`, `processing_window`, `duration_label`, `warranty_policy`, `quantity_limit`, `show_website`, `show_telegram`, `sort_order`, and `featured`. Unknown fields are rejected in the database function. Supplier products use the entered markup (default 13%) to calculate retail price, remain MOCK, and cannot be published while supplier contract/sync is unverified. Product creates default to draft. Inventory is not mutated by this endpoint.
 
@@ -28,6 +30,8 @@ Product request supports `id`, `sku`, `title`, `title_en`, `description`, `descr
 
 Browser roles receive no database grants. The Worker calls narrowly scoped SECURITY DEFINER RPCs with its existing server-only Supabase key; direct table access for service_role remains revoked for the new Admin category/idempotency tables. The cookie is not readable from browser JavaScript. No password, OTP, cookie, bot token, service-role key or payment credential enters Admin frontend code or localStorage.
 
+Manual service actions update the manual-job, order and MOCK fulfillment states atomically. `completed` records completion only; `rejected` does not issue a refund. Both refund and compensation decisions remain separate owner-controlled flows.
+
 ## Not implemented in this source slice
 
-Customer directory, manual-service state actions, warranty decisions, inventory import/stock adjustment, supplier balance/catalog sync, supplier purchase, refund/compensation approval, notifications management, CSV/XLS export and full audit search do not yet have Admin HTTP/RPC flows here. Storefront UI displays these as unavailable and fail-closed. Existing Telegram/local Admin implementations are not proof they are connected to this Worker.
+Customer directory, warranty decisions, inventory import/stock adjustment, supplier balance/catalog sync, supplier purchase, refund/compensation approval, notifications management, CSV/XLS export and full audit search do not yet have Admin HTTP/RPC flows here. Storefront UI displays these as unavailable and fail-closed. Existing Telegram/local Admin implementations are not proof they are connected to this Worker.
