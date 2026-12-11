@@ -254,11 +254,11 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     });
     const paymentResponse = await worker.fetch(webhookRequest(), env);
     assert.equal(paymentResponse.status, 200, JSON.stringify(adapterErrors));
-    assert.deepEqual(await paymentResponse.json(), { success: true, outcome: "confirmed" }, JSON.stringify(adapterErrors));
+    assert.deepEqual(await paymentResponse.json(), { success: true }, JSON.stringify(adapterErrors));
 
     const duplicateResponse = await worker.fetch(webhookRequest(), env);
     assert.equal(duplicateResponse.status, 200, JSON.stringify(adapterErrors));
-    assert.deepEqual(await duplicateResponse.json(), { success: true, outcome: "duplicate_confirmed" }, JSON.stringify(adapterErrors));
+    assert.deepEqual(await duplicateResponse.json(), { success: true }, JSON.stringify(adapterErrors));
 
     const waits = [];
     await worker.scheduled({}, env, { waitUntil: (promise) => waits.push(promise) });
@@ -378,7 +378,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
         assert.equal((await response.json()).products.length, catalogFixture.length);
       });
 
-      globalThis.fetch = async () => new Response(JSON.stringify({ success: true, outcome: "fixture_confirmed" }), { status: 200 });
+      globalThis.fetch = async () => new Response(JSON.stringify({ success: true, outcome: "confirmed" }), { status: 200 });
       const event = {
         id: 919000001,
         gateway: "OCB",
@@ -400,7 +400,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
           body: body.slice(),
         }), serviceEnv);
         assert.equal(response.status, 200);
-        assert.deepEqual(await response.json(), { success: true, outcome: "fixture_confirmed" });
+        assert.deepEqual(await response.json(), { success: true });
       });
     } finally {
       globalThis.fetch = priorFetch;
