@@ -1,0 +1,56 @@
+# V11 Overnight Progress
+
+Updated: 2026-12-12 (Asia/Bangkok)
+
+## Run contract
+
+This run continues V10.1–V10.9 on `main` without changing the customer-website branch. The V11 request defines autonomous orchestration and says to execute Tasks 01–15, but only Task 01 is specified in the material available in this workspace. Tasks 02–15 remain placeholders until their acceptance criteria are supplied; no requirements or pass states are inferred.
+
+Exit predicate for each numbered task: its actual requested behavior is implemented or verified at the requested environment, the relevant checks pass, evidence is linked here, and any commit/deploy is identified. For live bot or cloud claims, a local test or static asset response alone is not sufficient.
+
+## V11 task queue
+
+| Task | Status | Evidence / next action |
+|---|---|---|
+| 01 — Autonomous overnight orchestration | VERIFIED | Repo state, latest handoff, migration history, staging settings, and safe runtime probes reconciled. This progress register is the checkpoint. |
+| 02 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 03 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 04 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 05 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 06 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 07 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 08 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 09 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 10 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 11 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 12 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 13 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 14 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 15 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+
+## Current V10 continuation checkpoint
+
+| Work item | Status | Evidence |
+|---|---|---|
+| Main baseline and worktree | VERIFIED | Branch `main`; local HEAD and `origin/main` both `5035c24f9d3beffed8630f6cb7c7f69b551efa5b`. Pre-existing untracked `work/` and `UNIVERSAL_CHATGPT_SKILL_BRIDGE/` are preserved. |
+| Approved Telegram inline menu migration | VERIFIED | Supabase MCP migration history contains the already-applied `telegram_inline_store_menu`; it was not rerun. |
+| MOCK cart migration `20261212000500` | VERIFIED | Applied to `LHBAppPremiumAI-Staging` through the connected staging MCP. Postflight: cart table exists, RLS enabled, table grants are false for inspected roles, cart RPC execute denied to `anon`/`authenticated` and granted to `service_role`. |
+| Admin ledger migration `20261212000600` | VERIFIED | Applied to staging. Postflight: RPC exists, execute denied to `anon`/`authenticated`, granted to `service_role`. |
+| Commerce safety state | VERIFIED | Staging `web_store_settings` reports `MOCK` and `checkout_enabled=false`; the Worker `/api/config` public probe reports payments disabled as well. |
+| Public Admin asset | VERIFIED | Staging `/admin.js` returned HTTP 200 and its UTF-8 SHA-256 matched `cloudflare/storefront/admin.js` at the inspected local HEAD (`919b42af98c2f67d5d28814b85ba044cc63b485da66c41f9ef8606d67d258399`). |
+| Protected route smoke checks | TESTED | Unauthenticated `/api/admin/ledger` and POST `/webhooks/telegram` both returned HTTP 401. The latter used a dummy update with no secret; no bot token or webhook secret was sent. |
+| Cloudflare Worker active version and traffic split | BLOCKED | Public probes do not expose version/traffic allocation. Wrangler, Cloudflare token, dashboard connector, and browser bridge are unavailable in this session. Matching static assets do not prove which Worker version has traffic. |
+| Fresh Telegram `/start`, menu, category, search, product and cart replies | BLOCKED | No live Telegram reply was observed in this run. Native Telegram Chrome window is minimized, and browser bridge access is unavailable. Do not mark live bot acceptance passed. |
+| SePay Test Mode API authentication/HMAC | BLOCKED | Existing owner-action report and SePay MCP scope remain read-only; no key/HMAC was read. No SePay sandbox authentication or webhook verification was attempted. |
+| Local source tests | TESTED (prior checkpoint) | V10.9 feature SHA `56ae9d41a6b4ea42c2138c93139acf014c611545`: Worker 48/48 and PostgreSQL integration 1/1, plus syntax/diff checks; GitHub Actions run 48882657360 passed. No source code changed in this V11 checkpoint, so those tests were not repeated. |
+
+## Next authorized sequence
+
+1. Obtain a supported Cloudflare dashboard/CLI connection that exposes the active Worker deployment and traffic allocation; do not alter secrets.
+2. Verify the deployed Worker contains the cart callback handler and owner-only ledger route, then check live Telegram replies using the permitted test account.
+3. Complete only the remaining Telegram source journeys in the existing shared Worker/backend; keep payment, order creation, supplier purchase, and fulfillment disabled unless separately authorized and tested in MOCK.
+4. Resume the actual V11 Task 02–15 queue when their specifications are available. Keep SePay, live supplier, and real commerce gates blocked until required safe sandbox evidence exists.
+
+## Safety and scope
+
+No production project, website branch, credential, token, payment, supplier purchase, refund, or checkout state was changed. The only staging writes were the two additive, locally tested migrations explicitly authorized for staging. No order, payment, or customer fixture was inserted in staging. Local tests from the prior feature checkpoint were not repeated.

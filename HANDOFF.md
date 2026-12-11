@@ -291,3 +291,7 @@ The local Admin APIs include owner Telegram Login Widget verification, short sig
 - [ ] SePay MCP is read-only; this does not verify Test Mode API authentication or complete the 7/8 API setup checklist. No sandbox key was read or used.
 
 Feature checkpoint: `56ae9d41a6b4ea42c2138c93139acf014c611545` is pushed to `main`; `origin/main` matches. GitHub Actions run [48882657360](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48882657360) passed for this SHA. See [V10.9 checkpoint report](reports/V10_9_CHECKPOINT.md) for local test results and the remaining staging/live gates.
+
+## V11.0 current checkpoint — 2026-12-12
+
+The latest orchestration and staging record is [reports/V11_OVERNIGHT_PROGRESS.md](reports/V11_OVERNIGHT_PROGRESS.md). Staging has the previously applied inline-menu migration plus the authorized MOCK cart (`20261212000500`) and Admin ledger (`20261212000600`) migrations. Postflight confirms RLS and service-role-only RPC grants. Commerce is still MOCK with checkout disabled. The public Admin asset matches the current source asset; this does not prove Worker version/traffic allocation or live Telegram replies. V11 Tasks 02–15 have not been defined in the supplied Task 01 prompt.

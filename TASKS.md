@@ -374,3 +374,11 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 - [ ] SePay MCP is read-only; this does not verify Test Mode API authentication or complete the 7/8 API setup checklist. No sandbox key was read or used.
 
 Feature checkpoint: `56ae9d41a6b4ea42c2138c93139acf014c611545` is pushed to `main`; `origin/main` matches. GitHub Actions run [48882657360](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48882657360) passed for this SHA. See [V10.9 checkpoint report](reports/V10_9_CHECKPOINT.md) for local test results and the remaining staging/live gates.
+## V11.0 Task 01 — overnight orchestration checkpoint — 2026-12-12
+
+- [x] Confirmed `main`, local HEAD and `origin/main` at `5035c24f9d3beffed8630f6cb7c7f69b551efa5b`; preserved untracked `work/` and `UNIVERSAL_CHATGPT_SKILL_BRIDGE/`.
+- [x] Confirmed the approved inline store menu migration is already present; did not rerun it.
+- [x] Applied the locally tested MOCK cart and read-only financial-ledger migrations to the verified staging Supabase project. Postflight confirms RLS and `service_role`-only RPC access; MOCK remains on and checkout remains disabled.
+- [x] Verified the public staging Admin JavaScript asset matches the current source asset byte-for-byte; unauthenticated Admin ledger and Telegram webhook probes fail closed with HTTP 401.
+- [ ] Cloudflare active Worker version/traffic split and fresh live Telegram replies remain unverified; see [V11 overnight progress](reports/V11_OVERNIGHT_PROGRESS.md).
+- [ ] V11 Tasks 02–15 are not specified in the supplied Task 01 prompt or current source documents. Keep them `TODO` until their requirements are supplied; do not invent criteria.
