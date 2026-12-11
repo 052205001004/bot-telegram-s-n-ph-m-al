@@ -145,10 +145,16 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     if (!imageWasPresent) docker(["pull", image]);
     docker(["run", "-d", "--rm", "--name", container, "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD=local-only", image]);
     const deadline = Date.now() + 60_000;
+    let stableReadyChecks = 0;
     let ready = false;
     while (Date.now() < deadline) {
-      try { docker(["exec", container, "pg_isready", "-U", "postgres", "-d", "postgres"]); ready = true; break; }
-      catch { await new Promise((resolveWait) => setTimeout(resolveWait, 500)); }
+      try {
+        docker(["exec", container, "pg_isready", "-U", "postgres", "-d", "postgres"]);
+        const probe = docker(["exec", container, "psql", "-X", "-qAt", "-U", "postgres", "-d", "postgres", "-c", "select 1"]);
+        stableReadyChecks = probe === "1" ? stableReadyChecks + 1 : 0;
+        if (stableReadyChecks >= 3) { ready = true; break; }
+      } catch { stableReadyChecks = 0; }
+      await new Promise((resolveWait) => setTimeout(resolveWait, 1_000));
     }
     assert.equal(ready, true, "temporary PostgreSQL becomes ready");
 

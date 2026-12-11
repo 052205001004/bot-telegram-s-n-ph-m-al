@@ -14,7 +14,7 @@ Source base `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` matched `origin/main`; ba
 ## GitHub Actions Worker/PostgreSQL checks (2026-12-11)
 
 - `.github/workflows/tests.yml` retains the Python job and adds a Node 22 Worker job: clean `npm ci`, Worker tests, syntax checks, and the PostgreSQL 16 E2E plus backup/restore harness. Triggers remain push and pull request; workflow permission remains `contents: read`; no secrets, deployment, or writable token access are configured.
-- GitHub CLI confirmed `052205001004/bot-telegram-s-n-ph-m-al` is PUBLIC, and GitHub's official docs state standard hosted runners are free for public repositories. Workflow YAML validation passed; local Worker tests **18/18**, `npm run check`, and `npm run test:postgres` **1/1** passed after offline `npm ci`. Hosted CI must still be checked against the pushed SHA.
+- GitHub CLI confirmed `052205001004/bot-telegram-s-n-ph-m-al` is PUBLIC, and GitHub's official docs state standard hosted runners are free for public repositories. Workflow YAML validation passed; local Worker tests **18/18**, `npm run check`, and `npm run test:postgres` **1/1** passed after offline `npm ci` and readiness hardening. The first hosted run on `e5c976e` passed Worker unit/syntax, then exposed a transient PostgreSQL initialization-server readiness race; the test now requires three consecutive SQL probes. Hosted verification of this fix remains pending.
 
 ## Local PostgreSQL backup/restore rehearsal (2026-12-11)
 

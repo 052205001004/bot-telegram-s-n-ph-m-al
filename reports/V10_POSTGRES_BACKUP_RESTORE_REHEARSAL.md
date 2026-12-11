@@ -28,6 +28,8 @@ The harness uses `POSTGRES_TEST_IMAGE` when set, otherwise `postgres:16-alpine`.
 
 The same commands are now included in `.github/workflows/tests.yml` in a standard `ubuntu-latest` job, alongside Worker unit tests and Node syntax checks. The workflow triggers on pushes and pull requests, has only `contents: read`, defines no secrets, and does not deploy. GitHub CLI confirmed this repository is public; GitHub documents standard hosted runners as free for public repositories. The final hosted run for the workflow commit is pending until that commit is pushed.
 
+The first hosted run at workflow commit `e5c976ed6e706f1111265d55ac2eb442351936bf` passed the Worker unit and syntax steps, but the PostgreSQL harness hit a startup race: `pg_isready` can observe the Postgres image's short-lived initialization server. The harness now requires three consecutive successful SQL probes before migration setup. Local PostgreSQL E2E plus backup/restore passed again after this change; hosted verification is pending the readiness fix commit.
+
 ## Limits
 
 This is a logical data recovery check on one local PostgreSQL cluster, using two temporary databases and fake fixture data. The dump stream is passed directly between processes and is not retained as a backup artifact. It does not validate encrypted/off-site backup storage, scheduled retention, credentials or key recovery, cluster-global roles, grants/ACL restoration (`pg_dump --no-acl` is used), cross-version or cross-region restore, Supabase permissions/runtime, cloud RPO/RTO, or operational restore procedures. No Supabase, Cloudflare, SePay, HitMeow, customer data, or live transaction was used.
