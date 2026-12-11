@@ -52,6 +52,28 @@ class PricingTests(unittest.TestCase):
 
         self.assertEqual(self.pricing.resolve(100_000, "sku", "account", category_id=7), 125_000)
 
+    def test_fixed_amount_and_fixed_retail_strategies(self):
+        self.pricing.set_strategy(2, "kind", "account", "amount", 21_000)
+        self.assertEqual(self.pricing.resolve(159_000, "sku", "account"), 180_000)
+        self.pricing.set_strategy(2, "sku", "sku", "fixed", 170_000)
+        self.assertEqual(self.pricing.resolve(159_000, "sku", "account"), 170_000)
+        self.assertEqual(self.pricing.resolve(159_000, "other", "account"), 180_000)
+
+    def test_pricing_strategy_migration_preserves_percent_rules_and_audit(self):
+        self.pricing.set_rule(4, "kind", "account", 1300)
+        self.assertEqual(self.pricing.resolve(100_000, "sku", "account"), 113_000)
+        with closing(self.shop.connect()) as db:
+            rule = db.execute("SELECT mode,value FROM pricing_rules WHERE scope='kind'").fetchone()
+            history = db.execute("SELECT mode,value FROM pricing_changes ORDER BY id DESC LIMIT 1").fetchone()
+        self.assertEqual(tuple(rule), ("percent", 1300))
+        self.assertEqual(tuple(history), ("percent", 1300))
+
+    def test_invalid_pricing_strategies_are_rejected(self):
+        for mode, value in (("unknown", 1), ("percent", -1), ("percent", 100001),
+                            ("amount", -1), ("fixed", 10**12 + 1), ("amount", True)):
+            with self.subTest(mode=mode, value=value), self.assertRaises(ValueError):
+                self.pricing.set_strategy(1, "shop", "*", mode, value)
+
     def test_invalid_category_scope_and_lookup_id_are_rejected(self):
         for target in ("", "0", "-1", "1.0", " 1", "1 ", "x" * 20, 0, True):
             with self.subTest(target=target), self.assertRaises(ValueError):
@@ -79,7 +101,7 @@ class PricingTests(unittest.TestCase):
             self.assertEqual(tuple(change), ("kind", "account", 2200, 41))
             self.assertEqual(db.execute(
                 "SELECT version FROM schema_versions WHERE component='pricing'"
-            ).fetchone()[0], 2)
+            ).fetchone()[0], 3)
 
         upgraded.set_rule(41, "category", 12, 3500)
         self.assertEqual(upgraded.resolve(100_000, "sku", "account", category_id=12), 135_000)

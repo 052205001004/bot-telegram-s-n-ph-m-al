@@ -17,7 +17,7 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 | 01 — Autonomous overnight orchestration | VERIFIED | Repo state, latest handoff, migration history, staging settings, and safe runtime probes reconciled. This progress register is the checkpoint. |
 | 02 — Telegram runtime and cloud deployment | BLOCKED | Source checks and staging behavior are logged below; active Worker traffic and real Telegram replies need Cloudflare control-plane access. |
 | 03 — Telegram customer interface | BLOCKED | Source screens and local fixtures pass; staging migration is applied. Commit/CI, Worker deploy/traffic allocation and real button acceptance remain outstanding. |
-| 04 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 04 — HitMeow reseller core | BLOCKED | Existing supplier/mock adapters, contract, balance/13%/idempotency gates audited; official public CanBoSo 2.3.0 contract fetched without credentials. Added owner pricing modes (percentage/additive/fixed) with migration and fixtures. HitMeow identity/wallet link still unverified; no safe key or authenticated read. Supplier cost-change owner alert remains open. See [Task 04 audit](V11_TASK04_HITMEOW_RESELLER.md). |
 | 05 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 | 06 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 | 07 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
@@ -29,6 +29,14 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 | 13 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 | 14 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 | 15 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+
+## V11 Task 04 checkpoint — 2026-12-12
+
+- Task04 source changes: `pricing.py` adds version 3 strategy columns while preserving v1/v2 percentage rules; `/pricing` Admin supports percentage, additional VND and fixed retail price. Default 13% and existing scope precedence are unchanged.
+- Focused verification: `test_pricing`, supplier catalog/balance/provider/checkout suites, Telegram admin, and Admin web suite passed **135/135**; the Admin audit-view regression passed **1/1** after the final column selection adjustment. `py_compile` and `git diff --check` pass.
+- Official API evidence: public CanBoSo Buyer API Swagger 2.3.0, read without credentials. Rate limits, fields and routes are recorded in `reports/V11_TASK04_HITMEOW_RESELLER.md`.
+- Safety: no credential/API key read or transmitted, no authenticated supplier requests, purchase, wallet deduction, top-up, live payment, or deployment. HitMeow identity and wallet linkage remain unverified; purchase remains locked. The source-level cost-change owner alert also remains open.
+- Task05 prompt is unavailable in the current handoff; it remains TODO until its requirements are provided.
 
 ## Current V10 continuation checkpoint
 

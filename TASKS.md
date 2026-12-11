@@ -1,4 +1,13 @@
 
+## V11 Task 04 — HitMeow reseller core — 2026-12-12
+
+- [x] Reconciled existing supplier adapter, mock provider, catalog snapshot, balance alerts, purchase/reconciliation safety and contract notes on `main`.
+- [x] Fetched the official public CanBoSo Buyer API 2.3.0 OpenAPI spec without credentials; documented operations and rate limits in [Task 04 audit](reports/V11_TASK04_HITMEOW_RESELLER.md). It does not establish HitMeow identity or wallet linkage.
+- [x] Extended versioned local pricing rules to percentage (13% default), additive VND and fixed-price modes; added owner Admin form support and migration-preservation tests.
+- [x] Regression tests for pricing and supplier safety pass (see final checkpoint). Supplier sync remains scoped to CanBoSo snapshot tables and does not mutate manual or internal inventory.
+- [ ] Overall live supplier acceptance is BLOCKED: no verified HitMeow account/API relationship or new safe credential; no authenticated supplier call or live purchase was made. Cost-change owner notification remains a source gap. Do not enable supplier purchase.
+- [ ] V11 Task 05 criteria have not been supplied; leave TODO pending its prompt.
+
 ## V10.7 Telegram visible menu checkpoint — 2026-12-12
 
 - [x] Add branded `/start` and `/menu` inline keyboards for products, categories, search, language, and direct support; catalog items open product detail buttons. Inline callback data is bounded/private-chat-only, callbacks are acknowledged, and outbound markup uses the existing durable outbox.

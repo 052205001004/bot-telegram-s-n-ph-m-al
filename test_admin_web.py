@@ -442,6 +442,18 @@ class AdminTests(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertIn(f"category · {category} · Accounts · 2500 điểm cơ bản", html)
                 self.assertIn("198,750 đ", html)
+                self.assertEqual(request("POST", "/pricing", {
+                    "csrf": csrf, "scope": "category", "category_id": category,
+                    "target": "ignored", "pricing_mode": "amount", "pricing_value": "21000",
+                })[0], 303)
+                self.assertEqual(shop.pricing.resolve(159000, "sku-fixture", "account",
+                                                       category_id=category), 180000)
+                self.assertEqual(request("POST", "/pricing", {
+                    "csrf": csrf, "scope": "sku", "target": "sku-fixture",
+                    "pricing_mode": "fixed", "pricing_value": "181000",
+                })[0], 303)
+                self.assertEqual(shop.pricing.resolve(159000, "sku-fixture", "account",
+                                                       category_id=category), 181000)
 
                 self.assertEqual(request("POST", "/categories/delete", {
                     "csrf": csrf, "id": str(category),
@@ -457,7 +469,7 @@ class AdminTests(unittest.TestCase):
                 self.assertEqual(db.execute(
                     "SELECT COUNT(*) FROM pricing_changes WHERE scope='category' AND target=?",
                     (str(category),),
-                ).fetchone()[0], 1)
+                ).fetchone()[0], 2)
             self.assertEqual(shop.pricing.resolve(100000, "mock:1", None,
                                                   category_id=replacement), 113000)
 

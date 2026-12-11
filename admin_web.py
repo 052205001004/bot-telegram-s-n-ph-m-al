@@ -1457,11 +1457,11 @@ def audit_sections(db, tables):
         ))
     if "pricing_changes" in tables:
         rows = db.execute("""
-            SELECT actor,scope,target,basis_points,created_at FROM pricing_changes
+            SELECT actor,scope,target,mode,value,created_at FROM pricing_changes
             ORDER BY id DESC LIMIT 25
         """)
         sections.append(report_table(
-            "Thay đổi quy tắc giá", ("Người thực hiện", "Phạm vi", "Mục", "Điểm cơ bản", "Thời điểm UTC"),
+            "Thay đổi quy tắc giá", ("Người thực hiện", "Phạm vi", "Mục", "Cách định giá", "Giá trị", "Thời điểm UTC"),
             rows, "Chưa có thay đổi quy tắc giá.",
         ))
     if "product_changes" in tables:
@@ -2184,15 +2184,21 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
         profit = gross_contribution_section(db, tables)
         notifications = notification_section(db, tables, csrf)
         rules = db.execute(
-            "SELECT scope, target, basis_points FROM pricing_rules ORDER BY scope,target LIMIT 50"
+            "SELECT scope, target, mode, value, basis_points FROM pricing_rules ORDER BY scope,target LIMIT 50"
         ).fetchall()
     category_options = category_manager.categories()
     category_names = {str(row["id"]): row["name"] for row in category_options}
+    def display_pricing_value(rule):
+        if rule["mode"] == "percent":
+            return f"{rule['value']} điểm cơ bản ({rule['value'] / 100:.2f}%)"
+        label = "Cộng thêm" if rule["mode"] == "amount" else "Giá cố định"
+        return f"{label}: {rule['value']:,} VND"
+
     prices = "".join(
         f"<li>{escape(r['scope'])} · "
         f"{escape(r['target'])}"
         f"{(' · ' + escape(category_names.get(r['target'], 'nhóm không còn tồn tại')) if r['scope'] == 'category' else '')}"
-        f" · {r['basis_points']} điểm cơ bản</li>"
+        f" · {display_pricing_value(r)}</li>"
         for r in rules
     )
     category_price_choices = "".join(
@@ -2309,7 +2315,8 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
 <label>Mục <input name="target" value="*" maxlength="128" required></label>
 <label>Nhóm BWD (chỉ dùng khi phạm vi là nhóm) <select name="category_id">
 <option value="">Chọn nhóm</option>{category_price_choices}</select></label>
-<label>Điểm cơ bản <input name="points" type="number" min="0" max="100000" value="1300" required></label>
+<label>Cách định giá <select name="pricing_mode"><option value="percent">Phần trăm (giá trị 1300 = 13%)</option><option value="amount">Cộng số tiền VND</option><option value="fixed">Giá bán cố định VND</option></select></label>
+<label>Giá trị <input name="pricing_value" type="number" min="0" max="1000000000000" value="1300" required></label>
 <button>Lưu quy tắc</button></form><ul>{prices}</ul>
 <h2>Yêu cầu mới nhất</h2><table><thead><tr><th>Mã</th><th>Loại</th><th>Nội dung</th>
 <th>Trạng thái</th><th>Trao đổi</th><th>Thao tác</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
@@ -3340,7 +3347,9 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                         return
                 elif self.path == "/pricing":
                     scope, = form["scope"]
-                    points, = form["points"]
+                    points, = form.get("points", ["1300"])
+                    pricing_mode = form.get("pricing_mode", ["percent"])[0]
+                    pricing_value = form.get("pricing_value", [points])[0]
                     if scope == "category":
                         raw_category, = form["category_id"]
                         if (not raw_category.isascii() or not raw_category.isdigit()
@@ -3355,7 +3364,7 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                         target = str(category_id)
                     else:
                         target, = form["target"]
-                    shop.pricing.set_rule(0, scope, target, int(points))
+                    shop.pricing.set_strategy(0, scope, target, pricing_mode, int(pricing_value))
                     if scope == "category":
                         # A concurrent category deletion removes its rule too. If it
                         # committed immediately before set_rule, discard this orphan.
