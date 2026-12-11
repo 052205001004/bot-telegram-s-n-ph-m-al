@@ -32,13 +32,14 @@ Focused SePay fixtures: **13/13 passed**. Full `unittest discover -q`: **419/419
 | HITMEOW_CONTRACT_VERIFIED | PARTIAL | Public CanBoSo Buyer API schema is documented in prior V9.6/V9.7 evidence; the exposed key is not used and HitMeow wallet identity remains unverified. |
 | LIVE_SUPPLIER_READ_VERIFIED | BLOCKED | Current API key was exposed in chat. It must be revoked and replaced; no authenticated calls were made. |
 | LIVE_TELEGRAM_VERIFIED | BLOCKED | No bot token was configured or used. |
-| ADMIN_DASHBOARD_VERIFIED | PARTIAL (LOCAL MOCK FIXTURE ONLY) | Authenticated loopback-only read route reconciles injected mock order/payment ledger/review/fulfillment snapshots; tests verify auth, MOCK-only access, redaction, payment and missing-fulfillment gaps, no POST mutation, and empty default. No cloud storefront adapter or public dashboard exists. |
+| ADMIN_DASHBOARD_VERIFIED | PARTIAL (LOCAL POSTGRES MOCK FIXTURE ONLY) | Authenticated loopback-only read route optionally uses `WEB_STORE_LOCAL_ADMIN_DSN`, restricted to localhost and a dedicated RLS/column-SELECT-only role. Default is unconfigured. The local PostgreSQL E2E test drives fixture data through the actual admin route; PII/secrets/delivery payload are excluded, write privileges are denied, and POST is not routed. Supabase/cloud access remains unconfigured. |
 | PAYMENT_SANDBOX_VERIFIED | PARTIAL | Source mock/test coverage exists; no Telegram test bot/token was configured this run. |
 | DATABASE_MIGRATION_VERIFIED | PARTIAL | Existing SQLite migration suite remains the local source of truth; no Supabase project/schema was created. |
 | FREE_CLOUD_STAGING_DEPLOYED | BLOCKED | An empty Cloudflare Pages project `lhbapp-premium-preview` exists, but no assets were uploaded and no public URL is live. Upload was stopped at the Chrome local-file permission boundary; no terms or extension permissions were accepted. |
 | CLOUD_RUNTIME_VERIFIED | NOT RUN | No cloud deployment. |
 | BACKUP_RESTORE_VERIFIED | PARTIAL | Local PostgreSQL 16 fixture logical dump/restore now verified between two temporary databases, preserving checkout lock, order, ledger, and one-time fulfillment. Cloud backup, encryption, retention, role/ACL recovery, and RPO/RTO remain unverified; no cloud backup was created. See `V10_POSTGRES_BACKUP_RESTORE_REHEARSAL.md`. |
 | GITHUB_ACTIONS_WORKER_POSTGRES_CI | PASS | Public repo standard runner verified free; hosted run `48688281792` for SHA `1858dc3a006c352a4ee01d4637ec971b03696747` passed Python plus Worker/PostgreSQL mock tests. `contents: read`; no secrets or deploy. |
+| LOCAL_POSTGRES_ADMIN_READER_PASS | PASS (fixture only) | Disposable PostgreSQL 16 harness exercised the optional Python reader via the authenticated loopback admin endpoint. Reader role has RLS, exact column SELECT grants, no table/column writes or writer-RPC execution, and a literal-loopback/Unix-socket DSN guard. No cloud/live database used. |
 | CONTROLLED_LIVE_PURCHASE_VERIFIED | NOT AUTHORIZED | Live purchase remains locked. |
 | PRODUCTION_READY | NO | Live integration, durable cloud runtime, customer terms and owner identity remain unverified. |
 

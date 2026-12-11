@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import worker from "../src/index.mjs";
@@ -143,7 +144,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
   try {
     try { docker(["image", "inspect", image, "--format", "{{.Id}}"]); imageWasPresent = true; } catch { /* pull below */ }
     if (!imageWasPresent) docker(["pull", image]);
-    docker(["run", "-d", "--rm", "--name", container, "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD=local-only", image]);
+    docker(["run", "-d", "--rm", "--name", container, "-p", "127.0.0.1::5432", "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD=local-only", image]);
     const deadline = Date.now() + 60_000;
     let stableReadyChecks = 0;
     let ready = false;
@@ -161,6 +162,18 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     psql("create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls; create schema extensions;");
     docker(["cp", migration, `${container}:/tmp/migration.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/migration.sql"]);
+    psql(`create role storefront_admin_reader login nosuperuser nobypassrls password 'local-reader-fixture-only';
+      grant connect on database postgres to storefront_admin_reader;
+      grant usage on schema public to storefront_admin_reader;
+      alter role storefront_admin_reader set default_transaction_read_only=on;
+      grant select(id,state,amount_vnd) on public.web_store_orders to storefront_admin_reader;
+      grant select(order_id,entry_type,amount_vnd) on public.web_store_financial_ledger to storefront_admin_reader;
+      grant select(order_id,state,mode) on public.web_store_fulfillment_jobs to storefront_admin_reader;
+      grant select(order_id) on public.web_store_review_events to storefront_admin_reader;
+      create policy storefront_admin_reader_orders on public.web_store_orders for select to storefront_admin_reader using (true);
+      create policy storefront_admin_reader_ledger on public.web_store_financial_ledger for select to storefront_admin_reader using (true);
+      create policy storefront_admin_reader_jobs on public.web_store_fulfillment_jobs for select to storefront_admin_reader using (true);
+      create policy storefront_admin_reader_reviews on public.web_store_review_events for select to storefront_admin_reader using (true);`);
     assert.equal(psql("select case when checkout_enabled=false and mode='MOCK' then 'ok' else 'bad' end from public.web_store_settings where singleton"), "ok");
 
     const fixtureId = psql("select id::text from public.web_store_products where sku='V10-MOCK-159K'");
@@ -307,7 +320,26 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       'state',(select state from public.web_store_orders where id='${order.id}'::uuid)
     )::text`);
     assert.equal(afterRecoveryPass, beforeRecoveryPass, "restored completed order is not delivered or charged twice");
+    psql(`insert into public.web_store_review_events(order_id,reason,details)
+      values('${order.id}'::uuid,'local_admin_reader_fixture','{"marker":"LOCAL-REVIEW-DETAILS-ONLY"}'::jsonb)`);
+    const mappedPort = docker(["port", container, "5432/tcp"]);
+    const hostPort = Number(mappedPort.split(":").at(-1));
+    assert.ok(Number.isInteger(hostPort) && hostPort > 0, "temporary PostgreSQL is exposed only on loopback");
+    const localPython = process.env.PYTHON_EXECUTABLE ||
+      resolve(root, process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python");
+    const python = existsSync(localPython) ? localPython : "python";
+    const adminReader = execFileSync(python, [resolve(root, "scripts/check_storefront_postgres_admin_reader.py")], {
+      encoding: "utf8",
+      windowsHide: true,
+      env: {
+        ...process.env,
+        WEB_STORE_LOCAL_ADMIN_DSN: `postgresql://storefront_admin_reader:local-reader-fixture-only@127.0.0.1:${hostPort}/postgres`,
+        EXPECT_STORE_ORDER_ID: order.id,
+      },
+    });
+    assert.match(adminReader, /LOCAL_POSTGRES_ADMIN_READER=PASS/);
     t.diagnostic("LOCAL_POSTGRES_BACKUP_RESTORE=PASS; two disposable databases; fixture-only logical dump/restore");
+    t.diagnostic("LOCAL_POSTGRES_ADMIN_READER=PASS; localhost role uses RLS and column SELECT only; admin route is GET-only/redacted");
     t.diagnostic("LOCAL_POSTGRES_WORKER_E2E=PASS; fake HMAC webhook only; no SePay sandbox/live payment");
   } finally {
     globalThis.fetch = originalFetch;

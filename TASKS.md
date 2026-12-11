@@ -12,8 +12,9 @@
 - [ ] Apply the migration to Supabase cloud and verify that runtime separately; cloud remains untouched.
 - [ ] Deploy Cloudflare Worker; no Worker URL exists. Wrangler is incomplete; the dashboard has an empty Pages project `lhbapp-premium-preview`, but Chrome blocked file upload until the owner enables “Allow access to file URLs” for the Codex extension (report updated; no files deployed).
 - [ ] Configure owner-controlled SePay OCB Test Mode credentials/receiver and run end-to-end webhook.
-- [x] Add authenticated loopback-only, read-only admin reconciliation for explicitly injected MOCK storefront fixtures; compares review orders to payment/cost ledger and expected fulfillment state, and redacts customer, delivery, and bank fields. No storefront database adapter is configured.
-- [ ] Finish owner-authored terms/privacy, secure storefront data adapter for private admin review, cloud backup/restore strategy and final report.
+- [x] Add authenticated loopback-only, read-only admin reconciliation for MOCK storefront snapshots; compares review orders to payment/cost ledger and expected fulfillment state, and redacts customer, delivery, and bank fields. PostgreSQL DSN remains unset by default.
+- [x] Add optional localhost PostgreSQL reader for the loopback MOCK admin view. It requires a non-privileged RLS role with exact column SELECT grants, has no write path, and remains unconfigured by default; the isolated DB harness verifies it end to end.
+- [ ] Finish owner-authored terms/privacy, cloud backup/restore strategy and final report. Supabase/cloud storefront access remains unconfigured and unverified.
 
 ## V10 current checkpoint — 2026-12-11 (source/mock; cloud verification pending)
 

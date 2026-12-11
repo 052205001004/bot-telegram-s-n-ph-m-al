@@ -45,6 +45,7 @@ from stars import Stars
 from schema import migrate
 from brand import BRAND_NAME
 from pathlib import Path
+from storefront_reconciliation import PostgresMockStorefrontReader
 
 
 def ticket_rows(shop):
@@ -1169,6 +1170,7 @@ ADMIN_EN = {
     "Giá vốn MOCK (VND)": "MOCK supplier cost (VND)",
     "Fulfillment MOCK": "MOCK fulfillment", "Đối soát": "Reconciliation",
     "Đối soát khớp": "Ledger matches", "Cần kiểm tra payment ledger": "Review payment ledger",
+    "Cần kiểm tra fulfillment MOCK": "Review MOCK fulfillment",
     "Đang cần review": "Needs review", "Không có đơn cần review.": "No orders need review.",
     "Nguồn storefront MOCK cục bộ chưa được cấu hình. Không có dữ liệu được đọc.":
         "Local MOCK storefront source is not configured. No data was read.",
@@ -2048,8 +2050,11 @@ def storefront_reconciliation_page(reader):
             continue
         totals = by_order.setdefault(order_id, {"customer_payment": [0, 0], "mock_supplier_cost": [0, 0]})
         if entry["entry_type"] in totals:
+            count = entry.get("entry_count", 1)
+            if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+                continue
             totals[entry["entry_type"]][0] += amount
-            totals[entry["entry_type"]][1] += 1
+            totals[entry["entry_type"]][1] += count
     jobs_by_order = {}
     for job in jobs:
         if (isinstance(job, dict) and isinstance(job.get("order_id"), str)
@@ -2319,6 +2324,13 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
     TelegramAdmin(shop, (), mock=mode == "MOCK")  # Creates the shared admin action log.
     support_contact = SupportContact(shop)
     balance_fetcher = balance_fetcher or fetch_balance
+    if storefront_reconciliation_reader is None:
+        try:
+            storefront_reconciliation_reader = PostgresMockStorefrontReader.from_environment()
+        except ValueError:
+            # Keep local admin online, while a remote/malformed DSN remains fail-closed.
+            def storefront_reconciliation_reader():
+                raise RuntimeError("Local PostgreSQL reader configuration is invalid")
     credit_ledger = CustomerCredit(shop)
     refund_approvals = RefundApprovals(shop)
     migrate(shop.path, "admin_finance_confirmations", ((
