@@ -27,19 +27,23 @@ Updated 2026-12-11. `main` is at `7f75850760715535a44059c69f031edd4cb4f06b`. Own
 4. **Terms and privacy:** review `docs/V10_TERMS_PRIVACY_DRAFT.md`, fill owner fields, and approve a version before any public sale.
 5. **Stars sandbox and retention:** select an official test-bot/Stars environment; separately approve any retention or provider costs before public checkout.
 
-No owner action is needed to fix the current Telegram token or webhook secret. The command-reply path is live; admin tools/language selection are not.
+No owner action is needed to fix the current Telegram token or webhook secret. The current command-reply path is live. Owner product commands are live-verified on staging; persistent language selection is implemented locally but not applied or enabled in cloud pending privacy/terms review.
+
+## Telegram language preference gate
+
+The Worker now supports `/language vi`, `/language en`, and `/language off` behind `TELEGRAM_LANGUAGE_PREFERENCES_ENABLED=1`. Migration `20261211001000_telegram_language_preferences.sql` stores only the private chat ID and selected locale, expires choices after 180 days, and restricts direct table and RPC access. Local PostgreSQL 16 and Worker tests pass. The migration has not been run on staging, the Worker flag remains unset, and no customer language preference has been stored. Before activation, review the applicable privacy notice/terms for this retention and then apply the reviewed migration and enable the flag on staging; without that review, the existing staging response remains in effect.
 
 ## Decisions and approvals still needed
 
 1. Rotate the compromised HitMeow key and enter its replacement only after contract review and an exact encrypted Worker field are ready. No purchase will be made.
-2. Complete owner Telegram identity proof through the one-time private challenge after that handler is implemented; do not infer numeric identity from `@Lehoaibao09`.
+2. Owner Telegram identity is verified and its staging admin/notification variables are configured. Broader admin workflows and a live owner-notification event remain open.
 3. Configure matching SePay Test Mode HMAC only in the sandbox and encrypted Worker secret; keep MOCK until preflight.
 4. Review the VI/EN Terms and Privacy Notice in `docs/V10_TERMS_PRIVACY_DRAFT.md` with qualified Vietnamese counsel; fill owner fields and approve before publishing.
 5. Approve an affordable retention/backup plan and any provider fees or rate-limit overage before enabling public checkout.
 
 ## Remaining verified limits
 
-- `/start`, `/admin`, `/language`, `/menu`, `/products`, `/search`, and `/product` have fresh live staging replies across the recorded checks. The latest catalog commands were served by Worker `fbb03036` at 100% traffic. `/admin` clearly says tools are not enabled; `/language` says selection is unavailable. Search/detail/catalog only return the labelled MOCK fixture. Cart, order history, wallet/credit, warranty, support workflows, Stars, and customer purchase/delivery still need separate implementation and acceptance. Product creation/state commands are guarded by `TELEGRAM_ADMIN_IDS`; they are not owner-verified or live-tested.
+- `/start`, `/admin`, `/language`, `/menu`, `/products`, `/search`, and `/product` have fresh live staging replies across the recorded checks. Catalog commands were live-verified on Worker `fbb03036`; later owner commands/help ran on `e5fa53c5`, Ready at 100%. `/admin` returns owner-allowlist product command help, and protected fixture create/archive commands are live-verified; broader order/service management and notification delivery remain unverified. `/language` still reports selection unavailable because migration `010` and its feature flag are not active in cloud. Search/detail/catalog only return the labelled MOCK fixture. Cart, order history, wallet/credit, warranty, support workflows, Stars, and customer purchase/delivery still need separate implementation and acceptance.
 - The local admin reader is loopback-only and has no cloud admin access path. Cloud admin review remains unimplemented until a least-privilege server-side design is approved and implemented.
 - No live HitMeow call was made. No SePay Test Mode signed event was run. No real bank transfer, Stars spend, supplier purchase, refund, or customer sale is allowed.
 - Backup/restore has local isolated PostgreSQL evidence only; a cloud staging backup/restore rehearsal and retention policy remain open.

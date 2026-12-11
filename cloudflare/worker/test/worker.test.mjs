@@ -714,6 +714,34 @@ test("hybrid Telegram product creation rejects unknown fields without logging su
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Telegram language preference is explicit, private, replay-safe at the RPC seam, and used for later replies", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(String(url)).pathname;
+    const body = JSON.parse(options.body);
+    calls.push({ path, body });
+    if (path.endsWith("/rpc/resolve_telegram_locale")) return new Response(JSON.stringify({ locale: "en" }));
+    if (path.endsWith("/rpc/accept_telegram_language_preference")) return new Response(JSON.stringify({ status: "queued" }));
+    if (path.endsWith("/rpc/accept_telegram_command")) return new Response(JSON.stringify({ status: "queued" }));
+    throw new Error("unexpected RPC");
+  };
+  try {
+    const env = telegramEnv({ TELEGRAM_LANGUAGE_PREFERENCES_ENABLED: "1" });
+    const selected = await worker.fetch(telegramRequest(telegramStart({ updateId: 901, language: "vi-VN", text: "/language en" })), env);
+    assert.deepEqual(await selected.json(), { ok: true, status: "queued" });
+    assert.equal(calls[0].path.endsWith("/rpc/accept_telegram_language_preference"), true);
+    assert.deepEqual(calls[0].body, { p_update_id: 901, p_chat_id: 5001, p_fallback_locale: "vi", p_selection: "en" });
+
+    const menu = await worker.fetch(telegramRequest(telegramStart({ updateId: 902, language: "vi-VN", text: "/menu" })), env);
+    assert.deepEqual(await menu.json(), { ok: true, status: "queued" });
+    assert.equal(calls[1].path.endsWith("/rpc/resolve_telegram_locale"), true);
+    assert.deepEqual(calls[1].body, { p_chat_id: 5001, p_fallback_locale: "vi" });
+    assert.equal(calls[2].path.endsWith("/rpc/accept_telegram_command"), true);
+    assert.equal(calls[2].body.p_locale, "en", "saved choice overrides Telegram's Vietnamese language_code");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("product lifecycle changes require the numeric Telegram admin allowlist and call only the private RPC", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];

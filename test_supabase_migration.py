@@ -23,6 +23,8 @@ TELEGRAM_IDENTITY_PATH = Path(__file__).parent / "supabase" / "migrations" / "20
 TELEGRAM_IDENTITY_SQL = TELEGRAM_IDENTITY_PATH.read_text(encoding="utf-8-sig").lower()
 TELEGRAM_ADMIN_HELP_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000900_telegram_admin_help.sql"
 TELEGRAM_ADMIN_HELP_SQL = TELEGRAM_ADMIN_HELP_PATH.read_text(encoding="utf-8-sig").lower()
+TELEGRAM_LANGUAGE_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211001000_telegram_language_preferences.sql"
+TELEGRAM_LANGUAGE_SQL = TELEGRAM_LANGUAGE_PATH.read_text(encoding="utf-8-sig").lower()
 
 
 class SupabaseMigrationContractTests(unittest.TestCase):
@@ -63,6 +65,27 @@ class SupabaseMigrationContractTests(unittest.TestCase):
         self.assertIn("supplier_api", TELEGRAM_ADMIN_HELP_SQL)
         self.assertIn("revoke all on function public.accept_telegram_command", TELEGRAM_ADMIN_HELP_SQL)
         self.assertIn("to service_role", TELEGRAM_ADMIN_HELP_SQL)
+
+    def test_telegram_language_preferences_are_private_bounded_and_service_only(self):
+        self.assertRegex(TELEGRAM_LANGUAGE_SQL, r"create table if not exists public\.telegram_user_preferences\s*\(\s*chat_id bigint primary key check \(chat_id > 0\)")
+        self.assertIn("locale text not null check (locale in ('vi', 'en'))", TELEGRAM_LANGUAGE_SQL)
+        self.assertIn("interval '180 days'", TELEGRAM_LANGUAGE_SQL)
+        self.assertIn("alter table public.telegram_user_preferences enable row level security", TELEGRAM_LANGUAGE_SQL)
+        self.assertRegex(TELEGRAM_LANGUAGE_SQL, r"revoke all on table public\.telegram_user_preferences from public, anon, authenticated, service_role")
+        self.assertIn("create or replace function public.resolve_telegram_locale", TELEGRAM_LANGUAGE_SQL)
+        self.assertIn("create or replace function public.accept_telegram_language_preference", TELEGRAM_LANGUAGE_SQL)
+        self.assertIn("on conflict (update_id) do nothing", TELEGRAM_LANGUAGE_SQL)
+        self.assertIn("revoke all on function public.accept_telegram_language_preference", TELEGRAM_LANGUAGE_SQL)
+        self.assertIn("grant execute on function public.accept_telegram_language_preference", TELEGRAM_LANGUAGE_SQL)
+        self.assertIn("to service_role", TELEGRAM_LANGUAGE_SQL)
+        table_definition = TELEGRAM_LANGUAGE_SQL.split("create index", 1)[0]
+        self.assertNotRegex(table_definition, r"\b(username|message_text|raw_update|email)\b")
+
+    def test_telegram_language_rollback_keeps_preference_rows_protected(self):
+        rollback = (Path(__file__).parent / "supabase" / "rollback" / "20261211001000_telegram_language_preferences.sql").read_text(encoding="utf-8-sig").lower()
+        self.assertIn("drop function if exists public.resolve_telegram_locale", rollback)
+        self.assertIn("drop function if exists public.accept_telegram_language_preference", rollback)
+        self.assertNotRegex(rollback, r"drop table|truncate|delete from public\.telegram_user_preferences")
 
     def test_telegram_menu_search_and_product_details_are_private_mock_only_and_deduplicated(self):
         self.assertIn("p_command not in ('admin', 'language', 'menu')", TELEGRAM_MENU_SQL)

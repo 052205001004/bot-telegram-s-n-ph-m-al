@@ -19,6 +19,8 @@ const telegramMenuMigration = resolve(root, "supabase/migrations/20261211000700_
 const telegramIdentityMigration = resolve(root, "supabase/migrations/20261211000800_private_telegram_identity.sql");
 const telegramAdminHelpMigration = resolve(root, "supabase/migrations/20261211000900_telegram_admin_help.sql");
 const telegramAdminHelpRollback = resolve(root, "supabase/rollback/20261211000900_telegram_admin_help.sql");
+const telegramLanguageMigration = resolve(root, "supabase/migrations/20261211001000_telegram_language_preferences.sql");
+const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
 const adapterErrors = [];
@@ -97,6 +99,12 @@ function rpc(name, params) {
       break;
     case "accept_telegram_command":
       sql = `select public.accept_telegram_command(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_command")})::text`;
+      break;
+    case "accept_telegram_language_preference":
+      sql = `select public.accept_telegram_language_preference(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_fallback_locale")},${sqlLiteral("p_selection")})::text`;
+      break;
+    case "resolve_telegram_locale":
+      sql = `select public.resolve_telegram_locale(${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_fallback_locale")})::text`;
       break;
     case "accept_telegram_identity":
       sql = `select public.accept_telegram_identity(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_locale")})::text`;
@@ -242,6 +250,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/private-telegram-identity.sql"]);
     docker(["cp", telegramAdminHelpMigration, `${container}:/tmp/telegram-admin-help.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-admin-help.sql"]);
+    docker(["cp", telegramLanguageMigration, `${container}:/tmp/telegram-language-preferences.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-language-preferences.sql"]);
     assert.equal(psql(`select case when
       has_column_privilege('service_role','public.web_store_products','sku','select')
       and has_column_privilege('service_role','public.web_store_products','price_vnd','select')
@@ -272,12 +282,18 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       and has_function_privilege('service_role','public.accept_telegram_catalog(bigint,bigint,text)','execute')
       and has_function_privilege('service_role','public.accept_telegram_command(bigint,bigint,text,text)','execute')
       and has_function_privilege('service_role','public.accept_telegram_product_query(bigint,bigint,text,text,text)','execute')
+      and has_function_privilege('service_role','public.resolve_telegram_locale(bigint,text)','execute')
+      and has_function_privilege('service_role','public.accept_telegram_language_preference(bigint,bigint,text,text)','execute')
       and not has_function_privilege('anon','public.accept_telegram_start(bigint,bigint,text)','execute')
       and not has_function_privilege('anon','public.accept_telegram_command(bigint,bigint,text,text)','execute')
       and not has_function_privilege('anon','public.accept_telegram_product_query(bigint,bigint,text,text,text)','execute')
+      and not has_function_privilege('anon','public.resolve_telegram_locale(bigint,text)','execute')
+      and not has_function_privilege('authenticated','public.accept_telegram_language_preference(bigint,bigint,text,text)','execute')
       and not has_function_privilege('anon','public.create_hybrid_product(bigint,bigint,bigint,jsonb)','execute')
       and not has_function_privilege('authenticated','public.claim_telegram_outbox()','execute')
       and not has_table_privilege('service_role','public.telegram_outbox','select')
+      and not has_table_privilege('service_role','public.telegram_user_preferences','select')
+      and (select relrowsecurity from pg_class where oid='public.telegram_user_preferences'::regclass)
       then 'ok' else 'bad' end`), "ok", "Telegram data is only reachable through service_role RPCs, without direct table access");
 
     const fixtureId = psql("select id::text from public.web_store_products where sku='V10-MOCK-159K'");
@@ -399,6 +415,35 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       if (updateId >= 77007) assert.doesNotMatch(responseText, /159000|cost/i, "customer catalog responses omit supplier cost data");
       assert.equal(psql(`select count(*)::text from public.telegram_update_receipts where update_id=${updateId}`), "1");
     }
+
+    const languageEnv = { ...telegramEnv, TELEGRAM_LANGUAGE_PREFERENCES_ENABLED: "1" };
+    const preferenceUpdate = (updateId, text) => ({
+      update_id: updateId,
+      message: { chat: { id: 88001, type: "private" }, from: { id: 88001, language_code: "vi" }, text },
+    });
+    const preferenceRequest = (updateId, text) => new Request("https://shop.example.invalid/webhooks/telegram", {
+      method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": telegramSecret },
+      body: JSON.stringify(preferenceUpdate(updateId, text)),
+    });
+    assert.deepEqual(await (await worker.fetch(preferenceRequest(77011, "/language en"), languageEnv)).json(), { ok: true, status: "queued" });
+    assert.deepEqual(await (await worker.fetch(preferenceRequest(77011, "/language en"), languageEnv)).json(), { ok: true, status: "duplicate" });
+    assert.equal(psql("select locale from public.telegram_user_preferences where chat_id=88001"), "en");
+    assert.equal(psql("select count(*)::text from public.telegram_outbox where update_id=77011"), "1", "replay does not enqueue a duplicate preference reply");
+    assert.deepEqual(await rpc("resolve_telegram_locale", { p_chat_id: 88001, p_fallback_locale: "vi" }), { locale: "en" });
+    assert.deepEqual(await (await worker.fetch(preferenceRequest(77012, "/menu"), languageEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77012"), /All Your Premium/);
+    assert.equal(psql("select locale from public.telegram_outbox where update_id=77012"), "en", "stored language overrides Telegram language_code");
+    assert.deepEqual(await (await worker.fetch(preferenceRequest(77013, "/language off"), languageEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select count(*)::text from public.telegram_user_preferences where chat_id=88001"), "0", "off removes the saved choice");
+    psql("insert into public.telegram_user_preferences(chat_id,locale,updated_at,expires_at) values (88002,'en',now()-interval '181 days',now()-interval '1 day')");
+    assert.deepEqual(await rpc("resolve_telegram_locale", { p_chat_id: 88002, p_fallback_locale: "vi" }), { locale: "vi" });
+    assert.equal(psql("select count(*)::text from public.telegram_user_preferences where chat_id=88002"), "0", "expired choice is removed on lookup");
+    psql("delete from public.telegram_outbox where update_id in (77011,77012,77013); delete from public.telegram_update_receipts where update_id in (77011,77012,77013);");
+    docker(["cp", telegramLanguageRollback, `${container}:/tmp/telegram-language-preferences-rollback.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-language-preferences-rollback.sql"]);
+    assert.equal(psql("select case when to_regprocedure('public.accept_telegram_language_preference(bigint,bigint,text,text)') is null and (select relrowsecurity from pg_class where oid='public.telegram_user_preferences'::regclass) then 'ok' else 'bad' end"), "ok", "rollback removes the API but retains the RLS-protected table");
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-language-preferences.sql"]);
+    assert.equal(psql("select has_function_privilege('service_role','public.accept_telegram_language_preference(bigint,bigint,text,text)','execute')::text"), "true", "migration reapplies after safe rollback");
 
     docker(["cp", telegramAdminHelpRollback, `${container}:/tmp/telegram-admin-help-rollback.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-admin-help-rollback.sql"]);
