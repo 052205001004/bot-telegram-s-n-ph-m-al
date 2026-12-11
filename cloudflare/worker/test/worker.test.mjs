@@ -981,12 +981,13 @@ test("Admin APIs fail closed before authentication and login requires same origi
   assert.equal(response.status, 403);
 });
 
-test("Admin route is a separate asset and permits only Telegram Login Widget origins", async () => {
+test("Admin route uses the extensionless asset URL and permits Telegram Login Widget origins", async () => {
   let assetPath = "";
   const result = await worker.fetch(new Request("https://shop.example/admin"), {
     ASSETS: { fetch: async (request) => { assetPath = new URL(request.url).pathname; return new Response("admin"); } },
   });
-  assert.equal(assetPath, "/admin.html");
+  assert.equal(assetPath, "/admin");
+  assert.equal(await result.text(), "admin");
   assert.match(result.headers.get("content-security-policy"), /https:\/\/telegram\.org/);
   assert.match(result.headers.get("content-security-policy"), /frame-src https:\/\/oauth\.telegram\.org/);
 });

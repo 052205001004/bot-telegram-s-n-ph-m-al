@@ -1,4 +1,14 @@
 
+## V10.7 Admin-only integration checkpoint — 2026-12-12
+
+- [x] Integrate isolated Admin UI and owner-only Worker APIs on `main`; preserve the separate customer website branch.
+- [x] Apply `20261212000100_admin_dashboard_core.sql` to verified staging project `LHBAppPremiumAI-Staging`; postflight confirms Admin tables/RLS, `anon` denied, and commerce remains `MOCK:false`. Do not rerun.
+- [x] Deploy source checkpoint `75bee216afa05722e136ae1c21079e21837db791` as Worker version `085082fe` with 100% traffic. Live probe found `/admin` self-redirect due to `.html` Static Assets canonicalization; fix and regression test are committed/pending deployment verification.
+- [ ] Deploy the redirect fix and verify `/admin` returns an Admin document over HTTPS; verify logged-out Admin APIs remain denied.
+- [ ] Complete live `authenticated`/`service_role` role checks; local PostgreSQL integration covers grants and RLS.
+- [ ] Reverify real `/start` response; current `TELEGRAM_START_VERIFIED` gate remains open/fail pending fresh bot-authored evidence.
+- Worker tests after route fix: **45/45**, `npm run check` passes. Checkout remains disabled; no real payment/supplier transaction used.
+
 
 # V10.4 — Telegram acceptance and credential register (2026-12-11)
 

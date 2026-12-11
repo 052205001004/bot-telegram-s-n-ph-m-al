@@ -9,16 +9,23 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 | Requirement | Source | Verification | Status |
 |---|---|---|---|
 | Owner authentication | Telegram Login Widget signed-payload verifier; allowlist checked on every short-lived HttpOnly session request. | Forgery, stale payload, non-owner, cookie tamper, expiry and allowlist revocation tests. | Mock-tested; not live domain verified. |
-| Admin shell | `cloudflare/storefront/admin.html`, `admin.css`, `admin.js`; separate `/admin` route and restrictive CSP. | Source contract test; unauthenticated APIs fail closed. | Source integrated; not staged/deployed. |
+| Admin shell | `cloudflare/storefront/admin.html`, `admin.css`, `admin.js`; separate `/admin` route and restrictive CSP. | Source contract test; unauthenticated APIs fail closed. | Deployed in Worker version `085082fe`, but initial live `/admin` returned a self-redirect; root cause fixed in a follow-up source change, deployment verification pending. |
 | Shared product catalog | `admin_save_product`, `admin_set_product_state`, `admin_list_hybrid_products`; product audit and request idempotency. | PostgreSQL 16 integration creates, replays, publishes and confirms same product appears in shared catalog. | Mock/database tested. |
 | Category management | RLS-protected category table and owner Worker RPCs. | Local integration creates category and reads it back. | Mock/database tested. |
 | Dashboard/order reads | `admin_dashboard_snapshot`, `admin_list_orders`; bounded projections omit customer credentials, delivery payload and PII. | Local Worker/PostgreSQL assertions. | Mock/database tested. |
 | Supplier markup | Supplier-mapped products derive retail price from cost and markup (default 13%). Supplier publish remains blocked until contract verification. | PostgreSQL fixture asserts 159,000 VND cost → 179,670 VND at 13%, and rejects publish. | Mock/database tested; no HitMeow request. |
-| Browser/database boundary | No service key in browser, no direct DB grants for category/idempotency storage; same-origin mutations; HttpOnly/Secure/SameSite cookie. | Unit/static and PostgreSQL privilege tests. | Source tested. |
+| Browser/database boundary | No service key in browser, no direct DB grants for category/idempotency storage; same-origin mutations; HttpOnly/Secure/SameSite cookie. | Unit/static and PostgreSQL privilege tests. | Migration applied to staging; live read-only checks saw both tables and RLS enabled, and `anon` cannot execute the dashboard RPC. Full live role audit is pending; local PostgreSQL assertions cover the complete grant set. |
+
+## Supabase staging and first Worker rollout
+
+- Confirmed the dashboard project was `LHBAppPremiumAI-Staging` (`oniqwumjmixxfqxfkylj`). Preflight showed the Admin tables were absent and commerce was `MOCK:false`.
+- Applied `supabase/migrations/20261212000100_admin_dashboard_core.sql`; Supabase returned `Success. No rows returned`. The migration is transactional and fixture-only/additive for the Admin surface. Its SHA-256 is `d42dce3ce1cd4ab37a06d14dfa8c4c738a70d187b6653a89e62622994ad47501`.
+- Read-only postflight confirmed both Admin tables exist, both have RLS enabled, `anon` RPC execute is false, and checkout remains disabled in MOCK mode. Local PostgreSQL integration additionally verifies the full intended privileges and workflows.
+- Cloudflare showed Worker version `085082fe` for source commit `75bee216afa05722e136ae1c21079e21837db791` at 100% traffic (dashboard snapshot: 0 requests/sec, 0% errors). The public `/admin` and `/admin.html` requests returned `307 Location: /admin`; `/api/admin/session` returned the expected unauthenticated `401`. The cause was rewriting `/admin` to `/admin.html` before the Static Assets binding, which canonicalizes `.html` back to `/admin`. A follow-up removes that rewrite. Do not treat the UI as live-ready until the follow-up deploy returns an Admin document without a redirect loop.
 
 ## Commands and evidence
 
-- Worker unit tests: `npm test` — **45/45 passed**.
+- Worker unit tests after the redirect fix: `npm test` — **45/45 passed**.
 - Worker source checks: `npm run check` — **passed**.
 - Isolated PostgreSQL 16 worker integration: `npm run test:postgres` — **1/1 passed**. It exercised migration, Worker Admin category/product APIs, replay safety, lifecycle, 13% markup, overview and public shared catalog with fixture data only.
 - Supabase migration source contracts: `.\\work\\v10_4_venv\\Scripts\\python.exe -m unittest test_supabase_migration -v` — **18/18 passed**.
@@ -28,8 +35,8 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 
 ## Gates still open
 
-1. Apply the reviewed migration to the authorized Supabase staging project and verify actual schema/RLS/RPC grants.
-2. Deploy the exact Worker source SHA and verify `/admin`/API over HTTPS while checkout remains disabled.
+1. Verify the follow-up Worker deployment fixes `/admin` over HTTPS and that APIs still fail closed while logged out.
+2. Complete the live authenticated role audit for `authenticated` and `service_role`; local PostgreSQL tests already cover grants and RLS.
 3. Register the staging Worker hostname with BotFather `/setdomain`; verify Telegram Login Widget against the owner account.
 4. Reopen `TELEGRAM_START_VERIFIED`: the latest owner report says `/start` currently receives no response. Verify current `getMe`, `getWebhookInfo`, active traffic and a new bot-authored reply before PASS.
 5. Complete and connect admin operations for inventory, manual-service jobs, customer directory, warranty, refunds/compensation, notifications, financial audit, HitMeow read-only catalog/balance, and Telegram workflow parity. Those are not implemented by this slice.

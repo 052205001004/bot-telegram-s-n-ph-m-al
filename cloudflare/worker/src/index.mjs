@@ -997,11 +997,10 @@ export default {
     else if (url.pathname === "/webhooks/sepay" && request.method === "POST") response = await handleSePay(request, env);
     else if (url.pathname === "/webhooks/telegram" && request.method === "POST") response = await handleTelegram(request, env, ctx);
     else if (url.pathname.startsWith("/api/")) response = await handleApi(request, env, url);
-    else if (env.ASSETS && ["/admin", "/admin/"].includes(url.pathname)) {
-      const assetUrl = new URL(request.url);
-      assetUrl.pathname = "/admin.html";
-      response = await env.ASSETS.fetch(new Request(assetUrl, request));
-    }
+    // Workers Static Assets canonicalizes /admin.html to /admin. Passing the
+    // original extensionless URL lets the assets binding serve admin.html
+    // directly instead of creating a /admin -> /admin.html -> /admin loop.
+    else if (env.ASSETS && ["/admin", "/admin/"].includes(url.pathname)) response = await env.ASSETS.fetch(request);
     else if (env.ASSETS) response = await env.ASSETS.fetch(request);
     else response = json({ error: "not_found" }, 404);
     const securedHeaders = headersFor(request, env);
