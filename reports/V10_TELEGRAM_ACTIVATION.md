@@ -2,13 +2,13 @@
 
 ## Current result — 2026-12-11 (latest staging check)
 
-### V10.4 follow-up — 21:59 Asia/Bangkok
+### V10.4 follow-up — 22:05 Asia/Bangkok
 
 Cloudflare initially showed Worker version `b38d5751` at 100% traffic while the newer version was Ready at 0%. The Ready version `f4324f71` was promoted to 100%; Cloudflare then linked it to source commit `4377148c8b08c5dffb1997d71130235e1eb89e43`. Its version-specific `/api/config` returned `mode=MOCK`, `checkout_enabled=false`, and `payments_enabled=false`. GitHub CI for source SHA `4377148…` completed successfully. The active version and traffic allocation now match the reviewed command-reply source.
 
 Fresh Telegram Web messages on that active version received bot-authored replies: `/admin` → “Admin tools are not enabled yet. Please contact the shop owner.” at 21:55; `/language` → “Language selection is not available yet. The bot is using your Telegram language.” at 21:58; `/start` → the shop greeting at 21:59. These are actual Telegram chat messages, not BotFather text. Each command was sent once; no duplicate reply was observed. Staging aggregate queries showed the new update and outbox rows; status rows moved to `sent` for the admin/language replies. `/start` was first observed `queued`, then its bot reply appeared on the next scheduled delivery interval.
 
-That delay exposed a second runtime gap: new replies were drained only by the once-per-minute Cron. The webhook durably queued the update and returned 200; the next scheduled run claimed and sent it. This was eventual delivery, not an HTTP 503 or an absent credential. The source now schedules the existing atomic outbox sender immediately via `ctx.waitUntil` after a newly accepted RPC result; Cron remains the recovery path. The change has passed Worker tests 39/39, syntax check, and isolated PostgreSQL integration 1/1, but is **not yet deployed** in this report revision. Re-test fresh `/start` after that deployment before claiming the immediate-send improvement is live.
+That delay exposed a second runtime gap: new replies were drained only by the once-per-minute Cron. The webhook durably queued the update; the next scheduled run claimed and sent it. The source now schedules the existing atomic outbox sender immediately via `ctx.waitUntil` after a newly accepted RPC result; Cron remains the recovery path. Commit `0e2f5c39f776b27aed20e75db4ebef3d05e6f48e` is on `main`, CI passed, and Cloudflare Worker `211f3b2c` is Ready at 100% traffic. A fresh Telegram Web `/start` at 22:05 received one new bot-authored greeting. A read-only staging aggregate showed exactly one new outbox row with `sent` status; `sent_at` followed `created_at` by about 0.76 seconds. This verifies prompt delivery for this check, not a general latency SLA.
 
 The visible, reproducible `503 {"error":"webhook_disabled"}` remains the intentional `POST /webhooks/sepay` guard while `PAYMENT_MODE=MOCK`; it is separate from Telegram. No payment/supplier call was made. The current staging Telegram `/start`, `/admin`, and `/language` paths are live-verified. The Telegram `getWebhookInfo` evidence below is from the preceding sanitized active-version diagnostics; this turn confirmed active-route delivery and the successful outbox records but did not re-read `getWebhookInfo` or enable persistent logs.
 
@@ -38,12 +38,12 @@ The webhook secret is validated according to Telegram's current `setWebhook` con
 | `getWebhookInfo` | PASS | Sanitized active-version log: webhook info received, no last error, pending count 0. Before registration, the configured URL did not match; `setWebhook` then succeeded and the follow-up check logged `verify_webhook/ready`. The URL and any error text were not logged. |
 | Scheduled Worker | PASS | Cloudflare Cron history showed successful `* * * * *` runs. |
 | Webhook secret authentication | PASS | Telegram delivered the update to the protected endpoint after secret version `388be074` became active; the Worker accepted it into the durable receipt/outbox flow. Secret values were not read back. |
-| Fresh bot-authored `/start` reply | PASS | Fresh Telegram Web `/start` at 21:59 on active version `f4324f71`; a new bot-authored greeting appeared. Initial outbox observation was `queued`, followed by the visible reply at the next scheduled interval. Immediate-dispatch change is pending deployment. |
+| Fresh bot-authored `/start` reply | PASS | Fresh Telegram Web `/start` at 22:05 on Worker `211f3b2c` at 100% traffic; one new bot-authored greeting appeared. One corresponding staging outbox row reached `sent` in about 0.76 seconds. |
 | `/admin` command behavior | LIVE REPLY PASS; ADMIN ACTIONS BLOCKED | At 21:54–21:55, `/admin` received the explicit bot reply “Admin tools are not enabled yet. Please contact the shop owner.” Current admin actions are not implemented; numeric `TELEGRAM_ADMIN_IDS` remains unverified. |
 | `/language` command behavior | LIVE REPLY PASS; LANGUAGE SELECTOR NOT IMPLEMENTED | At 21:58, `/language` received the explicit bot reply “Language selection is not available yet. The bot is using your Telegram language.” |
-| Staging receipt/outbox | PASS | Read-only Supabase aggregate: 20 receipts, outbox status `{"sent":20}`, latest receipt 14:26:33 UTC and latest outbox update 14:27:16 UTC. No update IDs, chat IDs, or message contents were selected. |
+| Staging receipt/outbox | PASS | Earlier aggregate had 20 receipts / 20 sent rows. Latest `/start` check showed exactly one new sent outbox row; only aggregate status and timestamps were inspected, not update IDs, chat IDs, or message content. |
 | Duplicate-update protection | PASS (local PostgreSQL integration) | The same fixture `update_id` was submitted twice; RPC returned `queued`, then `duplicate`; DB contained one receipt and one outbox row; repeated scheduler runs resulted in one mock send. This was not a manual replay of the live Telegram update. |
-| Delivery to Telegram | PASS | `/start`, `/admin`, and `/language` had visible bot-authored replies in Telegram Web after staging outbox delivery. The current worker sends new replies on the once-per-minute scheduled drain; immediate background dispatch is tested locally but awaits deployment. |
+| Delivery to Telegram | PASS for tested commands | `/start`, `/admin`, and `/language` each had one visible bot-authored reply in Telegram Web. The latest `/start` used immediate background dispatch; duplicates are covered by local PostgreSQL replay tests, not by replaying the live update. |
 | Checkout and supplier mode | DISABLED / MOCK | `CHECKOUT_ENABLED=0`, `PAYMENT_MODE=MOCK`, `SUPPLIER_MODE=MOCK`. No payment, supplier purchase, live fulfillment, or charge was made. |
 | Cloudflare diagnostic logs | OFF | Logs, traces, issues, and exports were not enabled in this follow-up. Prior real-time view returned no event rows. |
 | Staging RPC permissions and checkout guard | PASS | Read-only staging query after migration: RPC exists; both receipt/outbox RLS are enabled; `service_role` execute=true, `anon`/`authenticated` execute=false; settings remain `MOCK` and checkout disabled. |
@@ -66,12 +66,12 @@ The live check used one fresh Telegram `/start`, and the accepted update produce
 
 ## Verification record
 
-Source HEAD during the earlier `/start` runtime verification: `1db32fc87d79a0d9d6da37ad9b7edbd5a56f8022` (no source-code change was needed to resolve that incident). The next active version `f4324f71` is at 100% traffic and linked to source commit `4377148c8b08c5dffb1997d71130235e1eb89e43`. Version `b38d5751` at source `9b92872…` is historical. The immediate outbox dispatch patch is a subsequent uncommitted source change; its deployment and fresh live check remain open.
+Current source HEAD and `origin/main`: `0e2f5c39f776b27aed20e75db4ebef3d05e6f48e`. Cloudflare Worker `211f3b2c` is Ready at 100% traffic and maps to this source. Previous versions `f4324f71` and `b38d5751` are historical. GitHub Actions run `48809407857` completed successfully. The version-specific public config remains `MOCK` with checkout and payments disabled.
 
 Commands run from `cloudflare/worker`:
 
 - Earlier `/start` checkpoint: Worker 30/30, PostgreSQL integration 1/1, and `npm run check` passed.
 - Added migration `20261211000600_telegram_command_replies.sql`; `python -m unittest test_supabase_migration` — 12/12 passed.
-- `npm test` — 38/38 passed; `npm run test:postgres` — 1/1 passed with the new command RPC, replay dedupe, static replies, and one-time mock delivery. The test uses local PostgreSQL 16 and intercepts Telegram fetches; no external payment/provider was contacted.
+- `npm test` — 39/39 passed; `npm run check` passed; `npm run test:postgres` — 1/1 passed with command reply, replay dedupe, immediate mock send, and no duplicate send. The test uses local PostgreSQL 16 and intercepts Telegram fetches; no external payment/provider was contacted.
 
 Telegram documentation was checked with the installed `telegram-bot-development` skill scripts: current Bot API 10.5 (2026-11-22), `setWebhook`, and `sendMessage`. The staging live verification is not evidence of a real payment, supplier purchase, or complete commerce bot.
