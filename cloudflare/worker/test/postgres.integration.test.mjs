@@ -26,6 +26,7 @@ const adminAuditMigration = resolve(root, "supabase/migrations/20261212000300_ad
 const telegramInlineMenuMigration = resolve(root, "supabase/migrations/20261212000400_telegram_inline_store_menu.sql");
 const adminLedgerMigration = resolve(root, "supabase/migrations/20261212000600_admin_financial_ledger_read.sql");
 const telegramMockCartMigration = resolve(root, "supabase/migrations/20261212000500_telegram_mock_cart.sql");
+const telegramCustomerUiMigration = resolve(root, "supabase/migrations/20261212000700_telegram_customer_store_navigation.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
@@ -123,6 +124,12 @@ function rpc(name, params) {
       break;
     case "accept_telegram_cart_action":
       sql = `select public.accept_telegram_cart_action(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_action")},nullif(${sqlLiteral("p_product_id")},'null')::uuid)::text`;
+      break;
+    case "accept_telegram_store_screen":
+      sql = `select public.accept_telegram_store_screen(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_screen")},${sqlLiteral("p_page")}::integer,nullif(${sqlLiteral("p_category_key")},'null'))::text`;
+      break;
+    case "accept_telegram_cart_quantity":
+      sql = `select public.accept_telegram_cart_quantity(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},nullif(${sqlLiteral("p_product_id")},'null')::uuid,${sqlLiteral("p_quantity")}::integer)::text`;
       break;
     case "accept_telegram_search_text":
       sql = `select public.accept_telegram_search_text(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_query")})::text`;
@@ -294,6 +301,12 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/admin-product-audit.sql"]);
     docker(["cp", adminLedgerMigration, `${container}:/tmp/admin-financial-ledger-read.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/admin-financial-ledger-read.sql"]);
+    docker(["cp", telegramInlineMenuMigration, `${container}:/tmp/telegram-inline-store-menu.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-inline-store-menu.sql"]);
+    docker(["cp", telegramMockCartMigration, `${container}:/tmp/telegram-mock-cart.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-mock-cart.sql"]);
+    docker(["cp", telegramCustomerUiMigration, `${container}:/tmp/telegram-customer-ui.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-customer-ui.sql"]);
     assert.equal(psql(`select case when
       has_function_privilege('service_role','public.admin_list_product_audit()','execute')
       and not has_function_privilege('anon','public.admin_list_product_audit()','execute')
@@ -428,6 +441,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.deepEqual(await telegramReplay.json(), { ok: true, status: "duplicate" });
     assert.equal(psql("select count(*)::text from public.telegram_update_receipts where update_id=77001"), "1");
     assert.equal(psql("select count(*)::text from public.telegram_outbox where update_id=77001"), "1");
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77001"), /Mọi ứng dụng Premium/);
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77001"), /shop:featured[\s\S]*shop:cart/);
 
     const catalogUpdate = {
       update_id: 77003,
@@ -444,15 +459,35 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.deepEqual(await catalogReplay.json(), { ok: true, status: "duplicate" });
     assert.equal(psql("select count(*)::text from public.telegram_update_receipts where update_id=77003"), "1");
     assert.equal(psql("select count(*)::text from public.telegram_outbox where update_id=77003"), "1");
-    assert.match(psql("select message_text from public.telegram_outbox where update_id=77003"), /V10 Test Product.*180000 VND.*LOCAL_INVENTORY/);
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77003"), /V10 Test Product[\s\S]*Hết hàng[\s\S]*180000 VND/);
+
+    psql(`insert into public.web_store_products(sku,title,title_en,price_vnd,stock_on_hand,stock_reserved,active,source_mode,source_type,category_key,show_telegram,featured,sort_order)
+      select 'TG-PAGE-'||n,'Trang thử nghiệm '||n,'Pagination fixture '||n,1000+n,8,0,true,'MOCK','LOCAL_INVENTORY','test-category',true,(n<=2),n
+      from generate_series(1,7) n`);
+    const pageCallback = (updateId, data) => new Request("https://shop.example.invalid/webhooks/telegram", {
+      method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": telegramSecret },
+      body: JSON.stringify({ update_id: updateId, callback_query: {
+        id: `page-${updateId}`, from: { id: 88001, language_code: "vi" }, data,
+        message: { message_id: updateId, chat: { id: 88001, type: "private" } },
+      } }),
+    });
+    assert.deepEqual(await (await worker.fetch(pageCallback(77037, "shop:products"), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77037"), /shop:page:products:2/);
+    assert.deepEqual(await (await worker.fetch(pageCallback(77038, "shop:page:products:2"), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77038"), /2\/2[\s\S]*Trang thử nghiệm/);
+    assert.deepEqual(await (await worker.fetch(pageCallback(77039, "shop:featured"), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77039"), /Sản phẩm nổi bật[\s\S]*Trang thử nghiệm/);
+    assert.deepEqual(await (await worker.fetch(pageCallback(77040, "shop:category:test-category:2"), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77040"), /Danh mục:[\s\S]*Trang thử nghiệm/);
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77040"), /shop:c:test-category:1/);
 
     for (const [updateId, text, locale, expected] of [
       [77004, "/admin", "vi", "/admin_product_add"],
-      [77005, "/language", "vi", "Chọn ngôn ngữ chưa khả dụng."],
-      [77006, "/menu", "vi", "/search <từ khóa>"],
+      [77005, "/language", "vi", "Chọn ngôn ngữ cửa hàng"],
+      [77006, "/menu", "vi", "Chọn mục bạn cần"],
       [77007, "/search V10", "vi", "V10 Test Product"],
       [77008, "/product V10-MOCK-159K", "vi", "180000 VND"],
-      [77009, "/menu", "en", "/search <keyword>"],
+      [77009, "/menu", "en", "Chọn mục bạn cần"],
     ]) {
       const update = { update_id: updateId, message: { chat: { id: 88001, type: "private" }, from: { id: 88001, language_code: locale }, text } };
       const request = () => new Request("https://shop.example.invalid/webhooks/telegram", {
@@ -502,16 +537,16 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-admin-help.sql"]);
     assert.equal(psql(`select (pg_get_functiondef('public.accept_telegram_command(bigint,bigint,text,text)'::regprocedure) like '%Admin commands require the verified owner allowlist%')::text`), "true", "migration reapplies cleanly after rollback");
 
-    docker(["cp", telegramInlineMenuMigration, `${container}:/tmp/telegram-inline-store-menu.sql`]);
-    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-inline-store-menu.sql"]);
-    docker(["cp", telegramMockCartMigration, `${container}:/tmp/telegram-mock-cart.sql`]);
-    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-mock-cart.sql"]);
     assert.equal(psql(`select case when
       has_function_privilege('service_role','public.accept_telegram_callback(bigint,bigint,text,text,uuid,text)','execute')
       and has_function_privilege('service_role','public.accept_telegram_cart_action(bigint,bigint,text,text,uuid)','execute')
+      and has_function_privilege('service_role','public.accept_telegram_store_screen(bigint,bigint,text,text,integer,text)','execute')
+      and has_function_privilege('service_role','public.accept_telegram_cart_quantity(bigint,bigint,text,uuid,integer)','execute')
       and has_function_privilege('service_role','public.accept_telegram_search_text(bigint,bigint,text,text)','execute')
       and not has_function_privilege('anon','public.accept_telegram_callback(bigint,bigint,text,text,uuid,text)','execute')
       and not has_function_privilege('anon','public.accept_telegram_cart_action(bigint,bigint,text,text,uuid)','execute')
+      and not has_function_privilege('anon','public.accept_telegram_store_screen(bigint,bigint,text,text,integer,text)','execute')
+      and not has_function_privilege('authenticated','public.accept_telegram_cart_quantity(bigint,bigint,text,uuid,integer)','execute')
       and not has_function_privilege('authenticated','public.accept_telegram_search_text(bigint,bigint,text,text)','execute')
       and not has_table_privilege('service_role','public.telegram_pending_actions','select')
       and not has_table_privilege('service_role','public.telegram_mock_cart_items','select')
@@ -541,19 +576,26 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77021, `shop:product:${inlineProductId}`)), telegramEnv)).json(), { ok: true, status: "queued" });
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77021"), /V10 Test Product[\s\S]*180000 VND[\s\S]*Hết hàng/);
     assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77021"), /shop:cart:add:/, "product detail offers an add-to-cart callback");
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77021"), /Quay lại sản phẩm/);
     assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77022, "shop:search")), telegramEnv)).json(), { ok: true, status: "queued" });
-    assert.equal(psql("select reply_markup->>'force_reply' from public.telegram_outbox where update_id=77022"), "true");
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77022"), /shop:home/);
+    assert.equal(psql("select action from public.telegram_pending_actions where chat_id=88001"), "search");
     const searchText = { update_id: 77023, message: { chat: { id: 88001, type: "private" }, from: { id: 88001, language_code: "vi" }, text: "V10 Test" } };
     const searchTextRequest = () => callbackRequest(searchText);
     assert.deepEqual(await (await worker.fetch(searchTextRequest(), telegramEnv)).json(), { ok: true, status: "queued" });
     assert.deepEqual(await (await worker.fetch(searchTextRequest(), telegramEnv)).json(), { ok: true, status: "not_pending" });
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77023"), /V10 Test Product/);
+    assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77043, "shop:search")), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select action from public.telegram_pending_actions where chat_id=88001"), "search");
+    assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77044, "shop:products")), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select count(*)::text from public.telegram_pending_actions where chat_id=88001"), "0", "leaving search cancels its pending text capture");
 
     const languageCallbackResult = await (await worker.fetch(callbackRequest(inlineUpdate(77024, "shop:language:en")), telegramEnv)).json();
     assert.deepEqual(languageCallbackResult, { ok: true, status: "queued" }, JSON.stringify(adapterErrors));
     assert.equal(psql("select locale from public.telegram_user_preferences where chat_id=88001"), "en");
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77024"), /Language changed to English/);
-    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77024"), /shop:products/);
+    assert.equal(psql("select locale from public.telegram_outbox where update_id=77024"), "en");
+    psql("update public.telegram_user_preferences set locale='vi' where chat_id=88001");
 
     psql("update public.web_store_products set category_key='test-category' where sku='V10-MOCK-159K'; insert into public.web_store_categories(category_key,title_vi,title_en) values ('test-category','Danh mục thử nghiệm','Test category') on conflict(category_key) do nothing");
     const fixtureCategory = psql("select category_key from public.web_store_products where sku='V10-MOCK-159K'");
@@ -574,8 +616,14 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(psql("select quantity::text from public.telegram_mock_cart_items where chat_id=88001 and product_id='" + inlineProductId + "'"), "1", "callback replay cannot add twice");
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77027"), /V10 Test Product .*×1[\s\S]*180000 VND[\s\S]*thanh toán đang tắt/i);
     assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77027"), /shop:cart:remove:/);
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77041, `shop:cart:qty:${inlineProductId}:3`)), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77041, `shop:cart:qty:${inlineProductId}:3`)), telegramEnv)).json(), { ok: true, status: "duplicate" });
+    assert.equal(psql("select quantity::text from public.telegram_mock_cart_items where chat_id=88001 and product_id='" + inlineProductId + "'"), "3", "absolute quantity selection is replay-safe");
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77041"), /shop:cart:qty:[0-9a-f-]+:2[\s\S]*shop:cart:qty:[0-9a-f-]+:4/);
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77042, `shop:cart:qty:${inlineProductId}:6`)), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select quantity::text from public.telegram_mock_cart_items where chat_id=88001 and product_id='" + inlineProductId + "'"), "3", "quantity cannot exceed available mock stock");
     assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77028, `shop:cart:add:${inlineProductId}`)), telegramEnv)).json(), { ok: true, status: "queued" });
-    assert.equal(psql("select quantity::text from public.telegram_mock_cart_items where chat_id=88001 and product_id='" + inlineProductId + "'"), "2");
+    assert.equal(psql("select quantity::text from public.telegram_mock_cart_items where chat_id=88001 and product_id='" + inlineProductId + "'"), "4", "add-to-cart increments the current quantity");
     assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77029, "shop:cart:clear")), telegramEnv)).json(), { ok: true, status: "queued" });
     assert.equal(psql("select count(*)::text from public.telegram_mock_cart_items where chat_id=88001"), "1", "clear screen only requests confirmation");
     assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77029"), /shop:cart:clear:yes[\s\S]*shop:cart:clear:no/);
@@ -603,7 +651,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     psql(`select public.finish_telegram_outbox(${markupClaim.update_id},true)`);
     assert.equal(psql(`select case when chat_id is null and locale is null and reply_markup is null and status='sent' then 'ok' else 'bad' end from public.telegram_outbox where update_id=${markupClaim.update_id}`), "ok", "terminal outbox rows discard recipient and keyboard payload");
     psql("update public.telegram_outbox set created_at=now()-interval '1 minute' where status='queued' and update_id<77020");
-    psql("update public.telegram_outbox set status='review',chat_id=null,locale=null,reply_markup=null,updated_at=now() where status='queued' and update_id between 77020 and 77036");
+    psql("update public.telegram_outbox set status='review',chat_id=null,locale=null,reply_markup=null,updated_at=now() where status='queued' and update_id between 77020 and 77050");
 
     let telegramSends = 0;
     globalThis.fetch = async (input, options) => {
@@ -612,21 +660,23 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
         const sent = JSON.parse(options.body);
         assert.equal(sent.chat_id, telegramSends === 9 ? 88010 : 88001);
         if (telegramSends === 1) {
-          assert.equal(sent.text, "LHBAppPremiumAI Shop | Tài khoản AI & App Premium\nMọi ứng dụng Premium – Một nơi duy nhất.\n\n/menu — menu chính\n/products — xem danh mục\n/search <từ khóa> — tìm sản phẩm\n/product <SKU> — xem chi tiết\n\nHỗ trợ: @Lehoaibao09\nThanh toán và đặt hàng đang tắt trong giai đoạn thử nghiệm.");
+          assert.match(sent.text, /LHBAppPremiumAI Shop \| Tài khoản AI & App Premium[\s\S]*Mọi ứng dụng Premium – Một nơi duy nhất[\s\S]*đang tắt/);
+          assert.match(JSON.stringify(sent.reply_markup), /shop:products[\s\S]*shop:featured[\s\S]*shop:categories[\s\S]*shop:search[\s\S]*shop:cart[\s\S]*shop:language/);
         } else if (telegramSends === 2) {
-          assert.match(sent.text, /V10 Test Product.*180000 VND.*LOCAL_INVENTORY/);
+          assert.match(sent.text, /V10 Test Product[\s\S]*Hết hàng[\s\S]*180000 VND/);
         } else if (telegramSends === 3) {
           assert.match(sent.text, /\/admin_product_add/);
         } else if (telegramSends === 4) {
-          assert.match(sent.text, /Chọn ngôn ngữ chưa khả dụng/);
+          assert.match(sent.text, /Chọn ngôn ngữ cửa hàng/);
+          assert.match(JSON.stringify(sent.reply_markup), /shop:language:vi[\s\S]*shop:language:en/);
         } else if (telegramSends === 5) {
-          assert.match(sent.text, /\/search <từ khóa>/);
+          assert.match(sent.text, /LHBAppPremiumAI Shop \| Tài khoản AI & App Premium[\s\S]*Mọi ứng dụng Premium – Một nơi duy nhất/);
         } else if (telegramSends === 6 || telegramSends === 7) {
           assert.match(sent.text, /V10 Test Product/);
         } else if (telegramSends === 8) {
-          assert.match(sent.text, /\/search <keyword>/);
+          assert.match(sent.text, /LHBAppPremiumAI Shop \| Tài khoản AI & App Premium[\s\S]*Mọi ứng dụng Premium – Một nơi duy nhất/);
         } else if (telegramSends === 9) {
-          assert.match(sent.text, /Your numeric Telegram ID is 88010/);
+          assert.match(sent.text, /Telegram ID của tài khoản này là 88010/);
           assert.equal(sent.chat_id, 88010);
         }
         return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 });
@@ -661,7 +711,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     });
     assert.deepEqual(await (await worker.fetch(identityRequest(), telegramEnv)).json(), { ok: true, status: "queued" });
     assert.deepEqual(await (await worker.fetch(identityRequest(), telegramEnv)).json(), { ok: true, status: "duplicate" });
-    assert.equal(psql("select message_text from public.telegram_outbox where update_id=77010"), "Your numeric Telegram ID is 88010. This message is private; use it only to verify your owner account.");
+    assert.equal(psql("select message_text from public.telegram_outbox where update_id=77010"), "Telegram ID của tài khoản này là 88010.\nTin nhắn này chỉ gửi trong cuộc trò chuyện riêng; hãy dùng để xác minh đúng tài khoản owner.");
     assert.equal(psql("select redact_after_delivery::text from public.telegram_outbox where update_id=77010"), "true");
     const identityWaits = [];
     await worker.scheduled({}, telegramEnv, { waitUntil: (promise) => identityWaits.push(promise) });

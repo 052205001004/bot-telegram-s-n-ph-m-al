@@ -298,6 +298,14 @@ The latest orchestration and staging record is [reports/V11_OVERNIGHT_PROGRESS.m
 
 The orchestration register is committed as `70fa8d8544ebe23c808b0519829c447a4a764c71`, pushed and remote-matched; exact-SHA GitHub Actions run `48884877755` passed. Customer order history/warranty cannot safely be exposed to Telegram users yet because `web_store_orders` has no customer/Telegram ownership key.
 
+### V11.0 Task 03 — Telegram customer interface checkpoint
+
+The VI-default LHB storefront flow now has server-backed home, products, featured, categories, search, product details, MOCK cart quantity controls, VI/EN choice, immediate callback acknowledgements, pagination and back/home navigation. Customer account/order/tracking, warranty and stock-alert buttons remain absent until their ownership/opt-in backend contracts exist. Search-result pagination is still partial. No payment/order button was enabled.
+
+Migration `20261212000700_telegram_customer_store_navigation.sql` was applied once to staging (history version `20261211225634`). Postflight verified all eight Telegram RPCs exist, `anon`/`authenticated` cannot execute them, `service_role` can, private preference/pending-action tables have RLS, and `MOCK`/checkout-off remains in effect. Local verification: Worker 49/49, `npm run check`, `git diff --check`, PostgreSQL 16 integration 1/1 with fixtures/fake Telegram send payloads. These results are not live Telegram proof.
+
+Task 03 remains **BLOCKED** at release acceptance: this session has no Wrangler executable, Cloudflare API token, or Cloudflare control-plane deployment tool. Active Worker traffic and new button behavior on `@LHBAppPremiumAI_Bot` have not been observed. Keep `TELEGRAM_RUNTIME_VERIFIED` blocked until staging deployment and actual bot-authored replies are confirmed. Details: [Telegram customer interface report](reports/TELEGRAM_CUSTOMER_INTERFACE.md) and [V11 overnight progress](reports/V11_OVERNIGHT_PROGRESS.md).
+
 An independent read-only review found the two new migrations safe with no RLS or RPC grant defect. It flags active Worker version/traffic as P1: the matching asset and unauthenticated 401 probes do not prove that the cart callback handler is serving traffic. Documentation follow-up `8dcb4c0b2d5fc0cb68ca860dd221ce5a51de483e` is pushed and exact-SHA CI run `48885318395` passed.
 
 Latest documentation checkpoint `4861fa862972107f9f8c1cfba3ce15c8734aeb78` is also pushed and remote-matched; exact-SHA GitHub Actions run [48885597408](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48885597408) passed.

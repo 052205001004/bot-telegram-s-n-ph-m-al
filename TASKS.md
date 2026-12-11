@@ -397,3 +397,19 @@ Feature checkpoint: `56ae9d41a6b4ea42c2138c93139acf014c611545` is pushed to `mai
 - [ ] Telegram `getWebhookInfo`, pending updates, current webhook errors, live receipts/outbox progression, and fresh bot-authored replies to `/start`, `/menu`, `/products`, `/search`, `/admin`, `/language` remain unverified. The Telegram browser window was inaccessible/minimized and cannot be safely operated in this session; no commands were sent blindly.
 - [ ] `TELEGRAM_RUNTIME_VERIFIED` remains BLOCKED. Root cause of current no-response/slow/503 reports is undetermined; version traffic allocation is a plausible hypothesis only, not an observed finding. Keep Cron recovery and webhook authentication unchanged.
 - No code change was needed based on evidence gathered; this checkpoint records verified status and limitations. Checkout, payments, supplier purchases and live transactions remain disabled.
+
+## V11.0 Task 03 — Telegram customer interface — 2026-12-12
+
+- [x] Add branded VI-default home menu with products, featured, categories, search, cart, language and direct support actions.
+- [x] Add server-backed product/category/featured lists with six-item pagination, product detail, price, stock and duration.
+- [x] Add private MOCK cart quantity controls with stock/max-10 validation, remove-to-zero, home/browse navigation and replay protection; no order or payment is created.
+- [x] Add VI/EN preference selection and saved-preference lookup inside screen/cart/search RPCs.
+- [x] Document safe dependencies for account/order/tracking, warranty, new-stock alerts and search-result pagination. No dead placeholder buttons were added.
+- [x] Worker 49/49, `npm run check`, and PostgreSQL 16 integration 1/1 pass. The integration includes fake Telegram delivery/keyboard payloads and local MOCK fixtures only.
+- [x] Applied additive migration `20261212000700_telegram_customer_store_navigation.sql` once to staging; history version `20261211225634`. Postflight confirms new RPCs exist, anon/authenticated execution is denied, service-role execution is granted, RLS remains enabled for private preference/pending tables, and checkout stays disabled in MOCK mode.
+- [ ] Commit and push `main`, and verify exact-SHA GitHub Actions.
+- [ ] Deploy Worker staging and verify active traffic allocation. No Wrangler executable or Cloudflare API token/control-plane tool is available in this session.
+- [ ] Test new buttons on `@LHBAppPremiumAI_Bot` and capture actual bot replies; local fixture tests are not live acceptance.
+- [ ] Mark Task 03 VERIFIED only after deployment and real Telegram button replies pass. Until then `TELEGRAM_RUNTIME_VERIFIED` remains BLOCKED.
+
+Report: [reports/TELEGRAM_CUSTOMER_INTERFACE.md](reports/TELEGRAM_CUSTOMER_INTERFACE.md). Progress: [reports/V11_OVERNIGHT_PROGRESS.md](reports/V11_OVERNIGHT_PROGRESS.md).

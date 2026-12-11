@@ -15,8 +15,8 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 | Task | Status | Evidence / next action |
 |---|---|---|
 | 01 — Autonomous overnight orchestration | VERIFIED | Repo state, latest handoff, migration history, staging settings, and safe runtime probes reconciled. This progress register is the checkpoint. |
-| 02 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
-| 03 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 02 — Telegram runtime and cloud deployment | BLOCKED | Source checks and staging behavior are logged below; active Worker traffic and real Telegram replies need Cloudflare control-plane access. |
+| 03 — Telegram customer interface | BLOCKED | Source screens and local fixtures pass; staging migration is applied. Commit/CI, Worker deploy/traffic allocation and real button acceptance remain outstanding. |
 | 04 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 | 05 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 | 06 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
@@ -75,4 +75,22 @@ No production project, website branch, credential, token, payment, supplier purc
 | Actual `/start`, `/menu`, `/products`, `/search`, `/admin`, `/language` replies | BLOCKED | Telegram browser window inaccessible/minimized; no commands sent blindly. |
 | TELEGRAM_RUNTIME_VERIFIED | BLOCKED | Requires actual new bot-authored Telegram replies and deployment/traffic evidence. |
 
-No root cause is claimed for reported no-response, latency, or 503. Traffic allocation remains an unverified hypothesis. No code change was justified by the accessible evidence. `TASKS.md` has the detailed checkpoint. Task 03's acceptance criteria have not been supplied, so it remains queued rather than being inferred.
+No root cause is claimed for reported no-response, latency, or 503. Traffic allocation remains an unverified hypothesis. Task 02 itself made no runtime code change because the available evidence did not establish a source defect. Task 03 requirements are now supplied and tracked separately below.
+
+## Task 03 — Telegram customer interface (2026-12-12)
+
+| Gate | Status | Evidence / remaining action |
+|---|---|---|
+| Branded home, products, featured, categories and product details | TESTED | Worker → local PostgreSQL fixture covers screen RPCs, visible MOCK catalog, price, stock, duration, category/product navigation, back-to-products and callback replay. |
+| Pagination | TESTED | Products, featured, categories and category products use bounded page callbacks. Search result pagination remains a documented gap. |
+| Search and navigation | TESTED | Search prompt, pending-action expiry behavior, search result, back/home/products navigation exercised locally. |
+| MOCK cart quantity | TESTED | Quantity controls, stock cap, remove-to-zero and replay behavior use the fixture DB; no order or payment is created. |
+| VI/EN | TESTED | VI fallback, stored EN preference, `/language` selection and `/language off` exercised locally. |
+| Account/orders/tracking/warranty/new-stock alerts | BLOCKED | No customer ownership relation or notification opt-in/event/retention contract exists; no placeholder UI buttons were added. |
+| Purchase/payment/supplier | BLOCKED | Checkout remains disabled; no real or mock order was created by Task 03. |
+| Staging migration | VERIFIED | Additive `20261212000700_telegram_customer_store_navigation.sql` applied once; history version `20261211225634`. New RPCs exist, execute is denied to `anon`/`authenticated` and granted to `service_role`; pending-action/preferences RLS is enabled; staging remains MOCK with checkout disabled. |
+| Worker unit / check / PostgreSQL 16 integration | TESTED | Worker 49/49; `npm run check`; local PostgreSQL integration 1/1, including fake `sendMessage` keyboard payloads. No Telegram API request was sent. |
+| Commit/push and exact-SHA CI | IN_PROGRESS | Source and docs are being reviewed before the checkpoint commit. |
+| Cloudflare deploy / active traffic / real Telegram button acceptance | BLOCKED | No Cloudflare deploy/control-plane tool or Wrangler credential is available. Local tests cannot prove that Telegram users receive the new UI. |
+
+See [Telegram customer interface report](TELEGRAM_CUSTOMER_INTERFACE.md) for screen behavior and dependencies. Do not mark `TELEGRAM_RUNTIME_VERIFIED` or Task 03 `VERIFIED` until the Worker deployment and actual Telegram button replies are observed.

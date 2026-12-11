@@ -542,8 +542,8 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
     assert.equal(privateStart.status, 200);
     assert.deepEqual(await privateStart.json(), { ok: true, status: "queued" });
     assert.equal(calls.length, 2);
-    assert.match(calls[1].url, /\/rpc\/accept_telegram_start$/);
-    assert.deepEqual(calls[1].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi" });
+    assert.match(calls[1].url, /\/rpc\/accept_telegram_store_screen$/);
+    assert.deepEqual(calls[1].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi", p_screen: "home", p_page: 1, p_category_key: null });
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -554,7 +554,7 @@ test("Telegram inline callbacks are private, idempotent, answered, and dispatche
     const target = String(url);
     const body = options.body ? JSON.parse(options.body) : {};
     calls.push({ target, body });
-    if (target.endsWith("/rpc/accept_telegram_callback")) return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+    if (target.endsWith("/rpc/accept_telegram_store_screen")) return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
     if (target.includes("api.telegram.org")) return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
     if (target.endsWith("/rpc/claim_telegram_outbox")) return new Response(JSON.stringify({ update_id: 301, chat_id: 5001, locale: "vi", message_text: "Danh mục", reply_markup: { inline_keyboard: [[{ text: "Chi tiết", callback_data: "shop:home" }]] } }), { status: 200 });
     if (target.endsWith("/rpc/finish_telegram_outbox")) return new Response(JSON.stringify({ updated: true }), { status: 200 });
@@ -567,8 +567,8 @@ test("Telegram inline callbacks are private, idempotent, answered, and dispatche
     const response = await worker.fetch(telegramRequest(update), telegramEnv({ TELEGRAM_BOT_TOKEN: "callback-fixture-token" }), context);
     assert.deepEqual(await response.json(), { ok: true, status: "queued" });
     await Promise.all(context.tasks);
-    assert.deepEqual(calls.find((call) => call.target.endsWith("/rpc/accept_telegram_callback")).body, {
-      p_update_id: 301, p_chat_id: 5001, p_locale: "vi", p_action: "products", p_product_id: null, p_category_key: null,
+    assert.deepEqual(calls.find((call) => call.target.endsWith("/rpc/accept_telegram_store_screen")).body, {
+      p_update_id: 301, p_chat_id: 5001, p_locale: "vi", p_screen: "products", p_page: 1, p_category_key: null,
     });
     assert.equal(calls.filter((call) => call.target.endsWith("/answerCallbackQuery")).length, 1);
     const send = calls.find((call) => call.target.endsWith("/sendMessage"));
@@ -580,6 +580,41 @@ test("Telegram inline callbacks are private, idempotent, answered, and dispatche
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Telegram storefront home, featured, category and paginated callbacks route to the server-owned screen RPC", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    const body = options.body ? JSON.parse(options.body) : {};
+    calls.push({ target, body });
+    if (target.endsWith("/rpc/accept_telegram_store_screen")) return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+    if (target.includes("api.telegram.org")) return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    if (target.endsWith("/rpc/claim_telegram_outbox")) return new Response("null", { status: 200 });
+    throw new Error("unexpected request");
+  };
+  try {
+    const uuid = "123e4567-e89b-42d3-a456-426614174000";
+    const cb = (updateId, data) => ({ update_id: updateId, callback_query: {
+      id: `screen-${updateId}`, from: { id: 5001, language_code: "vi" }, data,
+      message: { message_id: updateId, chat: { id: 5001, type: "private" } },
+    } });
+    const keys = ["shop:featured", "shop:page:products:2", "shop:page:categories:3", "shop:category:premium-apps:2", "shop:c:premium-apps:4"];
+    for (const [index, data] of keys.entries()) {
+      const response = await worker.fetch(telegramRequest(cb(350 + index, data)), telegramEnv({ TELEGRAM_BOT_TOKEN: "fixture-callback-token" }));
+      assert.deepEqual(await response.json(), { ok: true, status: "queued" });
+    }
+    assert.deepEqual(calls.filter((call) => call.target.endsWith("/rpc/accept_telegram_store_screen")).map((call) => call.body), [
+      { p_update_id: 350, p_chat_id: 5001, p_locale: "vi", p_screen: "featured", p_page: 1, p_category_key: null },
+      { p_update_id: 351, p_chat_id: 5001, p_locale: "vi", p_screen: "products", p_page: 2, p_category_key: null },
+      { p_update_id: 352, p_chat_id: 5001, p_locale: "vi", p_screen: "categories", p_page: 3, p_category_key: null },
+      { p_update_id: 353, p_chat_id: 5001, p_locale: "vi", p_screen: "category", p_page: 2, p_category_key: "premium-apps" },
+      { p_update_id: 354, p_chat_id: 5001, p_locale: "vi", p_screen: "category", p_page: 4, p_category_key: "premium-apps" },
+    ]);
+    assert.ok(__test.privateTelegramCallback(cb(355, `shop:cart:qty:${uuid}:10`)));
+    assert.equal(__test.privateTelegramCallback(cb(356, `shop:cart:qty:${uuid}:11`)), null);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Telegram mock cart callbacks enforce private-chat ownership and dispatch only bounded cart RPC actions", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
@@ -587,7 +622,7 @@ test("Telegram mock cart callbacks enforce private-chat ownership and dispatch o
     const target = String(url);
     const body = options.body ? JSON.parse(options.body) : {};
     calls.push({ target, body });
-    if (target.endsWith("/rpc/accept_telegram_cart_action")) return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+    if (target.endsWith("/rpc/accept_telegram_cart_action") || target.endsWith("/rpc/accept_telegram_cart_quantity")) return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
     if (target.includes("api.telegram.org")) return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
     if (target.endsWith("/rpc/claim_telegram_outbox")) return new Response(JSON.stringify({ update_id: 401, chat_id: 5001, locale: "vi", message_text: "Mock cart", reply_markup: { inline_keyboard: [[{ text: "Continue", callback_data: "shop:products" }]] } }), { status: 200 });
     if (target.endsWith("/rpc/finish_telegram_outbox")) return new Response(JSON.stringify({ updated: true }), { status: 200 });
@@ -617,8 +652,13 @@ test("Telegram mock cart callbacks enforce private-chat ownership and dispatch o
         p_update_id: updateId, p_chat_id: 5001, p_locale: "vi", p_action: action, p_product_id: productId,
       });
     }
+    const quantityTap = await worker.fetch(request(callback(407, `shop:cart:qty:${uuid}:4`)), env, context);
+    assert.deepEqual(await quantityTap.json(), { ok: true, status: "queued" });
+    assert.deepEqual(calls.find((call) => call.target.endsWith("/rpc/accept_telegram_cart_quantity")).body, {
+      p_update_id: 407, p_chat_id: 5001, p_locale: "vi", p_product_id: uuid, p_quantity: 4,
+    });
     await Promise.all(context.tasks);
-    assert.equal(calls.filter((call) => call.target.endsWith("/answerCallbackQuery")).length, 6);
+    assert.equal(calls.filter((call) => call.target.endsWith("/answerCallbackQuery")).length, 7);
     assert.equal(__test.privateTelegramCallback(callback(407, "shop:cart", 5001, 5002)), null, "mismatched actor and private chat is ignored");
     assert.equal(__test.privateTelegramCallback({ ...callback(408, "shop:cart"), callback_query: { ...callback(408, "shop:cart").callback_query, message: { chat: { id: -10, type: "group" } } } }), null, "group chat callbacks are ignored");
     assert.equal(__test.privateTelegramCallback(callback(409, `shop:cart:add:${uuid}`.repeat(2))), null, "oversized callback payload is rejected");
@@ -646,14 +686,14 @@ test("Telegram menu, search, product, identity, admin, and language commands rou
     assert.equal(replay.status, 200);
     assert.deepEqual(await replay.json(), { ok: true, status: "duplicate" });
     assert.equal(calls.length, 9);
-    assert.match(calls[0].url, /\/rpc\/accept_telegram_catalog$/);
+    assert.match(calls[0].url, /\/rpc\/accept_telegram_store_screen$/);
     assert.match(calls[1].url, /\/rpc\/accept_telegram_command$/);
     assert.deepEqual(calls[1].body, { p_update_id: 202, p_chat_id: 5001, p_locale: "vi", p_command: "admin" });
-    assert.match(calls[2].url, /\/rpc\/accept_telegram_command$/);
-    assert.deepEqual(calls[2].body, { p_update_id: 203, p_chat_id: 5001, p_locale: "vi", p_command: "language" });
-    assert.match(calls[3].url, /\/rpc\/accept_telegram_start$/);
-    assert.match(calls[4].url, /\/rpc\/accept_telegram_command$/);
-    assert.deepEqual(calls[4].body, { p_update_id: 205, p_chat_id: 5001, p_locale: "vi", p_command: "menu" });
+    assert.match(calls[2].url, /\/rpc\/accept_telegram_language_preference$/);
+    assert.deepEqual(calls[2].body, { p_update_id: 203, p_chat_id: 5001, p_fallback_locale: "vi", p_selection: "" });
+    assert.match(calls[3].url, /\/rpc\/accept_telegram_store_screen$/);
+    assert.match(calls[4].url, /\/rpc\/accept_telegram_store_screen$/);
+    assert.deepEqual(calls[4].body, { p_update_id: 205, p_chat_id: 5001, p_locale: "vi", p_screen: "home", p_page: 1, p_category_key: null });
     assert.match(calls[5].url, /\/rpc\/accept_telegram_product_query$/);
     assert.deepEqual(calls[5].body, { p_update_id: 206, p_chat_id: 5001, p_locale: "vi", p_action: "search", p_query: "V10 Test" });
     assert.match(calls[6].url, /\/rpc\/accept_telegram_product_query$/);
@@ -671,7 +711,7 @@ test("a newly accepted Telegram command schedules immediate outbox delivery with
     const target = String(url);
     const body = options.body ? JSON.parse(options.body) : {};
     calls.push({ url: target, body });
-    if (target.endsWith("/rpc/accept_telegram_start")) {
+    if (target.endsWith("/rpc/accept_telegram_store_screen")) {
       if (accepted) return new Response(JSON.stringify({ status: "duplicate" }), { status: 200 });
       accepted = true;
       return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
@@ -709,8 +749,8 @@ test("hybrid catalog command uses its catalog RPC and product creation fails clo
   try {
     const catalog = await worker.fetch(telegramRequest(telegramStart({ text: "/products" })), telegramEnv());
     assert.deepEqual(await catalog.json(), { ok: true, status: "queued" });
-    assert.match(calls[0].url, /\/rpc\/accept_telegram_catalog$/);
-    assert.deepEqual(calls[0].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi" });
+    assert.match(calls[0].url, /\/rpc\/accept_telegram_store_screen$/);
+    assert.deepEqual(calls[0].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi", p_screen: "products", p_page: 1, p_category_key: null });
 
     const product = {
       source_type: "MANUAL_SERVICE", sku: "SERVICE-MOCK-1", title_vi: "Hỗ trợ kỹ thuật",
@@ -736,7 +776,7 @@ test("catalog command degrades to the durable welcome only when its RPC is absen
   const calls = [];
   globalThis.fetch = async (url, options) => {
     calls.push(String(url));
-    if (calls.at(-1).endsWith("/rpc/accept_telegram_catalog")) {
+    if (calls.at(-1).endsWith("/rpc/accept_telegram_store_screen")) {
       return new Response(JSON.stringify({ code: "PGRST202", message: "function is not in schema cache" }), { status: 404 });
     }
     return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
@@ -745,7 +785,7 @@ test("catalog command degrades to the durable welcome only when its RPC is absen
     const response = await worker.fetch(telegramRequest(telegramStart({ text: "/products" })), telegramEnv());
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true, status: "queued" });
-    assert.match(calls[0], /\/rpc\/accept_telegram_catalog$/);
+    assert.match(calls[0], /\/rpc\/accept_telegram_store_screen$/);
     assert.match(calls[1], /\/rpc\/accept_telegram_start$/);
   } finally { globalThis.fetch = originalFetch; }
 });
@@ -761,7 +801,7 @@ test("Telegram search and product detail input is bounded and invalid queries ne
     for (const [updateId, text] of [[301, "/search "], [302, `/search ${"x".repeat(81)}`], [303, "/product sku/with/slash"]]) {
       const response = await worker.fetch(telegramRequest(telegramStart({ updateId, text })), telegramEnv());
       assert.equal(response.status, 200);
-      assert.match(calls.at(-1).url, /\/rpc\/accept_telegram_start$/);
+      assert.match(calls.at(-1).url, /\/rpc\/accept_telegram_store_screen$/);
     }
     const valid = await worker.fetch(telegramRequest(telegramStart({ updateId: 304, text: "/product sku-1" })), telegramEnv());
     assert.deepEqual(await valid.json(), { ok: true, status: "queued" });
@@ -801,7 +841,7 @@ test("Telegram language preference is explicit, private, replay-safe at the RPC 
     calls.push({ path, body });
     if (path.endsWith("/rpc/resolve_telegram_locale")) return new Response(JSON.stringify({ locale: "en" }));
     if (path.endsWith("/rpc/accept_telegram_language_preference")) return new Response(JSON.stringify({ status: "queued" }));
-    if (path.endsWith("/rpc/accept_telegram_command")) return new Response(JSON.stringify({ status: "queued" }));
+    if (path.endsWith("/rpc/accept_telegram_store_screen")) return new Response(JSON.stringify({ status: "queued" }));
     throw new Error("unexpected RPC");
   };
   try {
@@ -815,8 +855,8 @@ test("Telegram language preference is explicit, private, replay-safe at the RPC 
     assert.deepEqual(await menu.json(), { ok: true, status: "queued" });
     assert.equal(calls[1].path.endsWith("/rpc/resolve_telegram_locale"), true);
     assert.deepEqual(calls[1].body, { p_chat_id: 5001, p_fallback_locale: "vi" });
-    assert.equal(calls[2].path.endsWith("/rpc/accept_telegram_command"), true);
-    assert.equal(calls[2].body.p_locale, "en", "saved choice overrides Telegram's Vietnamese language_code");
+    assert.equal(calls[2].path.endsWith("/rpc/accept_telegram_store_screen"), true);
+    assert.equal(calls[2].body.p_locale, "en", "saved choice overrides the Vietnamese default for the menu");
   } finally { globalThis.fetch = originalFetch; }
 });
 
