@@ -35,6 +35,13 @@ class StorefrontSourceTests(unittest.TestCase):
         self.assertIn('"same-origin"', admin_js)
         self.assertNotRegex(admin_js + admin_html, r"(?:service_role|TELEGRAM_BOT_TOKEN|sb_secret_|tgb_)")
 
+    def test_admin_hidden_attribute_wins_over_login_layout(self):
+        admin_html = (STOREFRONT / "admin.html").read_text(encoding="utf-8")
+        admin_css = (STOREFRONT / "admin.css").read_text(encoding="utf-8")
+        self.assertIn('<section id="sign-in" class="login-wrap" hidden>', admin_html)
+        self.assertIn('<div id="app" class="app-frame" hidden>', admin_html)
+        self.assertRegex(admin_css, r"#sign-in\[hidden\]\s*,\s*#app\[hidden\]\s*\{[^}]*display\s*:\s*none\s*!important")
+
     def test_shell_has_expected_customer_sections_and_locales(self):
         for section in ("home", "products", "cart", "orders", "support", "terms"):
             self.assertIn(f'id="{section}"', self.html)
