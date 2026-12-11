@@ -15,6 +15,8 @@ GRANTS_PATH = Path(__file__).parent / "supabase" / "migrations" / "2026121100020
 GRANTS_SQL = GRANTS_PATH.read_text(encoding="utf-8-sig").lower()
 TELEGRAM_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000300_telegram_webhook_mock.sql"
 TELEGRAM_SQL = TELEGRAM_PATH.read_text(encoding="utf-8-sig").lower()
+TELEGRAM_COMMAND_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000600_telegram_command_replies.sql"
+TELEGRAM_COMMAND_SQL = TELEGRAM_COMMAND_PATH.read_text(encoding="utf-8-sig").lower()
 
 
 class SupabaseMigrationContractTests(unittest.TestCase):
@@ -38,6 +40,17 @@ class SupabaseMigrationContractTests(unittest.TestCase):
         self.assertIn("grant execute on function public.accept_telegram_start", TELEGRAM_SQL)
         self.assertIn("to service_role", TELEGRAM_SQL)
         self.assertNotRegex(TELEGRAM_SQL, r"grant\s+(?:select|insert|update|delete|all).*telegram_(?:update_receipts|outbox)")
+
+    def test_telegram_command_replies_are_static_deduplicated_and_service_only(self):
+        self.assertRegex(TELEGRAM_COMMAND_SQL, r"create function public\.accept_telegram_command\(\s*p_update_id bigint,\s*p_chat_id bigint,\s*p_locale text,\s*p_command text\s*\)")
+        self.assertIn("p_command not in ('admin', 'language')", TELEGRAM_COMMAND_SQL)
+        self.assertIn("on conflict (update_id) do nothing", TELEGRAM_COMMAND_SQL)
+        self.assertIn("'duplicate'", TELEGRAM_COMMAND_SQL)
+        self.assertIn("'queued'", TELEGRAM_COMMAND_SQL)
+        self.assertIn("insert into public.telegram_outbox(update_id, chat_id, locale, message_text)", TELEGRAM_COMMAND_SQL)
+        self.assertIn("revoke all on function public.accept_telegram_command", TELEGRAM_COMMAND_SQL)
+        self.assertIn("to service_role", TELEGRAM_COMMAND_SQL)
+        self.assertNotRegex(TELEGRAM_COMMAND_SQL, r"\b(raw_update|username|password|otp|cookie|token)\b")
 
     def test_service_role_followup_is_read_limited_and_keeps_rpc_workflow(self):
         self.assertIn("revoke all privileges on table", GRANTS_SQL)

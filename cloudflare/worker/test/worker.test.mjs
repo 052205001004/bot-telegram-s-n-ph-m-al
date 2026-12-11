@@ -547,7 +547,7 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("Telegram webhook acknowledges unsupported private commands through the deduplicated welcome outbox", async () => {
+test("Telegram /admin and /language get explicit deduplicated status replies", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   const seenUpdates = new Set();
@@ -559,7 +559,7 @@ test("Telegram webhook acknowledges unsupported private commands through the ded
     return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
   };
   try {
-    for (const [updateId, text] of [[201, "/catalog"], [202, "/admin"], [203, "/language"]]) {
+    for (const [updateId, text] of [[201, "/catalog"], [202, "/admin"], [203, "/language"], [204, "/unsupported"]]) {
       const response = await worker.fetch(telegramRequest(telegramStart({ updateId, text })), telegramEnv());
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { ok: true, status: "queued" });
@@ -567,9 +567,14 @@ test("Telegram webhook acknowledges unsupported private commands through the ded
     const replay = await worker.fetch(telegramRequest(telegramStart({ updateId: 203, text: "/language" })), telegramEnv());
     assert.equal(replay.status, 200);
     assert.deepEqual(await replay.json(), { ok: true, status: "duplicate" });
-    assert.equal(calls.length, 4);
+    assert.equal(calls.length, 5);
     assert.match(calls[0].url, /\/rpc\/accept_telegram_catalog$/);
-    assert.ok(calls.slice(1).every(({ url }) => url.endsWith("/rpc/accept_telegram_start")));
+    assert.match(calls[1].url, /\/rpc\/accept_telegram_command$/);
+    assert.deepEqual(calls[1].body, { p_update_id: 202, p_chat_id: 5001, p_locale: "vi", p_command: "admin" });
+    assert.match(calls[2].url, /\/rpc\/accept_telegram_command$/);
+    assert.deepEqual(calls[2].body, { p_update_id: 203, p_chat_id: 5001, p_locale: "vi", p_command: "language" });
+    assert.match(calls[3].url, /\/rpc\/accept_telegram_start$/);
+    assert.match(calls[4].url, /\/rpc\/accept_telegram_command$/);
   } finally { globalThis.fetch = originalFetch; }
 });
 

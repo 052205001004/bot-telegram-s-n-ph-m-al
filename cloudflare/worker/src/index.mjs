@@ -455,6 +455,7 @@ async function handleTelegram(request, env) {
   const catalogCommand = ["products", "catalog", "categories"].includes(command.command) && !command.args;
   const supported = command.command === "start" && !command.args
     || catalogCommand
+    || ["admin", "language"].includes(command.command) && !command.args
     || command.command === "admin_product_add" && Boolean(product)
     || command.command === "admin_product_state" && Boolean(productState);
   // The catalog reply needs the separately reviewed hybrid schema. Older
@@ -465,9 +466,15 @@ async function handleTelegram(request, env) {
       p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
     };
     const procedure = acceptedCommand === "catalog" ? "accept_telegram_catalog"
+      : ["admin", "language"].includes(acceptedCommand) ? "accept_telegram_command"
       : acceptedCommand === "admin_product_add" ? "create_hybrid_product"
         : acceptedCommand === "admin_product_state" ? "set_hybrid_product_state" : "accept_telegram_start";
-    const params = acceptedCommand === "admin_product_add" ? {
+    const params = ["admin", "language"].includes(acceptedCommand) ? {
+      p_update_id: command.updateId,
+      p_chat_id: command.chatId,
+      p_locale: command.locale,
+      p_command: acceptedCommand,
+    } : acceptedCommand === "admin_product_add" ? {
       p_update_id: command.updateId,
       p_chat_id: command.chatId,
       p_actor_telegram_id: command.actorId,

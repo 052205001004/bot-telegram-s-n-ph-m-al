@@ -14,6 +14,7 @@ const grantsMigration = resolve(root, "supabase/migrations/20261211000200_limit_
 const telegramMigration = resolve(root, "supabase/migrations/20261211000300_telegram_webhook_mock.sql");
 const hybridMigration = resolve(root, "supabase/migrations/20261211000400_hybrid_catalog_mock.sql");
 const productLifecycleMigration = resolve(root, "supabase/migrations/20261211000500_hybrid_product_lifecycle.sql");
+const telegramCommandMigration = resolve(root, "supabase/migrations/20261211000600_telegram_command_replies.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
 const adapterErrors = [];
@@ -89,6 +90,9 @@ function rpc(name, params) {
       break;
     case "accept_telegram_start":
       sql = `select public.accept_telegram_start(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")})::text`;
+      break;
+    case "accept_telegram_command":
+      sql = `select public.accept_telegram_command(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_command")})::text`;
       break;
     case "accept_telegram_catalog":
       sql = `select public.accept_telegram_catalog(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")})::text`;
@@ -220,6 +224,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/hybrid.sql"]);
     docker(["cp", productLifecycleMigration, `${container}:/tmp/product-lifecycle.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/product-lifecycle.sql"]);
+    docker(["cp", telegramCommandMigration, `${container}:/tmp/telegram-command-replies.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-command-replies.sql"]);
     assert.equal(psql(`select case when
       has_column_privilege('service_role','public.web_store_products','sku','select')
       and has_column_privilege('service_role','public.web_store_products','price_vnd','select')
@@ -248,7 +254,9 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       and has_function_privilege('service_role','public.claim_telegram_outbox()','execute')
       and has_function_privilege('service_role','public.create_hybrid_product(bigint,bigint,bigint,jsonb)','execute')
       and has_function_privilege('service_role','public.accept_telegram_catalog(bigint,bigint,text)','execute')
+      and has_function_privilege('service_role','public.accept_telegram_command(bigint,bigint,text,text)','execute')
       and not has_function_privilege('anon','public.accept_telegram_start(bigint,bigint,text)','execute')
+      and not has_function_privilege('anon','public.accept_telegram_command(bigint,bigint,text,text)','execute')
       and not has_function_privilege('anon','public.create_hybrid_product(bigint,bigint,bigint,jsonb)','execute')
       and not has_function_privilege('authenticated','public.claim_telegram_outbox()','execute')
       and not has_table_privilege('service_role','public.telegram_outbox','select')
@@ -354,6 +362,16 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(psql("select count(*)::text from public.telegram_outbox where update_id=77003"), "1");
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77003"), /V10 Test Product.*180000 VND.*LOCAL_INVENTORY/);
 
+    for (const [updateId, command, expected] of [
+      [77004, "admin", "Chức năng quản trị chưa được kích hoạt."],
+      [77005, "language", "Chọn ngôn ngữ chưa khả dụng."],
+    ]) {
+      assert.equal(psql(`select public.accept_telegram_command(${updateId},88001,'vi','${command}')->>'status'`), "queued");
+      assert.equal(psql(`select public.accept_telegram_command(${updateId},88001,'vi','${command}')->>'status'`), "duplicate");
+      assert.match(psql(`select message_text from public.telegram_outbox where update_id=${updateId}`), new RegExp(expected));
+      assert.equal(psql(`select count(*)::text from public.telegram_update_receipts where update_id=${updateId}`), "1");
+    }
+
     let telegramSends = 0;
     globalThis.fetch = async (input, options) => {
       if (String(input).includes("api.telegram.org")) {
@@ -362,8 +380,12 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
         assert.equal(sent.chat_id, 88001);
         if (telegramSends === 1) {
           assert.equal(sent.text, "LHBAppPremiumAI Shop | Tài khoản AI & App Premium\nMọi ứng dụng Premium – Một nơi duy nhất.\nDanh mục đang được hoàn thiện. Hỗ trợ: @Lehoaibao09");
-        } else {
+        } else if (telegramSends === 2) {
           assert.match(sent.text, /V10 Test Product.*180000 VND.*LOCAL_INVENTORY/);
+        } else if (telegramSends === 3) {
+          assert.match(sent.text, /Chức năng quản trị chưa được kích hoạt/);
+        } else {
+          assert.match(sent.text, /Chọn ngôn ngữ chưa khả dụng/);
         }
         return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 });
       }
@@ -381,10 +403,17 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     await Promise.all(repeatedWaits);
     assert.equal(telegramSends, 2, "the next scheduled run drains the one queued catalog response");
     assert.equal(psql("select status from public.telegram_outbox where update_id=77003"), "sent");
+    for (const updateId of [77004, 77005]) {
+      const commandWaits = [];
+      await worker.scheduled({}, telegramEnv, { waitUntil: (promise) => commandWaits.push(promise) });
+      await Promise.all(commandWaits);
+      assert.equal(psql(`select status from public.telegram_outbox where update_id=${updateId}`), "sent");
+    }
+    assert.equal(telegramSends, 4, "admin/language static replies are delivered once by the existing outbox");
     const noDuplicateWaits = [];
     await worker.scheduled({}, telegramEnv, { waitUntil: (promise) => noDuplicateWaits.push(promise) });
     await Promise.all(noDuplicateWaits);
-    assert.equal(telegramSends, 2, "later scheduler runs do not resend either completed Telegram response");
+    assert.equal(telegramSends, 4, "later scheduler runs do not resend completed Telegram responses");
 
     assert.equal(psql("select public.accept_telegram_start(77002,88002,'en')->>'status'"), "queued");
     const uncertainClaim = JSON.parse(psql("select public.claim_telegram_outbox()::text"));
