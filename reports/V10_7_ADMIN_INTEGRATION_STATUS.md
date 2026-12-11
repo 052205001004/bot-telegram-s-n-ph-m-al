@@ -49,11 +49,11 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 
 1. Verify a real Telegram Login Widget session on the registered staging Worker hostname, then exercise product/category/manual-service UI while authenticated.
 2. Complete the live authenticated role audit for `authenticated` and `service_role`; local PostgreSQL tests already cover grants and RLS.
-3. Complete and connect admin operations for inventory, customer directory, warranty, refunds/compensation, notifications, financial audit, HitMeow read-only catalog/balance, and Telegram workflow parity. Manual-service queue is now deployed but awaits an authenticated owner UI test.
+3. Owner-authenticate the deployed read-only inventory and product-audit UI; then complete Admin operations for customer directory, warranty, refunds/compensation, notifications, financial detail, HitMeow read-only catalog/balance, and Telegram workflow parity. Manual-service queue is deployed but awaits an authenticated owner UI test.
 4. `/language` responds safely but selection remains unavailable; implement/enable it only after privacy/terms review and the required migration/flag checks.
 5. SePay test mode, HitMeow read-only and any live supplier behavior remain unverified. No payment, supplier purchase, secret readout or opening was performed.
-6. Inventory, customer directory, warranty, refund/compensation, notifications, financial detail, and expanded Telegram workflows remain unimplemented or gated; audit search is currently limited to 200 product events.
-7. The local read-only inventory projection now shows counts only for `LOCAL_INVENTORY`; stock adjustment and payload handling remain disabled until their ledger/storage controls are designed and tested. Local PostgreSQL integration verifies the labelled fixture count and response redaction. Runtime deployment is pending.
+6. Customer directory, warranty, refund/compensation, notifications, financial detail, and expanded Telegram workflows remain unimplemented or gated; audit search is currently limited to 200 product events.
+7. The inventory view is deployed as a read-only `LOCAL_INVENTORY` count projection. Stock adjustment/import and payload handling remain disabled until ledger and storage controls are designed and tested. Owner-authenticated UI acceptance remains open.
 
 ## Product audit rollout — 2026-12-12
 
@@ -62,11 +62,15 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 - Cloudflare deployed the matching source as Worker version `d6f462e3` at 100% traffic. Live probes: `/admin` 200 HTML; `/admin.js` 200 and includes `/api/admin/audit`; logged-out session and audit endpoints return 401; config remains MOCK with checkout/payments false.
 - Local verification: Worker tests 45/45; `npm run check`; Admin JavaScript syntax; `git diff --check`; isolated PostgreSQL 16 integration 1/1. One first harness run failed because the local RPC adapter lacked the new case; after adding it, the end-to-end test passed. No cloud fixtures or transactions were created.
 
-## Read-only inventory projection — source checkpoint in progress
+## Read-only inventory projection — deployed checkpoint — 2026-12-12
 
-- Added owner-gated `GET /api/admin/inventory`, backed by the existing shared catalog RPC. It returns only LOCAL_INVENTORY SKU/title, on-hand/reserved/available counts, and timestamp; no delivery payload, customer information or supplier mapping.
+- Added owner-gated `GET /api/admin/inventory`, backed by the existing shared catalog RPC. It returns only `LOCAL_INVENTORY` SKU/title, on-hand/reserved/available counts, and timestamp; no delivery payload, customer information or supplier mapping.
 - Admin UI replaces the unavailable inventory placeholder with a count-only table. Refresh remains read-only; stock import/adjustment is not exposed until an atomic inventory ledger and payload handling are implemented.
-- Isolated PostgreSQL integration passes a dedicated fixture with 3 on hand, 1 reserved, 2 available. Worker tests, check/syntax, and diff checks pass. No staging schema change is needed. Deployment and live HTTP verification remain pending.
+- Source checkpoint `679b45940630cfbdc3aed30d95549dab28574e3c` is pushed to `main`; `origin/main` matched. GitHub Actions run `48850298538` passed for this exact SHA.
+- Cloudflare dashboard showed deployment row `71911107` (“Add read-only Admin inventory view”) in `Ready` state at **100% traffic**, linked to the exact source SHA above. This dashboard row is the available deployment identifier; no separate version UUID was exposed in the row.
+- Live probes: `/admin.js` returns 200 and includes `/api/admin/inventory`; unauthenticated inventory access returns 401; `/api/config` remains `MOCK` with checkout and payments disabled. This verifies deployment and fail-closed access, not owner-authenticated rendering.
+- Local checks on this source: Worker tests **45/45**, `npm run check`, `node --check cloudflare/storefront/admin.js`, `git diff --check`, and isolated PostgreSQL 16 integration **1/1**. The database fixture verifies 3 on hand, 1 reserved, 2 available, with response redaction. No staging schema change, cloud fixture, or transaction was needed.
+- Next: owner must complete Telegram Login Widget authorization before the authenticated inventory UI can be accepted. Inventory writes remain unavailable.
 
 ## Handoff
 
