@@ -26,6 +26,8 @@ npm run test:postgres --prefix cloudflare/worker
 
 The harness uses `POSTGRES_TEST_IMAGE` when set, otherwise `postgres:16-alpine`. It creates an isolated container with source database `postgres` and restore target `restore_target`, applies the mock storefront migration, exercises the existing fixture checkout/payment/fulfillment flow, dumps the completed fixture state, and restores it to the target database. It always removes its own temporary container; if the image was not present before the run, it also removes the image afterward.
 
+The same commands are now included in `.github/workflows/tests.yml` in a standard `ubuntu-latest` job, alongside Worker unit tests and Node syntax checks. The workflow triggers on pushes and pull requests, has only `contents: read`, defines no secrets, and does not deploy. GitHub CLI confirmed this repository is public; GitHub documents standard hosted runners as free for public repositories. The final hosted run for the workflow commit is pending until that commit is pushed.
+
 ## Limits
 
 This is a logical data recovery check on one local PostgreSQL cluster, using two temporary databases and fake fixture data. The dump stream is passed directly between processes and is not retained as a backup artifact. It does not validate encrypted/off-site backup storage, scheduled retention, credentials or key recovery, cluster-global roles, grants/ACL restoration (`pg_dump --no-acl` is used), cross-version or cross-region restore, Supabase permissions/runtime, cloud RPO/RTO, or operational restore procedures. No Supabase, Cloudflare, SePay, HitMeow, customer data, or live transaction was used.

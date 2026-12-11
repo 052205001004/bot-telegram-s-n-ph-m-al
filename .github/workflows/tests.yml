@@ -1,4 +1,4 @@
-name: Python tests
+name: Python and Worker tests
 on: [push, pull_request]
 permissions:
   contents: read
@@ -12,3 +12,15 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest -v
+  worker:
+    name: Worker and PostgreSQL mock tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix cloudflare/worker
+      - run: npm test --prefix cloudflare/worker
+      - run: npm run check --prefix cloudflare/worker
+      - run: npm run test:postgres --prefix cloudflare/worker
