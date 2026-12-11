@@ -4,6 +4,8 @@
 
 Source commit `bcf0d3f0963ea6dcabd2963b5117d51ec44241ce` passed GitHub Actions run `48827962236`; Cloudflare lists Ready Worker version `44f448c6` for that commit. Canonical HTTPS `/api/config` and `/api/products` returned HTTP 200 and the expected MOCK configuration and labelled fixture. The language preference migration and flag are not active in Supabase/Worker, so this does not verify live `/language vi|en` behavior. Rollout history lists 100%; the active-deployment telemetry snapshot showed 0% observed traffic and 0 requests/sec, so this continuation does not claim a new Telegram reply or prove traffic delivery. Existing live command acceptance below remains tied to its explicitly recorded earlier checkpoints.
 
+The later docs-only commit `68f1feb2a27420397b889c2648f2ad5af552196e` produced a Ready Cloudflare Git build that did not create a Worker version. The active panel showed version `0ad56112` and 0% traffic; direct version and canonical `/api/config` reads both remained MOCK with checkout/payments disabled. No fresh Telegram message was sent or claimed for this docs-only build.
+
 ## V10.4 owner variables — 2026-12-11
 
 After the owner authorized the verified private Telegram identity for staging, Cloudflare was updated with `TELEGRAM_ADMIN_IDS` and `TELEGRAM_OWNER_CHAT_ID` as encrypted Secrets on the Production environment of the staging-named Worker. The dashboard showed each value as encrypted. The resulting Worker deployment `e5fa53c5` is Ready and receives 100% of traffic. Public `/api/config` returned HTTP 200 with `mode=MOCK`, `checkout_enabled=false`, and `payments_enabled=false`; `/api/products` returned the single labelled fixture. No numeric identity or secret value is recorded here. No payment, purchase, or sale occurred.
