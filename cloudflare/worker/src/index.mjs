@@ -406,7 +406,7 @@ function telegramAdminAllowed(actorId, value) {
   return ids.length > 0 && ids.some((id) => /^[1-9][0-9]{0,18}$/.test(id) && id === String(actorId));
 }
 
-async function handleTelegram(request, env) {
+async function handleTelegram(request, env, ctx) {
   if (!env.TELEGRAM_WEBHOOK_SECRET || !env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
     return json({ error: "telegram_webhook_disabled" }, 503);
   }
@@ -505,6 +505,12 @@ async function handleTelegram(request, env) {
     if (!outcome || !acceptable.includes(outcome.status)) {
       console.warn("telegram", { event: "private_update", command: command.command, outcome: "rpc_rejected" });
       return json({ error: "update_unavailable" }, 503);
+    }
+    // Keep the durable outbox as the source of truth, but start delivery as soon
+    // as a newly accepted update is persisted. The scheduled sender remains the
+    // recovery path if this background task cannot claim or send the row.
+    if (["queued", "created", "updated"].includes(outcome.status)) {
+      ctx?.waitUntil?.(sendTelegramOutboxOne(env));
     }
     console.info("telegram", { event: "private_update", command: command.command, outcome: usedCatalogFallback ? "catalog_unavailable_welcome_queued" : outcome.status });
     return json({ ok: true, status: outcome.status === "invalid_product" || outcome.status === "duplicate_sku" ? "rejected" : outcome.status });
@@ -762,7 +768,7 @@ export default {
     let response;
     if (request.method === "OPTIONS") response = new Response(null, { status: 204 });
     else if (url.pathname === "/webhooks/sepay" && request.method === "POST") response = await handleSePay(request, env);
-    else if (url.pathname === "/webhooks/telegram" && request.method === "POST") response = await handleTelegram(request, env);
+    else if (url.pathname === "/webhooks/telegram" && request.method === "POST") response = await handleTelegram(request, env, ctx);
     else if (url.pathname.startsWith("/api/")) response = await handleApi(request, env, url);
     else if (env.ASSETS) response = await env.ASSETS.fetch(request);
     else response = json({ error: "not_found" }, 404);

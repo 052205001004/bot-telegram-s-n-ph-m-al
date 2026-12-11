@@ -1,13 +1,13 @@
 # Owner actions required — V10 staging gates
 
-Updated 2026-12-11. This register reflects the current staging Worker settings and the latest runtime check. Secret values were not read. Staging remains `PAYMENT_MODE=MOCK`, `SUPPLIER_MODE=MOCK`, and `CHECKOUT_ENABLED=0`; public configuration confirms checkout and payments are disabled. No real payment, supplier purchase, refund, or sale was performed.
+Updated 2026-12-11. This register reflects the current staging Worker settings and latest runtime check. Secret values were not read. Staging remains `PAYMENT_MODE=MOCK`, `SUPPLIER_MODE=MOCK`, and `CHECKOUT_ENABLED=0`; public configuration confirms checkout and payments are disabled. No real payment, supplier purchase, refund, or sale was performed.
 
 ## Credential and permission inventory
 
 | Credential / permission | Service and status | Required now? | Can Codex complete it? | Owner action and what it unlocks |
 |---|---|---:|---|---|
-| `TELEGRAM_BOT_TOKEN` | Cloudflare Worker encrypted secret: present. Latest fresh `/start` produced a visible bot reply, so the current token worked for this send. | No replacement indicated | Yes, runtime path verified | None. Do not resend or rotate unless Telegram reports it invalid or compromised. |
-| `TELEGRAM_WEBHOOK_SECRET` | Cloudflare Worker encrypted secret: present. Latest `/start` passed the protected webhook path. | No replacement indicated | Yes, runtime path verified | None. Do not resend or rotate absent a security reason. |
+| `TELEGRAM_BOT_TOKEN` | Cloudflare Worker encrypted secret: present. Fresh `/start`, `/admin`, and `/language` replies appeared through the current staging Worker at 100% traffic. Values were not read. | No replacement indicated | Yes, runtime path verified | None. Do not resend or rotate unless Telegram reports it invalid or compromised. |
+| `TELEGRAM_WEBHOOK_SECRET` | Cloudflare Worker encrypted secret: present. Fresh commands traversed the protected webhook and reached the RPC/outbox path. Values were not read. | No replacement indicated | Yes, runtime path verified | None. Do not resend or rotate absent a security reason. |
 | Numeric owner Telegram ID → `TELEGRAM_ADMIN_IDS` | Not configured/verified. Username `@Lehoaibao09` is insufficient to identify the numeric ID. | Yes, before admin actions | No; needs owner identity proof | In one private Telegram interaction, send the implementation's one-time owner verification challenge from the owner's account. Then confirm the observed numeric ID before it is allowlisted. This unlocks private owner-only product/service/order commands. Never authorize by username. |
 | `TELEGRAM_OWNER_CHAT_ID` | Not configured/verified in the Worker. | Yes, for owner notifications | No, until the owner ID is verified | Set it to the verified private chat ID in Cloudflare Worker Variables and Secrets. This unlocks deduplicated manual-service/order notifications. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Cloudflare Worker encrypted secret: present; Supabase staging receipts/outbox and live catalog calls confirm the staging RPC path is usable. | Yes, for current staging Worker | Already configured | None. Keep server-only; never place in browser or dashboard code. |
@@ -19,17 +19,27 @@ Updated 2026-12-11. This register reflects the current staging Worker settings a
 | Telegram Stars test environment | No separate Telegram test bot/Stars sandbox credential verified. | Required only for Stars end-to-end test | No, until a test environment is available | Owner creates or selects a Telegram test bot/account with official test Stars, then provides access through the safe secret/configuration surface. Do not spend real Stars. |
 | Cloudflare deployment permission | GitHub main integration and staging Worker deployment are active; latest version `b38d5751` has 100% traffic. | Yes, already available | Yes | None. Service runs in the `Production` environment label of the staging-named Worker; it is not authorization to deploy the production shop. |
 
+## Consolidated owner handoff — only when each implementation is ready
+
+1. **Owner Telegram identity:** after the one-time private identity challenge is implemented, open `@LHBAppPremiumAI_Bot` from the owner's logged-in Telegram account and send that challenge. Confirm the numeric ID observed in the private response before it is set as `TELEGRAM_ADMIN_IDS` and `TELEGRAM_OWNER_CHAT_ID`. Do not send an ID or credential in chat. Until then `/admin` intentionally reports that tools are disabled.
+2. **HitMeow credential:** revoke/rotate the previously disclosed key at HitMeow. Do not enter a replacement until the official read-only adapter and its exact Cloudflare secret field are reviewed. Then enter it directly in that encrypted field, not in chat.
+3. **SePay Test Mode:** provide a new matching HMAC value directly in the SePay Test Mode and Cloudflare encrypted staging secret fields when the sandbox integration is ready. The observed 503 was the expected MOCK guard; keep `PAYMENT_MODE=MOCK` until preflight.
+4. **Terms and privacy:** review `docs/V10_TERMS_PRIVACY_DRAFT.md`, fill owner fields, and approve a version before any public sale.
+5. **Stars sandbox and retention:** select an official test-bot/Stars environment; separately approve any retention or provider costs before public checkout.
+
+No owner action is needed to fix the current Telegram token or webhook secret. The command-reply path is live; admin tools/language selection are not.
+
 ## Decisions and approvals still needed
 
-1. Rotate the compromised HitMeow key and enter its replacement only in Cloudflare encrypted secrets. Confirm HitMeow's official base URL, account/wallet mapping, and API contract first. No supplier purchase will be made.
-2. Provide owner identity proof through a one-time private Telegram challenge after that handler is prepared. This is needed before setting `TELEGRAM_ADMIN_IDS` or `TELEGRAM_OWNER_CHAT_ID`.
-3. Configure matching SePay Test Mode HMAC at the sandbox and encrypted Worker secret. Do not turn `PAYMENT_MODE` to SANDBOX before that preflight. The observed 503 from `/webhooks/sepay` was the intentional MOCK guard, not a Telegram failure.
-4. Review the draft VI/EN Terms and Privacy Notice in `docs/V10_TERMS_PRIVACY_DRAFT.md` with qualified Vietnamese counsel; fill `[OWNER: ...]` fields and approve a version before publishing.
-5. Approve an affordable retention/backup plan and any provider fees or rate-limit overage before enabling public checkout. The Cloudflare/Supabase Free labels do not prove zero total cost.
+1. Rotate the compromised HitMeow key and enter its replacement only after contract review and an exact encrypted Worker field are ready. No purchase will be made.
+2. Complete owner Telegram identity proof through the one-time private challenge after that handler is implemented; do not infer numeric identity from `@Lehoaibao09`.
+3. Configure matching SePay Test Mode HMAC only in the sandbox and encrypted Worker secret; keep MOCK until preflight.
+4. Review the VI/EN Terms and Privacy Notice in `docs/V10_TERMS_PRIVACY_DRAFT.md` with qualified Vietnamese counsel; fill owner fields and approve before publishing.
+5. Approve an affordable retention/backup plan and any provider fees or rate-limit overage before enabling public checkout.
 
 ## Remaining verified limits
 
-- `/start` currently passes live staging verification. `/products` has prior live fixture evidence. `/admin` and `/language` previously returned generic welcome messages, not command-specific results. A new source path and additive staging RPC now queue clear “admin not enabled” and “language selection unavailable” messages through the deduplicated outbox. Worker unit tests, source migration contracts, and isolated PostgreSQL E2E passed; the migration was applied and its RLS/RPC grants checked on staging. Those new replies still need Cloudflare deployment and live Telegram verification. No admin tools or language selector are implemented. Search, cart, order history, wallet/credit, warranty, support, Stars, and customer purchase/delivery still need separate cloud implementation and acceptance. Product creation/state commands are guarded by `TELEGRAM_ADMIN_IDS`; they are not owner-verified or live-tested.
+- `/start`, `/admin`, and `/language` have fresh live staging replies on Worker `f4324f71` at 100% traffic. `/admin` clearly says tools are not enabled; `/language` says selection is unavailable. The source-level immediate outbox dispatch change is tested but still needs deploy/live verification. No admin actions or language selector are implemented. Search, cart, order history, wallet/credit, warranty, support, Stars, and customer purchase/delivery still need separate cloud implementation and acceptance. Product creation/state commands are guarded by `TELEGRAM_ADMIN_IDS`; they are not owner-verified or live-tested.
 - The local admin reader is loopback-only and has no cloud admin access path. Cloud admin review remains unimplemented until a least-privilege server-side design is approved and implemented.
 - No live HitMeow call was made. No SePay Test Mode signed event was run. No real bank transfer, Stars spend, supplier purchase, refund, or customer sale is allowed.
 - Backup/restore has local isolated PostgreSQL evidence only; a cloud staging backup/restore rehearsal and retention policy remain open.

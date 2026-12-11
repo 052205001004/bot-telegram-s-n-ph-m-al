@@ -578,6 +578,42 @@ test("Telegram /admin and /language get explicit deduplicated status replies", a
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("a newly accepted Telegram command schedules immediate outbox delivery without duplicating replays", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  let accepted = false;
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    const body = options.body ? JSON.parse(options.body) : {};
+    calls.push({ url: target, body });
+    if (target.endsWith("/rpc/accept_telegram_start")) {
+      if (accepted) return new Response(JSON.stringify({ status: "duplicate" }), { status: 200 });
+      accepted = true;
+      return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+    }
+    if (target.endsWith("/rpc/claim_telegram_outbox")) {
+      return new Response(JSON.stringify({ update_id: 101, chat_id: 5001, locale: "en" }), { status: 200 });
+    }
+    if (target.includes("api.telegram.org")) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    if (target.endsWith("/rpc/finish_telegram_outbox")) return new Response("{}", { status: 200 });
+    throw new Error("unexpected request");
+  };
+  try {
+    const waits = [];
+    const context = { waitUntil(promise) { waits.push(promise); } };
+    const first = await worker.fetch(telegramRequest(telegramStart()), telegramEnv({ TELEGRAM_BOT_TOKEN: "fixture-token" }), context);
+    assert.deepEqual(await first.json(), { ok: true, status: "queued" });
+    assert.equal(waits.length, 1);
+    await Promise.all(waits);
+    assert.equal(calls.filter((call) => call.url.includes("api.telegram.org")).length, 1);
+
+    const replay = await worker.fetch(telegramRequest(telegramStart()), telegramEnv({ TELEGRAM_BOT_TOKEN: "fixture-token" }), context);
+    assert.deepEqual(await replay.json(), { ok: true, status: "duplicate" });
+    assert.equal(waits.length, 1, "duplicate updates do not schedule a second send");
+    assert.equal(calls.filter((call) => call.url.includes("api.telegram.org")).length, 1);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("hybrid catalog command uses its catalog RPC and product creation fails closed for unlisted admins", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
