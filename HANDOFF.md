@@ -3,9 +3,9 @@
 ## V10.7 manual-service Admin checkpoint — 2026-12-12
 
 - Added an owner-only Admin queue and state transitions for already-paid manual-service orders, on the existing Worker/Supabase backend. The redacted queue does not return customer PII, order access tokens or delivery payloads. Marking completed/rejected does not call HitMeow, issue a refund, or change financial ledger entries.
-- Local PostgreSQL 16 Worker integration passed with fixture payment and order data; it covers queue redaction, state consistency, replay/conflict handling, and anonymous RPC denial. Worker unit suite **45/45**, storefront source checks **7/7**, Worker syntax/check and `git diff --check` pass. Local-only; no SePay request or real payment.
-- BotFather confirmed `/setdomain` for `lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev` on `@LHBAppPremiumAI_Bot`. The actual Telegram Login Widget session has not yet been verified.
-- Migration `20261212000200_admin_manual_services.sql` and matching rollback are reviewed and locally tested. Staging application, exact Worker deploy, remote SHA/CI verification, and live Admin login remain to do. Preserve checkout-off and existing untracked `work/` and `UNIVERSAL_CHATGPT_SKILL_BRIDGE/`.
+- Local PostgreSQL 16 Worker integration passed with fixture payment and order data; it covers queue redaction, state consistency, replay/conflict handling, and anonymous RPC denial. Worker unit suite **45/45**, storefront source checks **7/7**, Worker syntax/check and `git diff --check` pass. GitHub Actions `48844408127` passed for `c85b6b2`; `48846124343` passed for CSP commit `36fe818`.
+- BotFather confirmed `/setdomain` for `lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev`. The initial Admin widget was blocked by CSP eval; an Admin-only CSP exception fixed button rendering. The Telegram authorization page now asks for owner sign-in. No phone number or login code was entered; the live owner session and data flows still need owner completion.
+- Migration `20261212000200_admin_manual_services.sql` was applied to the verified staging project; postflight confirms both RPCs, anon/authenticated denial, service_role permission, `MOCK:false`, and zero cloud orders. Cloudflare deployed `c85b6b2` as `c6d73e6e` at 100%, then `36fe818` as `c3532e8c` at 100%. Live `/admin` and `/admin.js` return 200; logged-out session returns 401; checkout/payment remain disabled. Preserve existing untracked `work/` and `UNIVERSAL_CHATGPT_SKILL_BRIDGE/`.
 
 ## V10.7 Admin integration continuation — 2026-12-12
 

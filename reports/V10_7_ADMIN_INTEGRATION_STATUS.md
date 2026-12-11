@@ -8,12 +8,12 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 
 | Requirement | Source | Verification | Status |
 |---|---|---|---|
-| Owner authentication | Telegram Login Widget signed-payload verifier; allowlist checked on every short-lived HttpOnly session request. | Forgery, stale payload, non-owner, cookie tamper, expiry and allowlist revocation tests. | Mock-tested; BotFather confirmed staging domain registered on 2026-12-12. Actual widget login is still unverified. |
+| Owner authentication | Telegram Login Widget signed-payload verifier; allowlist checked on every short-lived HttpOnly session request. | Forgery, stale payload, non-owner, cookie tamper, expiry and allowlist revocation tests. | BotFather registered the staging domain; live widget button now renders. The user must complete Telegram authorization before authenticated flows can be verified. |
 | Admin shell | `cloudflare/storefront/admin.html`, `admin.css`, `admin.js`; separate `/admin` route and restrictive CSP. | Source contract test; unauthenticated APIs fail closed. | Redirect fix deployed: live `GET /admin` returns HTTP 200 `text/html`; post-fix Worker version ID was not captured. |
 | Shared product catalog | `admin_save_product`, `admin_set_product_state`, `admin_list_hybrid_products`; product audit and request idempotency. | PostgreSQL 16 integration creates, replays, publishes and confirms same product appears in shared catalog. | Backend mock/database tested; deployed `/admin.js` HTTP 200 contains category-loading and publish/hide actions. Authenticated UI flow still awaits Telegram Login Widget setup. |
 | Category management | RLS-protected category table and owner Worker RPCs. | Local integration creates category and reads it back. | Backend mock/database tested; live UI actions remain gated on Admin login setup. |
 | Dashboard/order reads | `admin_dashboard_snapshot`, `admin_list_orders`; bounded projections omit customer credentials, delivery payload and PII. | Local Worker/PostgreSQL assertions. | Mock/database tested. |
-| Manual-service owner queue | `admin_list_manual_service_jobs`, `admin_set_manual_service_state`; state changes transact across manual job/order/mock fulfillment with mutation replay protection. | PostgreSQL 16 fixture exercises queue redaction, owner_processing → completed, safe replay, idempotency conflict, zero refund ledger writes, and anonymous execute denial. | Local mock/database tested; staging migration and deploy pending. |
+| Manual-service owner queue | `admin_list_manual_service_jobs`, `admin_set_manual_service_state`; state changes transact across manual job/order/mock fulfillment with mutation replay protection. | PostgreSQL 16 fixture exercises queue redaction, owner_processing → completed, safe replay, idempotency conflict, zero refund ledger writes, and anonymous execute denial. | Applied on staging and Worker source deployed; owner login still pending. |
 | Supplier markup | Supplier-mapped products derive retail price from cost and markup (default 13%). Supplier publish remains blocked until contract verification. | PostgreSQL fixture asserts 159,000 VND cost → 179,670 VND at 13%, and rejects publish. | Mock/database tested; no HitMeow request. |
 | Browser/database boundary | No service key in browser, no direct DB grants for category/idempotency storage; same-origin mutations; HttpOnly/Secure/SameSite cookie. | Unit/static and PostgreSQL privilege tests. | Migration applied to staging; live read-only checks saw both tables and RLS enabled, and `anon` cannot execute the dashboard RPC. Full live role audit is pending; local PostgreSQL assertions cover the complete grant set. |
 
@@ -21,9 +21,10 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 
 - Confirmed the dashboard project was `LHBAppPremiumAI-Staging` (`oniqwumjmixxfqxfkylj`). Preflight showed the Admin tables were absent and commerce was `MOCK:false`.
 - Applied `supabase/migrations/20261212000100_admin_dashboard_core.sql`; Supabase returned `Success. No rows returned`. The migration is transactional and fixture-only/additive for the Admin surface. Its SHA-256 is `d42dce3ce1cd4ab37a06d14dfa8c4c738a70d187b6653a89e62622994ad47501`.
-- The reviewed manual-service migration adds only two SECURITY DEFINER RPCs, revokes public/anon/authenticated execution and grants service_role. A matching rollback drops only these functions. Staging application is pending; local PostgreSQL integration has verified the migration.
+- Applied `supabase/migrations/20261212000200_admin_manual_services.sql` to the verified staging project. Supabase returned `Success. No rows returned`. Read-only postflight showed both RPCs exist, `anon` and `authenticated` cannot execute the functions, `service_role` can execute the list RPC, commerce is `MOCK:false`, and the staging order count remains zero. A matching rollback drops only these functions. No fixture order or payment was created in cloud.
 - Read-only postflight confirmed both Admin tables exist, both have RLS enabled, `anon` RPC execute is false, and checkout remains disabled in MOCK mode. Local PostgreSQL integration additionally verifies the full intended privileges and workflows.
 - Cloudflare initially showed Worker version `085082fe` for source commit `75bee216afa05722e136ae1c21079e21837db791` at 100% traffic. The public `/admin` and `/admin.html` requests returned `307 Location: /admin`; `/api/admin/session` returned the expected unauthenticated `401`. The cause was rewriting `/admin` to `/admin.html` before the Static Assets binding, which canonicalizes `.html` back to `/admin`. Commit `9f7898981b1b993ac47f7d780fcdfecb900c8da1` removes that rewrite; the follow-up live `GET /admin` now returns HTTP 200 `text/html`, `/api/admin/session` remains `401`, and `/api/config` remains `MOCK` with checkout/payments false. The exact post-fix Worker version ID was not recorded.
+- Cloudflare automatically deployed commit `c85b6b29ebdde7635dde2632923884a993b4a78a` as Worker version `c6d73e6e` with 100% traffic. Live `/admin` and `/admin.js` return HTTP 200, the JS includes the manual-service routes, logged-out Admin session returns 401, and `/api/config` is `MOCK` with checkout/payments disabled. Commit `36fe818a5b46833909f1f2718d17dc1176ec602c` then deployed as Worker version `c3532e8c` with 100% traffic. It scopes the Telegram widget `unsafe-eval` exception to the Admin-document CSP; runtime now renders the login button. Owner authorization is not yet complete.
 
 ## Fresh Telegram live check
 
@@ -33,7 +34,7 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 
 ## Commands and evidence
 
-- Worker unit tests after the redirect fix: `npm test` — **45/45 passed**.
+- Worker unit tests: `npm test` — **45/45 passed** after manual-service routes and Admin-only CSP adjustment.
 - Worker source checks: `npm run check` — **passed**.
 - Admin storefront source contract: `python -m unittest test_storefront_source -v` — **7/7 passed**; `node --check cloudflare/storefront/admin.js` passed after the product publish/category-loading change.
 - Isolated PostgreSQL 16 worker integration: `npm run test:postgres` — **1/1 passed**. It exercised migrations, Worker Admin category/product/manual-service APIs, redaction, replay safety, lifecycle, 13% markup, overview and public shared catalog with fixture data only.
@@ -47,7 +48,7 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 
 1. Verify a real Telegram Login Widget session on the registered staging Worker hostname, then exercise product/category/manual-service UI while authenticated.
 2. Complete the live authenticated role audit for `authenticated` and `service_role`; local PostgreSQL tests already cover grants and RLS.
-3. Complete and connect admin operations for inventory, customer directory, warranty, refunds/compensation, notifications, financial audit, HitMeow read-only catalog/balance, and Telegram workflow parity. Manual-service queue is now in source and locally tested; its staging deployment is pending.
+3. Complete and connect admin operations for inventory, customer directory, warranty, refunds/compensation, notifications, financial audit, HitMeow read-only catalog/balance, and Telegram workflow parity. Manual-service queue is now deployed but awaits an authenticated owner UI test.
 4. `/language` responds safely but selection remains unavailable; implement/enable it only after privacy/terms review and the required migration/flag checks.
 5. SePay test mode, HitMeow read-only and any live supplier behavior remain unverified. No payment, supplier purchase, secret readout or opening was performed.
 

@@ -330,10 +330,10 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 - [x] Add Telegram Login Widget verification, owner allowlist enforcement, short-lived signed HttpOnly cookie, same-origin mutation guard, restrictive CSP and fail-closed API routing.
 - [x] Add shared catalog/category/dashboard/order RPC source plus create/edit/publish/hide operations, 13% supplier markup default and idempotent mutation records.
 - [x] Add PostgreSQL 16 fixture integration for Admin category/product APIs, replay safety, lifecycle, ledger summary and shared catalog visibility.
-- [ ] Apply reviewed V10.7 migration on authorized staging; verify schema, RLS and grants; deploy exact Worker SHA and verify `/admin` over HTTPS.
-- [x] Register the staging Worker domain with BotFather `/setdomain` for `@LHBAppPremiumAI_Bot`; verify login remains a separate live acceptance gate.
+- [x] Apply reviewed V10.7 migrations on authorized staging; verify schema, RLS and grants; deploy exact Worker SHA and verify `/admin` over HTTPS. Manual-service migration `20261212000200` has RPC permission proof and the Worker is live at 100%.
+- [x] Register the staging Worker domain with BotFather `/setdomain` for `@LHBAppPremiumAI_Bot`; the login widget renders after CSP correction. Owner authorization and authenticated UI acceptance remain open.
 - [ ] Reopen and pass `TELEGRAM_START_VERIFIED` only after a fresh owner-sent `/start` yields a bot-authored message. Current owner report says no reply; older success is not current evidence.
-- [x] Add owner-only Admin manual-service queue and idempotent state transitions; local PostgreSQL fixture verifies redacted reads, state consistency, replay/conflict behavior, no supplier call, and no automatic refund. Staging migration/deploy pending.
+- [x] Add owner-only Admin manual-service queue and idempotent state transitions; local PostgreSQL fixture verifies redacted reads, state consistency, replay/conflict behavior, no supplier call, and no automatic refund. Staging migration and Worker deployment are verified; live authenticated UI action test remains open.
 - [ ] Implement remaining Admin flows: inventory, customer, warranty, notifications, owner refund/compensation, financial/audit detail, HitMeow read-only sync/balance.
 - [ ] Continue V10 Telegram functions (catalog/search/details, history, warranty/support, VI/EN preferences/admin and safe purchase/delivery mock acceptance) after runtime gate.
 - [ ] Preserve P2/parity denominator and record cloud/live blockers without claiming mock tests as live verification.
