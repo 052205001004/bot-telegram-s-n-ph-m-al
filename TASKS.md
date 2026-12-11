@@ -4,10 +4,11 @@
 - [x] Add branded `/start` and `/menu` inline keyboards for products, categories, search, language, and direct support; catalog items open product detail buttons. Inline callback data is bounded/private-chat-only, callbacks are acknowledged, and outbound markup uses the existing durable outbox.
 - [x] Add category browsing against active shared Admin categories, product search from the requested ForceReply, product detail, and VI/EN preference selection with 180-day expiry. Search input is accepted only once after an explicit search action; duplicate Telegram update IDs cannot enqueue duplicate replies.
 - [x] PostgreSQL 16 isolated Worker E2E **1/1** covers migration, catalog/category/detail/search/language callbacks, permissions, RLS, outbox markup, replay protection and `/myid` redaction. Worker unit tests **46/46**, syntax checks and `git diff --check` pass. All test data is local/mock.
-- [ ] Apply migration `20261212000400_telegram_inline_store_menu.sql` to verified Supabase staging, inspect resulting functions/RLS/grants and preserve checkout-off state.
-- [x] Preflighted the logged-in dashboard as `LHBAppPremiumAI-Staging`; no migration was run. Neither Supabase CLI nor Supabase MCP is available in this session, so the local migration cannot be applied through the supported path yet. Keep the dependent Worker change off the remote branch until staging schema is applied.
-- [ ] Commit/push and verify Cloudflare source SHA, active version and traffic. Wrangler CLI reports its saved auth is expired; dashboard/GitHub integration must complete or the authorized owner must re-authenticate Wrangler.
-- [ ] Verify actual `/start`, category, search, product detail and language replies on `@LHBAppPremiumAI_Bot`. Unit/PostgreSQL fixtures are not live Telegram evidence. Existing checkout remains disabled.
+- [x] Applied migration `20261212000400_telegram_inline_store_menu.sql` to verified Supabase staging after read-only preflight found the schema objects absent. Migration history records `20261211211202` as `telegram_inline_store_menu`.
+- [x] Postflight confirms `reply_markup`, pending-action and language-preference tables, RLS on both new tables, 12 security-definer RPCs, zero execute grants to `anon`/`authenticated`, and service-role execute grants. Commerce remains `MOCK`; checkout remains disabled.
+- [x] Re-ran Worker tests **46/46**, syntax check, and isolated PostgreSQL E2E **1/1** after migration; no live payment or supplier action used.
+- [ ] Push checkpoint and verify Cloudflare source SHA, active version and traffic. Do not treat Ready as active traffic.
+- [ ] Verify actual `/start`, category, search, product detail and language replies on `@LHBAppPremiumAI_Bot` after rollout. Unit/PostgreSQL fixtures are not live Telegram evidence. Existing checkout remains disabled.
 - [ ] Remaining Telegram journeys not included in this slice: customer cart/orders/account, warranty request/history, and richer owner controls. Direct support link works. Do not label the full V10.7 Telegram feature set complete.
 
 ## SePay Test Mode / Telegram 503 verification — 2026-12-12

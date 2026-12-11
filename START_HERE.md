@@ -17,6 +17,10 @@ Source SHA `595b45d6bea3fe5bf79da9cce7bb55f8e11d5c0d` is pushed to `main` and ma
 
 # LHBAppPremiumAI Shop — hướng dẫn bắt đầu
 
+## Latest V10.9 checkpoint (2026-12-12)
+
+Telegram inline menu source checkpoint `76114e5773a0455f0b1f02925aebbe2f3bca0b8c` is on local `main`, one commit ahead of `origin/main`. Migration `20261212000400_telegram_inline_store_menu.sql` is applied to verified Supabase staging and postflight confirms RLS/service-only RPC permissions; payment mode is `MOCK` and checkout is disabled. Worker tests **46/46**, syntax check and isolated PostgreSQL E2E **1/1** pass. Push, Cloudflare active traffic and fresh real Telegram menu replies are still pending; do not claim live menu acceptance yet. Preserve the untracked `work/` and `UNIVERSAL_CHATGPT_SKILL_BRIDGE/` directories.
+
 Customer-facing branding in this source is LHBAppPremiumAI Shop; internal BWD identifiers and existing data remain compatible. Owner logo: `assets/brand/logo.png`. Official support default: `@Lehoaibao09` (can be explicitly disabled with an empty `SUPPORT_USERNAME`).
 
 V10 current checkpoint `1c4d722771f91cc383aa401fcecaab349b919e44` is pushed and CI passed on the exact SHA ([run 48743217041](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48743217041)). Supabase staging has the mock migration and least-privilege follow-up applied; staging grants and checkout-off state were verified. The Pages preview serves the requested VI/EN slogans; API is MOCK, checkout/payments disabled, with one labelled fixture product. Latest tests passed: Python 435/435, Worker 23/23, isolated PostgreSQL 1/1. No bot activation, supplier API call, or successful payment event has occurred. The supplier key disclosed in chat must be rotated before authenticated access.
