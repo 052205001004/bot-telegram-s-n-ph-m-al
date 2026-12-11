@@ -17,6 +17,8 @@ const productLifecycleMigration = resolve(root, "supabase/migrations/20261211000
 const telegramCommandMigration = resolve(root, "supabase/migrations/20261211000600_telegram_command_replies.sql");
 const telegramMenuMigration = resolve(root, "supabase/migrations/20261211000700_telegram_menu_search.sql");
 const telegramIdentityMigration = resolve(root, "supabase/migrations/20261211000800_private_telegram_identity.sql");
+const telegramAdminHelpMigration = resolve(root, "supabase/migrations/20261211000900_telegram_admin_help.sql");
+const telegramAdminHelpRollback = resolve(root, "supabase/rollback/20261211000900_telegram_admin_help.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
 const adapterErrors = [];
@@ -238,6 +240,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-menu-search.sql"]);
     docker(["cp", telegramIdentityMigration, `${container}:/tmp/private-telegram-identity.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/private-telegram-identity.sql"]);
+    docker(["cp", telegramAdminHelpMigration, `${container}:/tmp/telegram-admin-help.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-admin-help.sql"]);
     assert.equal(psql(`select case when
       has_column_privilege('service_role','public.web_store_products','sku','select')
       and has_column_privilege('service_role','public.web_store_products','price_vnd','select')
@@ -377,7 +381,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77003"), /V10 Test Product.*180000 VND.*LOCAL_INVENTORY/);
 
     for (const [updateId, text, locale, expected] of [
-      [77004, "/admin", "vi", "Chức năng quản trị chưa được kích hoạt."],
+      [77004, "/admin", "vi", "/admin_product_add"],
       [77005, "/language", "vi", "Chọn ngôn ngữ chưa khả dụng."],
       [77006, "/menu", "vi", "/search <từ khóa>"],
       [77007, "/search V10", "vi", "V10 Test Product"],
@@ -396,6 +400,13 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       assert.equal(psql(`select count(*)::text from public.telegram_update_receipts where update_id=${updateId}`), "1");
     }
 
+    docker(["cp", telegramAdminHelpRollback, `${container}:/tmp/telegram-admin-help-rollback.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-admin-help-rollback.sql"]);
+    assert.equal(psql(`select (pg_get_functiondef('public.accept_telegram_command(bigint,bigint,text,text)'::regprocedure) like '%Admin tools are not enabled yet%')::text`), "true", "prepared rollback restores the prior static admin reply");
+    docker(["cp", telegramAdminHelpMigration, `${container}:/tmp/telegram-admin-help.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-admin-help.sql"]);
+    assert.equal(psql(`select (pg_get_functiondef('public.accept_telegram_command(bigint,bigint,text,text)'::regprocedure) like '%Admin commands require the verified owner allowlist%')::text`), "true", "migration reapplies cleanly after rollback");
+
     let telegramSends = 0;
     globalThis.fetch = async (input, options) => {
       if (String(input).includes("api.telegram.org")) {
@@ -407,7 +418,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
         } else if (telegramSends === 2) {
           assert.match(sent.text, /V10 Test Product.*180000 VND.*LOCAL_INVENTORY/);
         } else if (telegramSends === 3) {
-          assert.match(sent.text, /Chức năng quản trị chưa được kích hoạt/);
+          assert.match(sent.text, /\/admin_product_add/);
         } else if (telegramSends === 4) {
           assert.match(sent.text, /Chọn ngôn ngữ chưa khả dụng/);
         } else if (telegramSends === 5) {

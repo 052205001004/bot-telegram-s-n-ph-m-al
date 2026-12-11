@@ -21,6 +21,8 @@ TELEGRAM_MENU_PATH = Path(__file__).parent / "supabase" / "migrations" / "202612
 TELEGRAM_MENU_SQL = TELEGRAM_MENU_PATH.read_text(encoding="utf-8-sig").lower()
 TELEGRAM_IDENTITY_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000800_private_telegram_identity.sql"
 TELEGRAM_IDENTITY_SQL = TELEGRAM_IDENTITY_PATH.read_text(encoding="utf-8-sig").lower()
+TELEGRAM_ADMIN_HELP_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000900_telegram_admin_help.sql"
+TELEGRAM_ADMIN_HELP_SQL = TELEGRAM_ADMIN_HELP_PATH.read_text(encoding="utf-8-sig").lower()
 
 
 class SupabaseMigrationContractTests(unittest.TestCase):
@@ -54,6 +56,13 @@ class SupabaseMigrationContractTests(unittest.TestCase):
         self.assertIn("insert into public.telegram_outbox(update_id, chat_id, locale, message_text)", TELEGRAM_COMMAND_SQL)
         self.assertIn("revoke all on function public.accept_telegram_command", TELEGRAM_COMMAND_SQL)
         self.assertIn("to service_role", TELEGRAM_COMMAND_SQL)
+
+    def test_telegram_admin_help_only_lists_owner_allowlisted_commands(self):
+        self.assertIn("/admin_product_add", TELEGRAM_ADMIN_HELP_SQL)
+        self.assertIn("/admin_product_state", TELEGRAM_ADMIN_HELP_SQL)
+        self.assertIn("supplier_api", TELEGRAM_ADMIN_HELP_SQL)
+        self.assertIn("revoke all on function public.accept_telegram_command", TELEGRAM_ADMIN_HELP_SQL)
+        self.assertIn("to service_role", TELEGRAM_ADMIN_HELP_SQL)
 
     def test_telegram_menu_search_and_product_details_are_private_mock_only_and_deduplicated(self):
         self.assertIn("p_command not in ('admin', 'language', 'menu')", TELEGRAM_MENU_SQL)
