@@ -17,6 +17,7 @@ Source base `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` matched `origin/main`; ba
 - The page shows only orders needing review or ledger mismatch, compares expected order payment to payment ledger and expected fulfillment state, and displays mock supplier cost. IDs are shortened; customer, delivery, webhook, bank and review-detail payloads are never rendered. GET only; no payment approval, ledger mutation, cloud connection, checkout or deployment.
 - Fixture tests cover authentication, MOCK-only gating, redaction, payment-ledger mismatch and the empty default. This is local fixture evidence only; an owner-approved secure storefront reader and cloud payment review remain pending.
 - Verification: `.venv\Scripts\python.exe -m unittest test_admin_web -v` passed **41/41**; `py_compile` and `git diff --check` pass. No cloud or live checks were run.
+- GitHub Actions run [48688281792](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48688281792) for source SHA `1858dc3a006c352a4ee01d4637ec971b03696747` passed both Python and Worker/PostgreSQL mock jobs.
 
 ## GitHub Actions Worker/PostgreSQL checks (2026-12-11)
 

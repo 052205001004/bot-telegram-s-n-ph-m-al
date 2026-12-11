@@ -38,7 +38,7 @@ Focused SePay fixtures: **13/13 passed**. Full `unittest discover -q`: **419/419
 | FREE_CLOUD_STAGING_DEPLOYED | BLOCKED | An empty Cloudflare Pages project `lhbapp-premium-preview` exists, but no assets were uploaded and no public URL is live. Upload was stopped at the Chrome local-file permission boundary; no terms or extension permissions were accepted. |
 | CLOUD_RUNTIME_VERIFIED | NOT RUN | No cloud deployment. |
 | BACKUP_RESTORE_VERIFIED | PARTIAL | Local PostgreSQL 16 fixture logical dump/restore now verified between two temporary databases, preserving checkout lock, order, ledger, and one-time fulfillment. Cloud backup, encryption, retention, role/ACL recovery, and RPO/RTO remain unverified; no cloud backup was created. See `V10_POSTGRES_BACKUP_RESTORE_REHEARSAL.md`. |
-| GITHUB_ACTIONS_WORKER_POSTGRES_CI | PASS | Public repo standard runner verified free; hosted run `48683842417` for SHA `6937ce3d367c14edee0d6869a6cc9f2e46095579` passed Python plus Worker/PostgreSQL mock tests. `contents: read`; no secrets or deploy. |
+| GITHUB_ACTIONS_WORKER_POSTGRES_CI | PASS | Public repo standard runner verified free; hosted run `48688281792` for SHA `1858dc3a006c352a4ee01d4637ec971b03696747` passed Python plus Worker/PostgreSQL mock tests. `contents: read`; no secrets or deploy. |
 | CONTROLLED_LIVE_PURCHASE_VERIFIED | NOT AUTHORIZED | Live purchase remains locked. |
 | PRODUCTION_READY | NO | Live integration, durable cloud runtime, customer terms and owner identity remain unverified. |
 

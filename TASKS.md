@@ -8,7 +8,7 @@
 - [x] Reusable Worker → PostgreSQL end-to-end harness: `npm run test:postgres --prefix cloudflare/worker` (catalog, checkout, fake HMAC webhook, ledger, scheduled mock fulfillment and retry).
 - [x] Apply migration and run order/payment/replay/rollback/ledger/mock fulfillment tests on disposable local PostgreSQL 16.
 - [x] Local PostgreSQL backup/restore rehearsal: fixture database → `pg_dump` → second temporary database; checkout disabled, order/ledger preserved, completed fulfillment not repeated. See [rehearsal report](reports/V10_POSTGRES_BACKUP_RESTORE_REHEARSAL.md); cloud backup remains pending.
-- [x] Add Worker tests, syntax check, and PostgreSQL mock E2E/backup restore to GitHub Actions using the confirmed public-repository standard runner; YAML and local commands pass. Hosted run `48683842417` for SHA `6937ce3d367c14edee0d6869a6cc9f2e46095579` passed the Python and Worker/PostgreSQL jobs.
+- [x] Add Worker tests, syntax check, and PostgreSQL mock E2E/backup restore to GitHub Actions using the confirmed public-repository standard runner; YAML and local commands pass. Hosted run `48688281792` for SHA `1858dc3a006c352a4ee01d4637ec971b03696747` passed the Python and Worker/PostgreSQL jobs.
 - [ ] Apply the migration to Supabase cloud and verify that runtime separately; cloud remains untouched.
 - [ ] Deploy Cloudflare Worker; no Worker URL exists. Wrangler is incomplete; the dashboard has an empty Pages project `lhbapp-premium-preview`, but Chrome blocked file upload until the owner enables “Allow access to file URLs” for the Codex extension (report updated; no files deployed).
 - [ ] Configure owner-controlled SePay OCB Test Mode credentials/receiver and run end-to-end webhook.
