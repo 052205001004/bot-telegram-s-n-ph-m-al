@@ -547,6 +547,39 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Telegram inline callbacks are private, idempotent, answered, and dispatched to functional storefront RPCs", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    const body = options.body ? JSON.parse(options.body) : {};
+    calls.push({ target, body });
+    if (target.endsWith("/rpc/accept_telegram_callback")) return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+    if (target.includes("api.telegram.org")) return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    if (target.endsWith("/rpc/claim_telegram_outbox")) return new Response(JSON.stringify({ update_id: 301, chat_id: 5001, locale: "vi", message_text: "Danh mục", reply_markup: { inline_keyboard: [[{ text: "Chi tiết", callback_data: "shop:home" }]] } }), { status: 200 });
+    if (target.endsWith("/rpc/finish_telegram_outbox")) return new Response(JSON.stringify({ updated: true }), { status: 200 });
+    throw new Error("unexpected request");
+  };
+  try {
+    const update = { update_id: 301, callback_query: { id: "callback-fixture", from: { id: 5001, language_code: "vi" }, data: "shop:products", message: { message_id: 1, chat: { id: 5001, type: "private" } } } };
+    const request = (body) => new Request("https://shop.example/webhooks/telegram", { method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret }, body: JSON.stringify(body) });
+    const context = { waitUntil(promise) { this.tasks ||= []; this.tasks.push(promise); } };
+    const response = await worker.fetch(telegramRequest(update), telegramEnv({ TELEGRAM_BOT_TOKEN: "callback-fixture-token" }), context);
+    assert.deepEqual(await response.json(), { ok: true, status: "queued" });
+    await Promise.all(context.tasks);
+    assert.deepEqual(calls.find((call) => call.target.endsWith("/rpc/accept_telegram_callback")).body, {
+      p_update_id: 301, p_chat_id: 5001, p_locale: "vi", p_action: "products", p_product_id: null, p_category_key: null,
+    });
+    assert.equal(calls.filter((call) => call.target.endsWith("/answerCallbackQuery")).length, 1);
+    const send = calls.find((call) => call.target.endsWith("/sendMessage"));
+    assert.deepEqual(send.body.reply_markup, { inline_keyboard: [[{ text: "Chi tiết", callback_data: "shop:home" }]] });
+
+    const invalid = { ...update, update_id: 302, callback_query: { ...update.callback_query, data: "shop:product:not-a-uuid" } };
+    assert.deepEqual(await (await worker.fetch(telegramRequest(invalid), telegramEnv())).json(), { ok: true, ignored: true });
+    assert.equal(__test.privateTelegramCallback(invalid), null);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Telegram menu, search, product, identity, admin, and language commands route to deduplicated RPCs", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
@@ -884,7 +917,7 @@ test("Telegram setup verifies bot identity and registers only the fixed HTTPS ro
     assert.deepEqual(calls[2].body, {
       url: env.TELEGRAM_WEBHOOK_URL,
       secret_token: telegramSecret,
-      allowed_updates: ["message"],
+      allowed_updates: ["message", "callback_query"],
       max_connections: 10,
     });
     calls.length = 0;

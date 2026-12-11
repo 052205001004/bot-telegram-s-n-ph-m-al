@@ -11,6 +11,8 @@ Current project status is summarized in the [latest V10.7 checkpoint](#latest-v1
 
 # Latest V10.7 checkpoint — 2026-12-12
 
+Telegram visible-functionality checkpoint: source adds real inline menu, active categories, searchable catalog, product detail, VI/EN selection and direct support. Unit **46/46** and local PostgreSQL 16 E2E **1/1** pass, including callback replay and outbox behavior. The reviewed menu migration and latest Worker source still need staging rollout and live Telegram verification; do not treat fixture tests as live acceptance. Supabase CLI/MCP is unavailable and Wrangler CLI auth is expired; do not push the Worker source until the staging migration can be applied safely. Cart, account/order history and warranty flows remain incomplete; checkout remains off.
+
 Source SHA `595b45d6bea3fe5bf79da9cce7bb55f8e11d5c0d` is pushed to `main` and matches `origin/main`; GitHub Actions run `48855395602` passed. Cloudflare deployment row `11d32072` is Ready at 100% traffic. The owner completed Telegram Login Widget authentication; after fixing CSS that kept the hidden login panel visible, Chrome reloaded into the dashboard and rendered the read-only staging inventory row. Inventory writes remain disabled; checkout, payment and supplier purchase stay off. The customer storefront and `website-ban-al-va-premium` branch remain out of scope. Continue with remaining customer, warranty, notification, refund/compensation, financial, supplier read-only, and Telegram workflows. See [V10.7 Admin status](reports/V10_7_ADMIN_INTEGRATION_STATUS.md), [Admin API contract](docs/ADMIN_API_CONTRACT.md), and [TASKS](TASKS.md).
 
 # LHBAppPremiumAI Shop — hướng dẫn bắt đầu

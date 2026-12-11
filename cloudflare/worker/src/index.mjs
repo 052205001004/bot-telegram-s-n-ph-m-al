@@ -401,6 +401,25 @@ function privateTelegramStart(update, botUsername = "") {
   } : null;
 }
 
+function privateTelegramCallback(update) {
+  const query = update?.callback_query;
+  const message = query?.message;
+  if (!query || typeof query !== "object" || Array.isArray(query)
+      || typeof query.id !== "string" || query.id.length < 1 || query.id.length > 256
+      || typeof query.data !== "string" || new TextEncoder().encode(query.data).length > 64
+      || !Number.isSafeInteger(update.update_id) || update.update_id < 0
+      || !Number.isSafeInteger(query.from?.id) || query.from.id < 1
+      || message?.chat?.type !== "private" || !Number.isSafeInteger(message.chat.id)
+      || message.chat.id < 1 || message.chat.id !== query.from.id) return null;
+  const match = /^(shop:(?:home|products|categories|search|language)|shop:product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:category:[a-z0-9][a-z0-9_-]{0,45}|shop:language:(?:vi|en))$/i.exec(query.data);
+  if (!match) return null;
+  const language = typeof query.from.language_code === "string" ? query.from.language_code.toLowerCase() : "";
+  return {
+    updateId: update.update_id, chatId: message.chat.id, actorId: query.from.id,
+    queryId: query.id, data: match[1], locale: language.startsWith("vi") ? "vi" : "en",
+  };
+}
+
 function telegramAdminAllowed(actorId, value) {
   const ids = String(value || "").split(/[\s,]+/).filter(Boolean);
   return ids.length > 0 && ids.some((id) => /^[1-9][0-9]{0,18}$/.test(id) && id === String(actorId));
@@ -642,9 +661,71 @@ async function handleTelegram(request, env, ctx) {
     return json({ error: "invalid_update" }, 400);
   }
   const command = privateTelegramCommand(update, env.TELEGRAM_BOT_USERNAME || "");
+  const callback = privateTelegramCallback(update);
   // Group traffic and non-command private messages are ignored. Successful-payment
   // updates remain retryable until payment processing exists. Returning 503 for
   // ordinary commands wedges Telegram's webhook retry queue.
+  if (!command && callback) {
+    const data = callback.data.toLowerCase();
+    const productMatch = /^shop:product:([0-9a-f-]{36})$/.exec(data);
+    const categoryMatch = /^shop:category:([a-z0-9][a-z0-9_-]{0,45})$/.exec(data);
+    const selectionMatch = /^shop:language:(vi|en)$/.exec(data);
+    const callbackAction = productMatch ? "product" : categoryMatch ? "category" : selectionMatch ? "language" : data.slice("shop:".length);
+    const selection = selectionMatch?.[1] || "";
+    const procedure = selection ? "accept_telegram_language_preference" : "accept_telegram_callback";
+    const params = selection ? {
+      p_update_id: callback.updateId, p_chat_id: callback.chatId,
+      p_fallback_locale: callback.locale, p_selection: selection,
+    } : {
+      p_update_id: callback.updateId, p_chat_id: callback.chatId, p_locale: callback.locale,
+      p_action: callbackAction, p_product_id: productMatch?.[1] || null,
+      p_category_key: categoryMatch?.[1] || null,
+    };
+    try {
+      const result = await rpc(env, procedure, params);
+      const outcome = Array.isArray(result) ? result[0] : result;
+      if (!outcome || !["queued", "duplicate"].includes(outcome.status)) {
+        console.warn("telegram", { event: "callback", outcome: "rejected" });
+        return json({ error: "update_unavailable" }, 503);
+      }
+      try { await telegramApi(env, "answerCallbackQuery", { callback_query_id: callback.queryId }); } catch { /* delivery is durable; callback UI can expire */ }
+      if (outcome.status === "queued") ctx?.waitUntil?.(sendTelegramOutboxOne(env));
+      console.info("telegram", { event: "callback", outcome: outcome.status });
+      return json({ ok: true, status: outcome.status });
+    } catch {
+      console.warn("telegram", { event: "callback", outcome: "rpc_failed" });
+      return json({ error: "update_unavailable" }, 503);
+    }
+  }
+  const searchTextMessage = update.message;
+  if (!command && searchTextMessage?.chat?.type === "private"
+      && Number.isSafeInteger(searchTextMessage.chat.id) && searchTextMessage.chat.id > 0
+      && Number.isSafeInteger(searchTextMessage.from?.id) && searchTextMessage.from.id === searchTextMessage.chat.id
+      && typeof searchTextMessage.text === "string" && searchTextMessage.text.length <= 4096) {
+    const query = searchTextMessage.text.trim();
+    if (query.length > 0 && query.length <= 80 && !query.startsWith("/")) {
+      const language = typeof searchTextMessage.from.language_code === "string" ? searchTextMessage.from.language_code.toLowerCase() : "";
+      let locale = language.startsWith("vi") ? "vi" : "en";
+      try {
+        const resolved = await rpc(env, "resolve_telegram_locale", { p_chat_id: searchTextMessage.chat.id, p_fallback_locale: locale });
+        const localeResult = Array.isArray(resolved) ? resolved[0] : resolved;
+        if (["vi", "en"].includes(localeResult?.locale)) locale = localeResult.locale;
+      } catch { /* retain Telegram language fallback */ }
+      try {
+        const result = await rpc(env, "accept_telegram_search_text", {
+          p_update_id: update.update_id, p_chat_id: searchTextMessage.chat.id, p_locale: locale, p_query: query,
+        });
+        const outcome = Array.isArray(result) ? result[0] : result;
+        if (!["queued", "duplicate", "not_pending"].includes(outcome?.status)) return json({ error: "update_unavailable" }, 503);
+        if (outcome.status === "queued") ctx?.waitUntil?.(sendTelegramOutboxOne(env));
+        console.info("telegram", { event: "search_text", outcome: outcome.status });
+        return json({ ok: true, status: outcome.status });
+      } catch {
+        console.warn("telegram", { event: "search_text", outcome: "rpc_failed" });
+        return json({ error: "update_unavailable" }, 503);
+      }
+    }
+  }
   if (!command) {
     if (update.message?.chat?.type && update.message.chat.type !== "private") return json({ ok: true, ignored: true });
     if (update.message?.successful_payment || update.pre_checkout_query) {
@@ -709,7 +790,7 @@ async function handleTelegram(request, env, ctx) {
       : acceptedCommand === "myid" ? "accept_telegram_identity"
         : ["admin", "language", "menu"].includes(acceptedCommand) ? "accept_telegram_command"
       : acceptedCommand === "admin_product_add" ? "create_hybrid_product"
-        : acceptedCommand === "admin_product_state" ? "set_hybrid_product_state" : "accept_telegram_start";
+      : acceptedCommand === "admin_product_state" ? "set_hybrid_product_state" : "accept_telegram_start";
     const params = acceptedCommand === "language" && languagePreferencesEnabled ? {
       p_update_id: command.updateId,
       p_chat_id: command.chatId,
@@ -796,7 +877,9 @@ async function sendTelegramOutboxOne(env) {
     const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat_id: item.chat_id, text }),
+      body: JSON.stringify({ chat_id: item.chat_id, text,
+        ...(item.reply_markup && typeof item.reply_markup === "object" && !Array.isArray(item.reply_markup)
+          ? { reply_markup: item.reply_markup } : {}) }),
     });
     const result = response.ok ? await response.json() : null;
     sent = result?.ok === true;
@@ -901,7 +984,7 @@ async function ensureTelegramWebhook(env, now = Date.now()) {
       const registered = await telegramApi(env, "setWebhook", {
         url: target.href,
         secret_token: env.TELEGRAM_WEBHOOK_SECRET,
-        allowed_updates: ["message"],
+        allowed_updates: ["message", "callback_query"],
         max_connections: 10,
       });
       if (registered !== true) {
@@ -1074,4 +1157,4 @@ export default {
   },
 };
 
-export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr, supabaseApiHeaders, privateTelegramStart, privateTelegramCommand, telegramAdminAllowed, ensureTelegramWebhook, sendOwnerNotificationOne, verifyTelegramLoginPayload, createAdminSession, verifyAdminSession, ADMIN_SESSION_COOKIE };
+export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr, supabaseApiHeaders, privateTelegramStart, privateTelegramCommand, privateTelegramCallback, telegramAdminAllowed, ensureTelegramWebhook, sendOwnerNotificationOne, verifyTelegramLoginPayload, createAdminSession, verifyAdminSession, ADMIN_SESSION_COOKIE };

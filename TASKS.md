@@ -1,9 +1,21 @@
 
+## V10.7 Telegram visible menu checkpoint — 2026-12-12
+
+- [x] Add branded `/start` and `/menu` inline keyboards for products, categories, search, language, and direct support; catalog items open product detail buttons. Inline callback data is bounded/private-chat-only, callbacks are acknowledged, and outbound markup uses the existing durable outbox.
+- [x] Add category browsing against active shared Admin categories, product search from the requested ForceReply, product detail, and VI/EN preference selection with 180-day expiry. Search input is accepted only once after an explicit search action; duplicate Telegram update IDs cannot enqueue duplicate replies.
+- [x] PostgreSQL 16 isolated Worker E2E **1/1** covers migration, catalog/category/detail/search/language callbacks, permissions, RLS, outbox markup, replay protection and `/myid` redaction. Worker unit tests **46/46**, syntax checks and `git diff --check` pass. All test data is local/mock.
+- [ ] Apply migration `20261212000400_telegram_inline_store_menu.sql` to verified Supabase staging, inspect resulting functions/RLS/grants and preserve checkout-off state.
+- [x] Preflighted the logged-in dashboard as `LHBAppPremiumAI-Staging`; no migration was run. Neither Supabase CLI nor Supabase MCP is available in this session, so the local migration cannot be applied through the supported path yet. Keep the dependent Worker change off the remote branch until staging schema is applied.
+- [ ] Commit/push and verify Cloudflare source SHA, active version and traffic. Wrangler CLI reports its saved auth is expired; dashboard/GitHub integration must complete or the authorized owner must re-authenticate Wrangler.
+- [ ] Verify actual `/start`, category, search, product detail and language replies on `@LHBAppPremiumAI_Bot`. Unit/PostgreSQL fixtures are not live Telegram evidence. Existing checkout remains disabled.
+- [ ] Remaining Telegram journeys not included in this slice: customer cart/orders/account, warranty request/history, and richer owner controls. Direct support link works. Do not label the full V10.7 Telegram feature set complete.
+
 ## SePay Test Mode / Telegram 503 verification — 2026-12-12
 
 - [x] SePay Skill v1.0.4 loaded. No SePay MCP is connected and the `sepay` CLI is unavailable; no package/MCP was installed.
 - [x] Owner dashboard shows one active Test Mode API Access entry named `LHBAppPremiumAI Shop test mode`; only the masked value was observed. The setup checklist remains 7/8. Clicking **Thử kết nối API** returns to API Access and does not perform or display an authentication result.
 - [x] SePay docs specify `GET https://userapi-sandbox.sepay.vn/v2/bank-accounts` with `Authorization: Bearer …` as the connection test. Worker Settings currently has no SePay API token secret, so actual API authentication and transaction listing remain blocked pending a safe owner-controlled credential path. Do not create another key.
+- [x] No SePay MCP or CLI is available. The setup checklist’s **Thử kết nối API** link returns to API Access without a test result. Do not store an unused API key in the Worker; the source has no read-only SePay API adapter yet.
 - [x] Read-only public runtime probe: `/api/config` = HTTP 200, `MOCK`, checkout/payments false; unauthenticated `/webhooks/telegram` = HTTP 401; unauthenticated `/webhooks/sepay` = HTTP 503. This confirms the observed 503 is the deliberate SePay MOCK guard, not evidence of Telegram 503. No Telegram token or webhook secret was read.
 - [x] Local verification: Worker tests **45/45**, syntax check passes, PostgreSQL E2E **1/1**. These cover fixture HMAC validation/replay, dynamic local VietQR, payment verification, ledger and mock fulfillment idempotency only; no SePay API call or SePay Test Mode transaction was run.
 - [ ] Remaining: owner-controlled API token storage if an approved server-side read-only adapter is added; matching fresh Test Mode HMAC must be safely configured before a signed SePay delivery; actual SePay API auth/query, webhook delivery, and cloud ledger acceptance are still NOT VERIFIED. Continue to keep payment mode MOCK.

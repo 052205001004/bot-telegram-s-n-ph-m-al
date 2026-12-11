@@ -23,6 +23,7 @@ const telegramLanguageMigration = resolve(root, "supabase/migrations/20261211001
 const adminCoreMigration = resolve(root, "supabase/migrations/20261212000100_admin_dashboard_core.sql");
 const adminManualServicesMigration = resolve(root, "supabase/migrations/20261212000200_admin_manual_services.sql");
 const adminAuditMigration = resolve(root, "supabase/migrations/20261212000300_admin_product_audit_read.sql");
+const telegramInlineMenuMigration = resolve(root, "supabase/migrations/20261212000400_telegram_inline_store_menu.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
@@ -114,6 +115,12 @@ function rpc(name, params) {
       break;
     case "accept_telegram_product_query":
       sql = `select public.accept_telegram_product_query(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_action")},${sqlLiteral("p_query")})::text`;
+      break;
+    case "accept_telegram_callback":
+      sql = `select public.accept_telegram_callback(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_action")},nullif(${sqlLiteral("p_product_id")},'null')::uuid,nullif(${sqlLiteral("p_category_key")},'null'))::text`;
+      break;
+    case "accept_telegram_search_text":
+      sql = `select public.accept_telegram_search_text(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_query")})::text`;
       break;
     case "accept_telegram_catalog":
       sql = `select public.accept_telegram_catalog(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")})::text`;
@@ -483,6 +490,65 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["cp", telegramAdminHelpMigration, `${container}:/tmp/telegram-admin-help.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-admin-help.sql"]);
     assert.equal(psql(`select (pg_get_functiondef('public.accept_telegram_command(bigint,bigint,text,text)'::regprocedure) like '%Admin commands require the verified owner allowlist%')::text`), "true", "migration reapplies cleanly after rollback");
+
+    docker(["cp", telegramInlineMenuMigration, `${container}:/tmp/telegram-inline-store-menu.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-inline-store-menu.sql"]);
+    assert.equal(psql(`select case when
+      has_function_privilege('service_role','public.accept_telegram_callback(bigint,bigint,text,text,uuid,text)','execute')
+      and has_function_privilege('service_role','public.accept_telegram_search_text(bigint,bigint,text,text)','execute')
+      and not has_function_privilege('anon','public.accept_telegram_callback(bigint,bigint,text,text,uuid,text)','execute')
+      and not has_function_privilege('authenticated','public.accept_telegram_search_text(bigint,bigint,text,text)','execute')
+      and not has_table_privilege('service_role','public.telegram_pending_actions','select')
+      then 'ok' else 'bad' end`), "ok", "inline menus and pending search are limited to service RPCs");
+
+    const inlineProductId = psql("select id::text from public.web_store_products where sku='V10-MOCK-159K'");
+    const inlineUpdate = (updateId, data, chatId = 88001) => ({
+      update_id: updateId,
+      callback_query: { id: `callback-${updateId}`, from: { id: chatId, language_code: "vi" }, data,
+        message: { message_id: updateId, chat: { id: chatId, type: "private" } } },
+    });
+    const callbackRequest = (update) => new Request("https://shop.example.invalid/webhooks/telegram", {
+      method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": telegramSecret }, body: JSON.stringify(update),
+    });
+    const productsUpdate = inlineUpdate(77020, "shop:products");
+    assert.deepEqual(await (await worker.fetch(callbackRequest(productsUpdate), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.deepEqual(await (await worker.fetch(callbackRequest(productsUpdate), telegramEnv)).json(), { ok: true, status: "duplicate" });
+    assert.equal(psql("select count(*)::text from public.telegram_outbox where update_id=77020"), "1", "callback replay does not enqueue twice");
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77020"), new RegExp(inlineProductId));
+
+    assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77021, `shop:product:${inlineProductId}`)), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77021"), /V10 Test Product[\s\S]*180000 VND[\s\S]*Hết hàng/);
+    assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77022, "shop:search")), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select reply_markup->>'force_reply' from public.telegram_outbox where update_id=77022"), "true");
+    const searchText = { update_id: 77023, message: { chat: { id: 88001, type: "private" }, from: { id: 88001, language_code: "vi" }, text: "V10 Test" } };
+    const searchTextRequest = () => callbackRequest(searchText);
+    assert.deepEqual(await (await worker.fetch(searchTextRequest(), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.deepEqual(await (await worker.fetch(searchTextRequest(), telegramEnv)).json(), { ok: true, status: "not_pending" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77023"), /V10 Test Product/);
+
+    const languageCallbackResult = await (await worker.fetch(callbackRequest(inlineUpdate(77024, "shop:language:en")), telegramEnv)).json();
+    assert.deepEqual(languageCallbackResult, { ok: true, status: "queued" }, JSON.stringify(adapterErrors));
+    assert.equal(psql("select locale from public.telegram_user_preferences where chat_id=88001"), "en");
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77024"), /Language changed to English/);
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77024"), /shop:products/);
+
+    psql("update public.web_store_products set category_key='test-category' where sku='V10-MOCK-159K'; insert into public.web_store_categories(category_key,title_vi,title_en) values ('test-category','Danh mục thử nghiệm','Test category') on conflict(category_key) do nothing");
+    const fixtureCategory = psql("select category_key from public.web_store_products where sku='V10-MOCK-159K'");
+    assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77025, "shop:categories")), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77025"), new RegExp(`shop:category:${fixtureCategory}`));
+    const categoryCallback = inlineUpdate(77026, `shop:category:${fixtureCategory}`);
+    assert.deepEqual(await (await worker.fetch(callbackRequest(categoryCallback), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.deepEqual(await (await worker.fetch(callbackRequest(categoryCallback), telegramEnv)).json(), { ok: true, status: "duplicate" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77026"), /V10 Test Product/);
+    assert.equal(psql("select count(*)::text from public.telegram_outbox where update_id=77026"), "1", "category callback replay does not enqueue twice");
+
+    psql("update public.telegram_outbox set created_at=now()+interval '1 day' where status='queued' and update_id<77020; update public.telegram_outbox set created_at=now()-interval '1 day' where update_id=77020");
+    const markupClaim = JSON.parse(psql("select public.claim_telegram_outbox()::text"));
+    assert.ok(markupClaim.reply_markup, "Telegram sender claim contains inline keyboard markup");
+    psql(`select public.finish_telegram_outbox(${markupClaim.update_id},true)`);
+    assert.equal(psql(`select case when chat_id is null and locale is null and reply_markup is null and status='sent' then 'ok' else 'bad' end from public.telegram_outbox where update_id=${markupClaim.update_id}`), "ok", "terminal outbox rows discard recipient and keyboard payload");
+    psql("update public.telegram_outbox set created_at=now()-interval '1 minute' where status='queued' and update_id<77020");
+    psql("update public.telegram_outbox set status='review',chat_id=null,locale=null,reply_markup=null,updated_at=now() where status='queued' and update_id between 77020 and 77026");
 
     let telegramSends = 0;
     globalThis.fetch = async (input, options) => {
