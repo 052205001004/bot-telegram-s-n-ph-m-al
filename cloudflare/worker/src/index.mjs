@@ -997,7 +997,9 @@ function headersFor(request, env) {
     "referrer-policy": "no-referrer",
     "permissions-policy": "camera=(), microphone=(), geolocation=()",
     "content-security-policy": adminDocument
-      ? "default-src 'self'; img-src 'self' data: https://telegram.org https://t.me; style-src 'self'; script-src 'self' https://telegram.org; connect-src 'self'; frame-src https://oauth.telegram.org; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+      // The legacy Telegram Login Widget evaluates its own script. Keep this
+      // exception on the isolated Admin document only; storefront/API CSP stays strict.
+      ? "default-src 'self'; img-src 'self' data: https://telegram.org https://t.me; style-src 'self'; script-src 'self' https://telegram.org 'unsafe-eval'; connect-src 'self'; frame-src https://oauth.telegram.org; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
       : "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     "strict-transport-security": "max-age=31536000; includeSubDomains",
   });

@@ -996,5 +996,10 @@ test("Admin route uses the extensionless asset URL and permits Telegram Login Wi
   assert.equal(assetPath, "/admin");
   assert.equal(await result.text(), "admin");
   assert.match(result.headers.get("content-security-policy"), /https:\/\/telegram\.org/);
+  assert.match(result.headers.get("content-security-policy"), /script-src[^;]*'unsafe-eval'/);
   assert.match(result.headers.get("content-security-policy"), /frame-src https:\/\/oauth\.telegram\.org/);
+  const storefront = await worker.fetch(new Request("https://shop.example/"), {
+    ASSETS: { fetch: async () => new Response("storefront") },
+  });
+  assert.doesNotMatch(storefront.headers.get("content-security-policy"), /unsafe-eval/);
 });
