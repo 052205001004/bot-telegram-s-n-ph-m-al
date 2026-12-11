@@ -301,3 +301,12 @@ The orchestration register is committed as `70fa8d8544ebe23c808b0519829c447a4a76
 An independent read-only review found the two new migrations safe with no RLS or RPC grant defect. It flags active Worker version/traffic as P1: the matching asset and unauthenticated 401 probes do not prove that the cart callback handler is serving traffic. Documentation follow-up `8dcb4c0b2d5fc0cb68ca860dd221ce5a51de483e` is pushed and exact-SHA CI run `48885318395` passed.
 
 Latest documentation checkpoint `4861fa862972107f9f8c1cfba3ce15c8734aeb78` is also pushed and remote-matched; exact-SHA GitHub Actions run [48885597408](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48885597408) passed.
+
+## V11.0 Task 02 — Telegram runtime checkpoint (2026-12-12)
+
+- Staging migration `telegram_inline_store_menu` is present in migration history as version `20261211211202`, mapped to source migration `20261212000400_telegram_inline_store_menu.sql`; it was not reapplied.
+- Verification: Worker 48/48, `npm run check` passed, isolated PostgreSQL 16 integration 1/1. The fixture uses mock HMAC and fulfillment.
+- Current main SHA: `3945fa9e21070204eac5ebc88da40770bf563c36`; `origin/main` matches. Exact-SHA Actions run [48885924519](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48885924519) passed.
+- Staging receipt/outbox aggregate: 55 receipts, 55 sent, 0 pending/sending/review at query time. This is not live proof for a newly sent Telegram message.
+- Cloudflare active version/traffic allocation and live Telegram webhook/reply state remain unverified because the session has no Cloudflare control-plane/deploy access and cannot read the minimized Telegram browser window. No secret was read and no blind Telegram command was sent.
+- `TELEGRAM_RUNTIME_VERIFIED` remains BLOCKED; no root cause for reported live silence/503 is established. Webhook authentication, immediate `waitUntil` dispatch and minute Cron recovery are preserved.

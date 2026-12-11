@@ -60,3 +60,19 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 ## Safety and scope
 
 No production project, website branch, credential, token, payment, supplier purchase, refund, or checkout state was changed. The only staging writes were the two additive, locally tested migrations explicitly authorized for staging. No order, payment, or customer fixture was inserted in staging. Local tests from the prior feature checkpoint were not repeated.
+
+## Task 02 — Telegram runtime and Cloud deployment (2026-12-12)
+
+| Gate | Status | Evidence |
+|---|---|---|
+| Migration 20261212000400 | VERIFIED | Staging history lists `20261211211202 telegram_inline_store_menu`, corresponding to source file `20261212000400_telegram_inline_store_menu.sql`; no rerun. |
+| Worker tests / check / PostgreSQL integration | TESTED | 48/48, `npm run check` passed, PostgreSQL 16 integration 1/1 with local mock fixture. |
+| GitHub Actions | VERIFIED | Current SHA `3945fa9e21070204eac5ebc88da40770bf563c36`, run [48885924519](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48885924519), success. |
+| Telegram receipt/outbox | OBSERVED | Aggregate at query time: 55 receipts, 55 sent rows, no pending/sending/review. Historical aggregate only. |
+| Auth, dispatch and recovery source | REVIEWED | HMAC secret check retained; durable outbox; immediate dispatch via `ctx.waitUntil`; Cron reconciles webhook and stale outbox and retries. |
+| Cloudflare Ready / active deployment / traffic split / observed requests | BLOCKED | No Cloudflare deployment/control-plane connector or Wrangler credential available. Public endpoints cannot identify version allocation. |
+| getWebhookInfo and live endpoint errors | BLOCKED | No safe bot credential path available in this session. |
+| Actual `/start`, `/menu`, `/products`, `/search`, `/admin`, `/language` replies | BLOCKED | Telegram browser window inaccessible/minimized; no commands sent blindly. |
+| TELEGRAM_RUNTIME_VERIFIED | BLOCKED | Requires actual new bot-authored Telegram replies and deployment/traffic evidence. |
+
+No root cause is claimed for reported no-response, latency, or 503. Traffic allocation remains an unverified hypothesis. No code change was justified by the accessible evidence. `TASKS.md` has the detailed checkpoint. Task 03's acceptance criteria have not been supplied, so it remains queued rather than being inferred.
