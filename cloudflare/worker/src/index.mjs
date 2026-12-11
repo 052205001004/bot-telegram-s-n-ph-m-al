@@ -193,7 +193,9 @@ async function supabaseProducts(env) {
     if (/PGRST204|42703|column .* does not exist|could not find .*column.*schema cache/i.test(details)) {
       legacySchema = true;
       const legacyUrl = new URL(`${base}/rest/v1/web_store_products`);
-      legacyUrl.searchParams.set("select", "id,sku,title,description,price_vnd,stock_on_hand,stock_reserved,active,source_mode");
+      // The pre-hybrid staging grants intentionally omit description. Keep the
+      // compatibility read within the narrow service_role column grant.
+      legacyUrl.searchParams.set("select", "id,sku,title,price_vnd,stock_on_hand,stock_reserved,active,source_mode");
       legacyUrl.searchParams.set("active", "eq.true");
       legacyUrl.searchParams.set("source_mode", "eq.MOCK");
       legacyUrl.searchParams.set("order", "sku.asc");

@@ -177,7 +177,7 @@ test("product listing falls back safely when the staging database lacks hybrid c
     }
     return new Response(JSON.stringify([{
       id: "11111111-1111-4111-8111-111111111111", sku: "V10-MOCK-159K", title: "Fixture",
-      description: "Staging mock fixture", price_vnd: 180000, stock_on_hand: 1, stock_reserved: 0,
+      price_vnd: 180000, stock_on_hand: 1, stock_reserved: 0,
       active: true, source_mode: "MOCK",
     }]), { status: 200, headers: { "content-type": "application/json" } });
   };
@@ -187,7 +187,7 @@ test("product listing falls back safely when the staging database lacks hybrid c
     assert.equal(requests.length, 2, "only a missing-column response triggers the legacy read");
     assert.match(requests[0].searchParams.get("select"), /title_en/);
     assert.deepEqual(requests[1].searchParams.get("select").split(","), [
-      "id", "sku", "title", "description", "price_vnd", "stock_on_hand", "stock_reserved", "active", "source_mode",
+      "id", "sku", "title", "price_vnd", "stock_on_hand", "stock_reserved", "active", "source_mode",
     ]);
     assert.equal(requests[1].searchParams.get("active"), "eq.true");
     assert.equal(requests[1].searchParams.get("source_mode"), "eq.MOCK");
@@ -197,6 +197,7 @@ test("product listing falls back safely when the staging database lacks hybrid c
     assert.deepEqual(body.products[0].channels, { website: true, telegram: false });
     assert.equal(body.products[0].stock_count, 1);
     assert.equal(body.products[0].customer_fields.length, 0);
+    assert.deepEqual(body.products[0].description, { vi: "", en: "" }, "fallback does not read a column outside the staging grant");
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -211,7 +212,7 @@ test("product listing falls back safely when staging has only the base MOCK sche
     }), { status: 400, headers: { "content-type": "application/json" } });
     return new Response(JSON.stringify([{
       id: "22222222-2222-4222-8222-222222222222", sku: "V10-MOCK-159K", title: "Fixture MOCK",
-      description: "Staging fixture", price_vnd: 180000, stock_on_hand: 1, stock_reserved: 0,
+      price_vnd: 180000, stock_on_hand: 1, stock_reserved: 0,
       active: true, source_mode: "MOCK",
     }]), { status: 200, headers: { "content-type": "application/json" } });
   };
@@ -219,14 +220,14 @@ test("product listing falls back safely when staging has only the base MOCK sche
     const response = await worker.fetch(new Request("https://shop.example/api/products"), sandboxEnv());
     assert.equal(response.status, 200);
     assert.equal(requested.length, 2);
-    assert.equal(requested[1].searchParams.get("select"), "id,sku,title,description,price_vnd,stock_on_hand,stock_reserved,active,source_mode");
+    assert.equal(requested[1].searchParams.get("select"), "id,sku,title,price_vnd,stock_on_hand,stock_reserved,active,source_mode");
     assert.equal(requested[1].searchParams.has("show_website"), false);
     assert.deepEqual((await response.json()).products[0], {
       id: "22222222-2222-4222-8222-222222222222", sku: "V10-MOCK-159K", name: "Fixture MOCK",
       name_vi: "Fixture MOCK", name_en: "Fixture MOCK", source_type: "UNCLASSIFIED",
       title: { vi: "Fixture MOCK", en: "Fixture MOCK" },
-      description: { vi: "Staging fixture", en: "" },
-      description_vi: "Staging fixture", description_en: "", price_vnd: 180000,
+      description: { vi: "", en: "" },
+      description_vi: "", description_en: "", price_vnd: 180000,
       stock_count: 1, category_key: null, image_url: null, processing_window: "", duration_label: "",
       warranty_policy: "", quantity_limit: 1, customer_fields: [],
       channels: { website: true, telegram: false }, sort_order: 0, featured: false,
