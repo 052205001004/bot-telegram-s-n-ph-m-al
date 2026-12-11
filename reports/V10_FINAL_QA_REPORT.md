@@ -32,7 +32,7 @@ Focused SePay fixtures: **13/13 passed**. Full `unittest discover -q`: **419/419
 | HITMEOW_CONTRACT_VERIFIED | PARTIAL | Public CanBoSo Buyer API schema is documented in prior V9.6/V9.7 evidence; the exposed key is not used and HitMeow wallet identity remains unverified. |
 | LIVE_SUPPLIER_READ_VERIFIED | BLOCKED | Current API key was exposed in chat. It must be revoked and replaced; no authenticated calls were made. |
 | LIVE_TELEGRAM_VERIFIED | BLOCKED | No bot token was configured or used. |
-| ADMIN_DASHBOARD_VERIFIED | PARTIAL | Local HTTP tests cover auth, VI/EN pages, and logo route; no public cloud dashboard exists. |
+| ADMIN_DASHBOARD_VERIFIED | PARTIAL (LOCAL MOCK FIXTURE ONLY) | Authenticated loopback-only read route reconciles injected mock order/payment ledger/review/fulfillment snapshots; tests verify auth, MOCK-only access, redaction, payment and missing-fulfillment gaps, no POST mutation, and empty default. No cloud storefront adapter or public dashboard exists. |
 | PAYMENT_SANDBOX_VERIFIED | PARTIAL | Source mock/test coverage exists; no Telegram test bot/token was configured this run. |
 | DATABASE_MIGRATION_VERIFIED | PARTIAL | Existing SQLite migration suite remains the local source of truth; no Supabase project/schema was created. |
 | FREE_CLOUD_STAGING_DEPLOYED | BLOCKED | An empty Cloudflare Pages project `lhbapp-premium-preview` exists, but no assets were uploaded and no public URL is live. Upload was stopped at the Chrome local-file permission boundary; no terms or extension permissions were accepted. |

@@ -11,6 +11,13 @@ Source base `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` matched `origin/main`; ba
 
 # Bàn giao phiên LHBAppPremiumAI Shop (source BWD Auto Shop)
 
+## Local storefront MOCK reconciliation (2026-12-11)
+
+- Added authenticated `/storefront-reconciliation` in the existing loopback-only Admin server. It is visible only in `MOCK` mode and accepts an optional local reader callback; without one it explicitly reports that no storefront source is configured. It does not read the separate BWD SQLite database as if it were the Cloudflare/Supabase storefront.
+- The page shows only orders needing review or ledger mismatch, compares expected order payment to payment ledger and expected fulfillment state, and displays mock supplier cost. IDs are shortened; customer, delivery, webhook, bank and review-detail payloads are never rendered. GET only; no payment approval, ledger mutation, cloud connection, checkout or deployment.
+- Fixture tests cover authentication, MOCK-only gating, redaction, payment-ledger mismatch and the empty default. This is local fixture evidence only; an owner-approved secure storefront reader and cloud payment review remain pending.
+- Verification: `.venv\Scripts\python.exe -m unittest test_admin_web -v` passed **41/41**; `py_compile` and `git diff --check` pass. No cloud or live checks were run.
+
 ## GitHub Actions Worker/PostgreSQL checks (2026-12-11)
 
 - `.github/workflows/tests.yml` retains the Python job and adds a Node 22 Worker job: clean `npm ci`, Worker tests, syntax checks, and the PostgreSQL 16 E2E plus backup/restore harness. Triggers remain push and pull request; workflow permission remains `contents: read`; no secrets, deployment, or writable token access are configured.

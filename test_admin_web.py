@@ -18,12 +18,13 @@ from shop import Shop
 
 
 @contextmanager
-def running_admin(shop, mode="MOCK", *, balance_fetcher=None):
+def running_admin(shop, mode="MOCK", *, balance_fetcher=None, storefront_reconciliation_reader=None):
     password = "test-dashboard-password"
     auth = {"Authorization": "Basic " + base64.b64encode(
         f"admin:{password}".encode()).decode()}
     with ThreadingHTTPServer(("127.0.0.1", 0), handler_for(
-            shop, password, mode=mode, balance_fetcher=balance_fetcher)) as server:
+            shop, password, mode=mode, balance_fetcher=balance_fetcher,
+            storefront_reconciliation_reader=storefront_reconciliation_reader)) as server:
         worker = Thread(target=server.serve_forever)
         worker.start()
         connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
@@ -55,6 +56,60 @@ def running_admin(shop, mode="MOCK", *, balance_fetcher=None):
 
 
 class AdminTests(unittest.TestCase):
+    def test_storefront_reconciliation_is_authenticated_mock_only_read_only_and_redacted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "storefront-reconciliation.sqlite")
+            shop.seed()
+            fixture = {
+                "orders": [
+                    {"id": "fixture-order-12345678", "state": "paid", "amount_vnd": 180000,
+                     "customer_email": "private@example.test", "delivery_payload": "PRIVATE-PAYLOAD"},
+                    {"id": "fixture-order-abcd9876", "state": "fulfilled", "amount_vnd": 180000,
+                     "customer_email": "other@example.test"},
+                    {"id": "fixture-order-missing", "state": "fulfilled", "amount_vnd": 180000},
+                ],
+                "ledger": [
+                    {"order_id": "fixture-order-12345678", "entry_type": "customer_payment",
+                     "amount_vnd": 100000, "bank_account": "PRIVATE-BANK"},
+                    {"order_id": "fixture-order-abcd9876", "entry_type": "customer_payment", "amount_vnd": 180000},
+                    {"order_id": "fixture-order-abcd9876", "entry_type": "mock_supplier_cost", "amount_vnd": 159000},
+                    {"order_id": "fixture-order-missing", "entry_type": "customer_payment", "amount_vnd": 180000},
+                ],
+                "jobs": [{"order_id": "fixture-order-abcd9876", "state": "delivered", "mode": "MOCK",
+                          "delivery_payload": "PRIVATE-DELIVERY"},
+                         {"order_id": "fixture-order-12345678", "state": "pending", "mode": "MOCK"}],
+                "reviews": [{"order_id": "fixture-order-abcd9876", "details": "PRIVATE-REVIEW-DETAILS"}],
+            }
+            original = repr(fixture)
+            with running_admin(shop, storefront_reconciliation_reader=lambda: fixture) as request:
+                self.assertEqual(request("GET", "/storefront-reconciliation", authenticated=False)[0], 401)
+                status, page = request("GET", "/storefront-reconciliation")
+                self.assertEqual(status, 200)
+                self.assertIn("…12345678", page)
+                self.assertIn("Cần kiểm tra payment ledger", page)
+                self.assertIn("…abcd9876", page)
+                self.assertIn("159000", page)
+                self.assertIn("…-missing", page)
+                self.assertIn("Cần kiểm tra fulfillment MOCK", page)
+                for secret in ("private@example.test", "PRIVATE-PAYLOAD", "PRIVATE-BANK",
+                               "PRIVATE-DELIVERY", "PRIVATE-REVIEW-DETAILS"):
+                    self.assertNotIn(secret, page)
+                self.assertEqual(request("POST", "/storefront-reconciliation")[0], 404)
+            self.assertEqual(repr(fixture), original)
+            with running_admin(shop, mode="LIVE_PURCHASE",
+                               storefront_reconciliation_reader=lambda: fixture) as request:
+                self.assertEqual(request("GET", "/storefront-reconciliation")[0], 403)
+
+    def test_storefront_reconciliation_without_local_mock_adapter_shows_no_source_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "storefront-no-adapter.sqlite")
+            shop.seed()
+            with running_admin(shop) as request:
+                status, page = request("GET", "/storefront-reconciliation")
+            self.assertEqual(status, 200)
+            self.assertIn("Nguồn storefront MOCK cục bộ chưa được cấu hình", page)
+            self.assertNotIn("web_store_orders", page)
+
     def test_brand_logo_is_served_only_after_dashboard_authentication(self):
         with tempfile.TemporaryDirectory() as folder:
             shop = Shop(Path(folder) / "brand-logo.sqlite")

@@ -1,6 +1,7 @@
 """Loopback-only administration for the local BWD database."""
 import base64
 import hmac
+import ipaddress
 import io
 import json
 import os
@@ -1162,6 +1163,19 @@ ADMIN_EN = {
     "Đại lý": "Resellers", "API đại lý": "Reseller API", "Khách hàng": "Customers",
     "Kho mã": "License inventory", "Kho mã nội bộ": "Internal inventory",
     "Đơn hàng": "Orders", "Thanh toán": "Payments", "Cài đặt": "Settings",
+    "Đối soát storefront MOCK": "MOCK storefront reconciliation",
+    "Storefront MOCK": "MOCK storefront", "Phải thu": "Amount due",
+    "Payment ledger (VND / số dòng)": "Payment ledger (VND / entries)",
+    "Giá vốn MOCK (VND)": "MOCK supplier cost (VND)",
+    "Fulfillment MOCK": "MOCK fulfillment", "Đối soát": "Reconciliation",
+    "Đối soát khớp": "Ledger matches", "Cần kiểm tra payment ledger": "Review payment ledger",
+    "Đang cần review": "Needs review", "Không có đơn cần review.": "No orders need review.",
+    "Nguồn storefront MOCK cục bộ chưa được cấu hình. Không có dữ liệu được đọc.":
+        "Local MOCK storefront source is not configured. No data was read.",
+    "Không thể đọc snapshot MOCK. Chi tiết nguồn dữ liệu không được hiển thị.":
+        "Could not read the MOCK snapshot. Source details are hidden.",
+    "Chỉ đọc fixture/snapshot MOCK; không duyệt thanh toán hoặc sửa ledger.":
+        "Read-only MOCK fixture/snapshot; payment approval and ledger changes are disabled.",
     "Từ ngày": "From", "Đến ngày": "To", "Mã khách": "Customer ID",
     "Tìm đơn/sản phẩm": "Search order/product", "Trạng thái": "Status",
     "Tất cả": "All", "Lọc": "Filter", "Xóa lọc": "Clear filters",
@@ -1968,6 +1982,7 @@ def admin_page(title, contents):
                                    ("/orders", "Đơn hàng", "Đơn hàng"),
                                    ("/payments", "Thanh toán", "Thanh toán"),
                                    ("/wallet", "Ví nội bộ", "Ví nội bộ"),
+                                   ("/storefront-reconciliation", "Đối soát storefront MOCK", "Storefront MOCK"),
                                    ("/refunds", "Hoàn tiền", "Hoàn tiền"),
                                    ("/settings", "Cài đặt", "Cài đặt"))
     )
@@ -1998,6 +2013,88 @@ button{{padding:8px;background:#a9cdff;color:#101522;border:0;border-radius:6px}
 </style><div class="layout"><nav aria-label="Quản trị">{navigation}
 <a href="/language?lang=en">English</a><a href="/language?lang=vi">Tiếng Việt</a></nav>
 <main><header class="brand-header"><img src="/brand/logo.png" alt="{BRAND_NAME} logo"><h1>{BRAND_NAME} · {title}</h1></header>{contents}</main></div></html>"""
+
+
+def storefront_reconciliation_page(reader):
+    """Render a safe, read-only view from an explicitly supplied MOCK adapter."""
+    if reader is None:
+        return admin_page("Đối soát storefront MOCK",
+                          "<p>Nguồn storefront MOCK cục bộ chưa được cấu hình. Không có dữ liệu được đọc.</p>")
+    try:
+        snapshot = reader()
+        if not isinstance(snapshot, dict):
+            raise ValueError("invalid snapshot")
+        orders = snapshot.get("orders", [])
+        ledger = snapshot.get("ledger", [])
+        jobs = snapshot.get("jobs", [])
+        reviews = snapshot.get("reviews", [])
+        if any(not isinstance(rows, (list, tuple)) for rows in (orders, ledger, jobs, reviews)):
+            raise ValueError("invalid snapshot")
+        if max(map(len, (orders, ledger, jobs, reviews))) > 500:
+            raise ValueError("snapshot too large")
+    except Exception:
+        return admin_page("Đối soát storefront MOCK",
+                          "<p>Không thể đọc snapshot MOCK. Chi tiết nguồn dữ liệu không được hiển thị.</p>")
+
+    states = {"pending_payment", "paid", "fulfilling", "fulfilled", "expired", "review"}
+    ledger_types = {"customer_payment", "mock_supplier_cost", "refund", "compensation"}
+    job_states = {"pending", "processing", "delivered", "review"}
+    by_order = {}
+    for entry in ledger:
+        if not isinstance(entry, dict) or entry.get("entry_type") not in ledger_types:
+            continue
+        order_id, amount = entry.get("order_id"), entry.get("amount_vnd")
+        if not isinstance(order_id, str) or isinstance(amount, bool) or not isinstance(amount, int) or amount < 0:
+            continue
+        totals = by_order.setdefault(order_id, {"customer_payment": [0, 0], "mock_supplier_cost": [0, 0]})
+        if entry["entry_type"] in totals:
+            totals[entry["entry_type"]][0] += amount
+            totals[entry["entry_type"]][1] += 1
+    jobs_by_order = {}
+    for job in jobs:
+        if (isinstance(job, dict) and isinstance(job.get("order_id"), str)
+                and job.get("mode") == "MOCK" and job.get("state") in job_states):
+            jobs_by_order[job["order_id"]] = job["state"]
+    review_ids = {event.get("order_id") for event in reviews
+                  if isinstance(event, dict) and isinstance(event.get("order_id"), str)}
+
+    rows = []
+    for order in orders:
+        if not isinstance(order, dict):
+            continue
+        order_id, state, amount = order.get("id"), order.get("state"), order.get("amount_vnd")
+        if (not isinstance(order_id, str) or not order_id or len(order_id) > 128 or state not in states
+                or isinstance(amount, bool) or not isinstance(amount, int) or amount < 0):
+            continue
+        totals = by_order.get(order_id, {})
+        paid_amount, paid_count = totals.get("customer_payment", [0, 0])
+        cost_amount, _ = totals.get("mock_supplier_cost", [0, 0])
+        expects_payment = state in {"paid", "fulfilling", "fulfilled", "review"}
+        payment_ok = ((paid_count == 1 and paid_amount == amount) if expects_payment
+                      else (paid_count == 0 and paid_amount == 0))
+        job_state = jobs_by_order.get(order_id, "none")
+        expects_job = state in {"paid", "fulfilling", "fulfilled"}
+        fulfillment_ok = (not expects_job or job_state != "none") and (state != "fulfilled" or job_state == "delivered")
+        if (state != "review" and payment_ok and fulfillment_ok
+                and job_state != "review" and order_id not in review_ids):
+            continue
+        safe_status = "Đối soát khớp" if payment_ok else "Cần kiểm tra payment ledger"
+        if job_state == "review" or order_id in review_ids or state == "review":
+            safe_status = "Đang cần review"
+        elif not fulfillment_ok:
+            safe_status = "Cần kiểm tra fulfillment MOCK"
+        rows.append(
+            f"<tr><td>…{escape(order_id[-8:])}</td><td>{escape(state)}</td>"
+            f"<td>{amount}</td><td>{paid_amount} ({paid_count})</td><td>{cost_amount}</td>"
+            f"<td>{escape(job_state)}</td><td>{safe_status}</td></tr>"
+        )
+    table = ("<table><thead><tr><th>Đơn (8 ký tự cuối)</th><th>Trạng thái đơn</th>"
+             "<th>Phải thu</th><th>Payment ledger (VND / số dòng)</th><th>Giá vốn MOCK (VND)</th>"
+             "<th>Fulfillment MOCK</th><th>Đối soát</th></tr></thead><tbody>" +
+             ("".join(rows) if rows else "<tr><td colspan='7'>Không có đơn cần review.</td></tr>") +
+             "</tbody></table>")
+    return admin_page("Đối soát storefront MOCK",
+                      "<p>Chỉ đọc fixture/snapshot MOCK; không duyệt thanh toán hoặc sửa ledger.</p>" + table)
 
 
 def internal_inventory_page(shop, csrf):
@@ -2215,7 +2312,7 @@ def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="
 
 
 def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_customer=None,
-                balance_fetcher=None):
+                balance_fetcher=None, storefront_reconciliation_reader=None):
     if not password:
         raise ValueError("Cần cấu hình ADMIN_PASSWORD.")
     care = CustomerCare(shop)
@@ -2342,6 +2439,15 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                         self.respond(403)
                         return
                     self.respond(200, internal_inventory_page(shop, csrf))
+                elif parsed.path == "/storefront-reconciliation":
+                    try:
+                        loopback = ipaddress.ip_address(self.client_address[0]).is_loopback
+                    except (ValueError, IndexError):
+                        loopback = False
+                    if mode != "MOCK" or not loopback:
+                        self.respond(403)
+                        return
+                    self.respond(200, storefront_reconciliation_page(storefront_reconciliation_reader))
                 elif parsed.path == "/settings":
                     self.respond(200, settings_section(mode, shop=shop, csrf=csrf,
                                                        support=support_contact))
