@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
-import worker from "../src/index.mjs";
+import worker, { __test } from "../src/index.mjs";
 
 const image = process.env.POSTGRES_TEST_IMAGE || "postgres:16-alpine";
 const container = `lhb-worker-pg-${process.pid}-${Date.now().toString(36)}`;
@@ -12,6 +12,7 @@ const root = resolve(process.cwd(), "../..");
 const migration = resolve(root, "supabase/migrations/20261211000100_web_store_mock_sandbox.sql");
 const grantsMigration = resolve(root, "supabase/migrations/20261211000200_limit_staging_service_role.sql");
 const telegramMigration = resolve(root, "supabase/migrations/20261211000300_telegram_webhook_mock.sql");
+const hybridMigration = resolve(root, "supabase/migrations/20261211000400_hybrid_catalog_mock.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
 const adapterErrors = [];
@@ -88,6 +89,12 @@ function rpc(name, params) {
     case "accept_telegram_start":
       sql = `select public.accept_telegram_start(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")})::text`;
       break;
+    case "accept_telegram_catalog":
+      sql = `select public.accept_telegram_catalog(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")})::text`;
+      break;
+    case "create_hybrid_product":
+      sql = `select public.create_hybrid_product(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_product")}::jsonb)::text`;
+      break;
     case "claim_telegram_outbox":
       sql = "select coalesce(public.claim_telegram_outbox(),'null'::jsonb)::text";
       break;
@@ -96,6 +103,12 @@ function rpc(name, params) {
       break;
     case "review_stale_telegram_outbox":
       sql = "select public.review_stale_telegram_outbox()::text";
+      break;
+    case "claim_web_store_owner_notification":
+      sql = `select coalesce(public.claim_web_store_owner_notification(${sqlLiteral("p_owner_chat_id")}::bigint),'null'::jsonb)::text`;
+      break;
+    case "finish_web_store_owner_notification":
+      sql = `select public.finish_web_store_owner_notification(${sqlLiteral("p_id")}::uuid,${sqlLiteral("p_sent")}::boolean)::text`;
       break;
     default:
       throw new Error(`Unimplemented local RPC: ${name}`);
@@ -120,7 +133,7 @@ function dbFetch(input, options = {}) {
       return Promise.resolve(new Response(`[${row}]`, { status: 200, headers: { "content-type": "application/json" } }));
     }
     if (url.pathname === "/rest/v1/web_store_products" && (options.method || "GET") === "GET") {
-      const rows = psql("select coalesce(json_agg(row_to_json(p)),'[]'::json)::text from (select id,sku,title,price_vnd,stock_on_hand,stock_reserved,active,source_mode from public.web_store_products where active and source_mode='MOCK' order by sku) p");
+      const rows = psql("select coalesce(json_agg(row_to_json(p)),'[]'::json)::text from (select id,sku,title,title_en,description,description_en,price_vnd,stock_on_hand,stock_reserved,active,source_mode,source_type,category_key,image_url,processing_window,duration_label,warranty_policy,quantity_limit,customer_fields,show_website,show_telegram,sort_order,featured from public.web_store_products where active and source_mode='MOCK' and show_website order by featured desc,sort_order,sku) p");
       return Promise.resolve(new Response(rows, { status: 200, headers: { "content-type": "application/json" } }));
     }
     const match = /^\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url.pathname);
@@ -199,6 +212,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/grants.sql"]);
     docker(["cp", telegramMigration, `${container}:/tmp/telegram.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram.sql"]);
+    docker(["cp", hybridMigration, `${container}:/tmp/hybrid.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/hybrid.sql"]);
     assert.equal(psql(`select case when
       has_column_privilege('service_role','public.web_store_products','sku','select')
       and has_column_privilege('service_role','public.web_store_products','price_vnd','select')
@@ -225,7 +240,10 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(psql(`select case when
       has_function_privilege('service_role','public.accept_telegram_start(bigint,bigint,text)','execute')
       and has_function_privilege('service_role','public.claim_telegram_outbox()','execute')
+      and has_function_privilege('service_role','public.create_hybrid_product(bigint,bigint,bigint,jsonb)','execute')
+      and has_function_privilege('service_role','public.accept_telegram_catalog(bigint,bigint,text)','execute')
       and not has_function_privilege('anon','public.accept_telegram_start(bigint,bigint,text)','execute')
+      and not has_function_privilege('anon','public.create_hybrid_product(bigint,bigint,bigint,jsonb)','execute')
       and not has_function_privilege('authenticated','public.claim_telegram_outbox()','execute')
       and not has_table_privilege('service_role','public.telegram_outbox','select')
       then 'ok' else 'bad' end`), "ok", "Telegram data is only reachable through service_role RPCs, without direct table access");
@@ -376,6 +394,124 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       review_events: 0,
     });
     assert.equal(psql("select count(*)::text from public.web_store_financial_ledger where idempotency_key like 'mock-cost:%'"), "1");
+
+    const productBase = {
+      title_vi: "Dịch vụ hỗ trợ thử nghiệm", title_en: "Mock support service",
+      description_vi: "Chỉ cung cấp thông tin tối thiểu.", description_en: "Minimum necessary information only.",
+      price_vnd: 25000, cost_vnd: 0, stock_on_hand: 20, quantity_limit: 1,
+      category_key: "support", image_url: null, processing_window: "Trong 1 ngày",
+      duration_label: "", warranty_policy: "Liên hệ owner", customer_fields: ["email", "order_note"],
+      show_website: true, show_telegram: true, sort_order: 2, featured: true,
+    };
+    const manualProduct = { ...productBase, source_type: "MANUAL_SERVICE", sku: "MOCK-SERVICE-1" };
+    const createdManual = rpc("create_hybrid_product", {
+      p_update_id: 77100, p_chat_id: 88001, p_actor_telegram_id: 88001, p_product: manualProduct,
+    });
+    assert.equal(createdManual.status, "created");
+    assert.equal(rpc("create_hybrid_product", {
+      p_update_id: 77100, p_chat_id: 88001, p_actor_telegram_id: 88001, p_product: manualProduct,
+    }).status, "duplicate", "replayed admin update does not create a second product");
+    const manualProductId = createdManual.product_id;
+    assert.equal(psql(`select source_type || ':' || active::text from public.web_store_products where id='${manualProductId}'::uuid`), "MANUAL_SERVICE:true");
+    const sharedCatalog = await worker.fetch(new Request("https://shop.example.invalid/api/products"), env);
+    const sharedRows = (await sharedCatalog.json()).products;
+    assert.ok(sharedRows.some((row) => row.id === manualProductId && row.source_type === "MANUAL_SERVICE"
+      && row.title.vi === "Dịch vụ hỗ trợ thử nghiệm" && row.title.en === "Mock support service"
+      && row.channels.website && row.channels.telegram));
+    assert.equal(sharedRows.some((row) => row.customer_fields.includes("password")), false);
+    assert.equal(rpc("accept_telegram_catalog", { p_update_id: 77101, p_chat_id: 88001, p_locale: "vi" }).status, "queued");
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77101"), /Dịch vụ hỗ trợ thử nghiệm/);
+
+    const supplierProduct = { ...productBase, source_type: "SUPPLIER_API", sku: "MOCK-SUPPLIER-MAP-1",
+      source_product_key: "supplier-fixture-1", active: true };
+    const createdSupplier = rpc("create_hybrid_product", {
+      p_update_id: 77102, p_chat_id: 88001, p_actor_telegram_id: 88001, p_product: supplierProduct,
+    });
+    assert.equal(createdSupplier.status, "created");
+    assert.equal(psql(`select active::text from public.web_store_products where id='${createdSupplier.product_id}'::uuid`), "false",
+      "supplier mappings stay hidden until the supplier catalog is verified");
+
+    const localProduct = { ...productBase, source_type: "LOCAL_INVENTORY", sku: "MOCK-LOCAL-1",
+      stock_on_hand: 1, cost_vnd: 1200, price_vnd: 12000, quantity_limit: 2, featured: false };
+    const createdLocal = rpc("create_hybrid_product", {
+      p_update_id: 77103, p_chat_id: 88001, p_actor_telegram_id: 88001, p_product: localProduct,
+    });
+    assert.equal(createdLocal.status, "created");
+    assert.equal(psql(`select stock_on_hand::text || ':' || (select count(*)::text from public.web_store_mock_inventory where product_id='${createdLocal.product_id}'::uuid and state='available') from public.web_store_products where id='${createdLocal.product_id}'::uuid`), "1:1");
+    const localAccess = "d".repeat(64);
+    const localCheckout = await worker.fetch(new Request("https://shop.example.invalid/api/orders", {
+      method: "POST", headers: { "content-type": "application/json", "idempotency-key": "hybrid-local-order-01" },
+      body: JSON.stringify({ locale: "vi", lines: [{ product_id: createdLocal.product_id, quantity: 1 }],
+        access_token: localAccess, terms_version: env.STORE_TERMS_VERSION, terms_accepted: true }),
+    }), env);
+    const localOrder = await localCheckout.json();
+    assert.equal(localCheckout.status, 201, JSON.stringify({ localOrder, adapterErrors }));
+    assert.equal(rpc("process_web_store_fulfillment", {}).status, "idle", "unpaid local stock is never allocated");
+
+    const localEvent = {
+      id: 910000005, gateway: "OCB", transactionDate: vietnamTime(new Date(Date.now() + 1000)),
+      accountNumber: ocAccount, subAccount: virtualAccount, code: localOrder.payment.reference,
+      transferType: "in", transferAmount: 12000, referenceCode: "FAKE-LOCAL-INVENTORY",
+    };
+    const localRaw = new TextEncoder().encode(JSON.stringify(localEvent));
+    const localTimestamp = String(Math.floor(Date.now() / 1000));
+    const localHeaders = { "x-sepay-timestamp": localTimestamp,
+      "x-sepay-signature": await hmac(localTimestamp, localRaw), "content-type": "application/json" };
+    const localPayment = await worker.fetch(new Request("https://shop.example.invalid/webhooks/sepay", {
+      method: "POST", headers: localHeaders, body: localRaw.slice(),
+    }), env);
+    assert.equal(localPayment.status, 200, "local inventory needs a verified fake payment before allocation");
+    assert.deepEqual(rpc("process_web_store_fulfillment", {}), {
+      status: "delivered", order_id: localOrder.id, mock_item_count: 1, cost_vnd: 1200,
+    });
+    assert.equal(psql(`select state from public.web_store_orders where id='${localOrder.id}'::uuid`), "fulfilled");
+    assert.match(psql(`select delivery_payload from public.web_store_fulfillment_jobs where order_id='${localOrder.id}'::uuid`), /MOCK:LOCAL:/);
+    assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${localOrder.id}'::uuid and entry_type='mock_supplier_cost' and amount_vnd=1200`), "1");
+
+    const manualAccess = "e".repeat(64);
+    const manualCheckout = await worker.fetch(new Request("https://shop.example.invalid/api/orders", {
+      method: "POST", headers: { "content-type": "application/json", "idempotency-key": "hybrid-manual-order-01" },
+      body: JSON.stringify({ locale: "vi", lines: [{ product_id: manualProductId, quantity: 1 }],
+        access_token: manualAccess, terms_version: env.STORE_TERMS_VERSION, terms_accepted: true }),
+    }), env);
+    const manualOrder = await manualCheckout.json();
+    assert.equal(manualCheckout.status, 201, JSON.stringify({ manualOrder, adapterErrors }));
+    const manualEvent = {
+      id: 910000004, gateway: "OCB", transactionDate: vietnamTime(new Date(Date.now() + 1000)),
+      accountNumber: ocAccount, subAccount: virtualAccount, code: manualOrder.payment.reference,
+      transferType: "in", transferAmount: 25000, referenceCode: "FAKE-MANUAL-MOCK",
+    };
+    const manualRaw = new TextEncoder().encode(JSON.stringify(manualEvent));
+    const manualTimestamp = String(Math.floor(Date.now() / 1000));
+    const manualHeaders = { "x-sepay-timestamp": manualTimestamp,
+      "x-sepay-signature": await hmac(manualTimestamp, manualRaw), "content-type": "application/json" };
+    const manualPayment = await worker.fetch(new Request("https://shop.example.invalid/webhooks/sepay", {
+      method: "POST", headers: manualHeaders, body: manualRaw.slice(),
+    }), env);
+    assert.equal(manualPayment.status, 200, "owner work is only queued after verified fake payment");
+    assert.deepEqual(rpc("process_web_store_fulfillment", {}), { status: "manual_queued", order_id: manualOrder.id });
+    assert.equal(psql(`select state from public.web_store_manual_service_jobs where order_id='${manualOrder.id}'::uuid`), "waiting_owner");
+    assert.equal(psql(`select state from public.web_store_fulfillment_jobs where order_id='${manualOrder.id}'::uuid`), "waiting_owner");
+    assert.equal(psql(`select count(*)::text from public.web_store_owner_notifications where order_id='${manualOrder.id}'::uuid and kind='manual_service_paid'`), "1");
+    assert.equal(psql(`select stock_on_hand::text || ':' || stock_reserved::text from public.web_store_products where id='${manualProductId}'::uuid`), "19:0");
+
+    const ownerSends = [];
+    globalThis.fetch = async (input, options = {}) => {
+      if (String(input).includes("api.telegram.org")) {
+        ownerSends.push(JSON.parse(options.body));
+        return new Response(JSON.stringify({ ok: true, result: { message_id: ownerSends.length } }), { status: 200 });
+      }
+      return dbFetch(input, options);
+    };
+    await __test.sendOwnerNotificationOne({ ...telegramEnv, TELEGRAM_OWNER_CHAT_ID: "88001" });
+    await __test.sendOwnerNotificationOne({ ...telegramEnv, TELEGRAM_OWNER_CHAT_ID: "88001" });
+    assert.equal(ownerSends.length, 1, "an owner notification is sent no more than once");
+    assert.equal(ownerSends[0].chat_id, 88001);
+    assert.match(ownerSends[0].text, /Dịch vụ hỗ trợ thử nghiệm/);
+    assert.equal(psql(`select status from public.web_store_owner_notifications where order_id='${manualOrder.id}'::uuid`), "sent");
+    globalThis.fetch = dbFetch;
+
+    assert.equal(psql(`select state from public.web_store_orders where id='${localOrder.id}'::uuid`), "fulfilled");
 
     // Exercise a logical backup and restore into a second disposable database.
     // The restored snapshot is locked before the dump, matching the safe default.

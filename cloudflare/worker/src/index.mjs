@@ -171,10 +171,11 @@ async function supabaseProducts(env) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return [];
   const base = String(env.SUPABASE_URL).replace(/\/+$/, "");
   const url = new URL(`${base}/rest/v1/web_store_products`);
-  url.searchParams.set("select", "id,sku,title,price_vnd,stock_on_hand,stock_reserved,active,source_mode");
+  url.searchParams.set("select", "id,sku,title,title_en,description,description_en,price_vnd,stock_on_hand,stock_reserved,active,source_mode,source_type,category_key,image_url,processing_window,duration_label,warranty_policy,quantity_limit,customer_fields,show_website,show_telegram,sort_order,featured");
   url.searchParams.set("active", "eq.true");
   url.searchParams.set("source_mode", "eq.MOCK");
-  url.searchParams.set("order", "sku.asc");
+  url.searchParams.set("show_website", "eq.true");
+  url.searchParams.set("order", "featured.desc,sort_order.asc,sku.asc");
   const response = await fetch(url, {
     headers: supabaseApiHeaders(env.SUPABASE_SERVICE_ROLE_KEY),
   });
@@ -185,9 +186,25 @@ async function supabaseProducts(env) {
     id: String(row.id),
     sku: String(row.sku || "").slice(0, 80),
     name: String(row.title || "").slice(0, 160),
-    description: "",
+    name_vi: String(row.title || "").slice(0, 160),
+    name_en: String(row.title_en || row.title || "").slice(0, 160),
+    source_type: String(row.source_type || "SUPPLIER_API"),
+    title: { vi: String(row.title || "").slice(0, 160), en: String(row.title_en || row.title || "").slice(0, 160) },
+    description: { vi: String(row.description || "").slice(0, 4000), en: String(row.description_en || "").slice(0, 4000) },
+    description_vi: String(row.description || "").slice(0, 4000),
+    description_en: String(row.description_en || "").slice(0, 4000),
     price_vnd: parseInteger(row.price_vnd, { min: 1 }),
     stock_count: Math.max(0, (parseInteger(row.stock_on_hand, { min: 0 }) ?? 0) - (parseInteger(row.stock_reserved, { min: 0 }) ?? 0)),
+    category_key: row.category_key ? String(row.category_key).slice(0, 80) : null,
+    image_url: row.image_url ? String(row.image_url).slice(0, 2048) : null,
+    processing_window: String(row.processing_window || "").slice(0, 120),
+    duration_label: String(row.duration_label || "").slice(0, 120),
+    warranty_policy: String(row.warranty_policy || "").slice(0, 1000),
+    quantity_limit: parseInteger(row.quantity_limit, { min: 1, max: 20 }) ?? 1,
+    customer_fields: Array.isArray(row.customer_fields) ? row.customer_fields.filter((field) => ["email", "display_name", "order_note"].includes(field)) : [],
+    channels: { website: row.show_website === true, telegram: row.show_telegram === true },
+    sort_order: parseInteger(row.sort_order, { min: -100000, max: 100000 }) ?? 0,
+    featured: row.featured === true,
   })).filter((row) => row.sku && row.price_vnd !== null);
 }
 
@@ -332,7 +349,7 @@ async function handleSePay(request, env) {
   }
 }
 
-function privateTelegramStart(update, botUsername = "") {
+function privateTelegramCommand(update, botUsername = "") {
   if (!update || typeof update !== "object" || Array.isArray(update)
       || !Number.isSafeInteger(update.update_id) || update.update_id < 0) return null;
   const message = update.message;
@@ -341,10 +358,29 @@ function privateTelegramStart(update, botUsername = "") {
       || !Number.isSafeInteger(message.from?.id) || message.from.id < 1
       || message.from.id !== message.chat.id
       || typeof message.text !== "string" || message.text.length > 4096) return null;
-  const command = /^\/start(?:@([A-Za-z0-9_]{5,32}))?$/.exec(message.text.trim());
-  if (!command || (command[1] && command[1].toLowerCase() !== String(botUsername).replace(/^@/, "").toLowerCase())) return null;
+  const command = /^\/([A-Za-z0-9_]{1,32})(?:@([A-Za-z0-9_]{5,32}))?(?:\s+([\s\S]*))?$/.exec(message.text.trim());
+  if (!command || (command[2] && command[2].toLowerCase() !== String(botUsername).replace(/^@/, "").toLowerCase())) return null;
   const language = typeof message.from.language_code === "string" ? message.from.language_code.toLowerCase() : "";
-  return { updateId: update.update_id, chatId: message.chat.id, locale: language.startsWith("vi") ? "vi" : "en" };
+  return {
+    updateId: update.update_id,
+    chatId: message.chat.id,
+    actorId: message.from.id,
+    locale: language.startsWith("vi") ? "vi" : "en",
+    command: command[1].toLowerCase(),
+    args: command[3] || "",
+  };
+}
+
+function privateTelegramStart(update, botUsername = "") {
+  const command = privateTelegramCommand(update, botUsername);
+  return command?.command === "start" && !command.args ? {
+    updateId: command.updateId, chatId: command.chatId, locale: command.locale,
+  } : null;
+}
+
+function telegramAdminAllowed(actorId, value) {
+  const ids = String(value || "").split(/[\s,]+/).filter(Boolean);
+  return ids.length > 0 && ids.some((id) => /^[1-9][0-9]{0,18}$/.test(id) && id === String(actorId));
 }
 
 async function handleTelegram(request, env) {
@@ -366,31 +402,56 @@ async function handleTelegram(request, env) {
       || !Number.isSafeInteger(update.update_id) || update.update_id < 0) {
     return json({ error: "invalid_update" }, 400);
   }
-  const start = privateTelegramStart(update, env.TELEGRAM_BOT_USERNAME || "");
+  const command = privateTelegramCommand(update, env.TELEGRAM_BOT_USERNAME || "");
   // Group traffic is intentionally ignored. All other unsupported updates receive
   // a retryable response so callbacks, pre-checkout, Stars payments, and private
   // commands cannot be silently acknowledged as processed.
-  if (!start) {
+  if (!command) {
     if (update.message?.chat?.type && update.message.chat.type !== "private") return json({ ok: true, ignored: true });
     return json({ error: "unsupported_update" }, 503);
   }
+  if (command.command === "admin_product_add" && !telegramAdminAllowed(command.actorId, env.TELEGRAM_ADMIN_IDS)) {
+    // Do not leak whether an administrator allowlist exists or which IDs it contains.
+    return json({ ok: true, ignored: true });
+  }
+  if (command.command === "admin_product_add" && command.args.length > 3500) return json({ error: "invalid_request" }, 400);
+  let product = null;
+  if (command.command === "admin_product_add") {
+    try { product = JSON.parse(command.args); } catch { return json({ ok: true, status: "rejected" }); }
+    if (!product || typeof product !== "object" || Array.isArray(product)) return json({ ok: true, status: "rejected" });
+  }
+  const supported = command.command === "start" && !command.args
+    || command.command === "products" && !command.args
+    || command.command === "admin_product_add" && Boolean(product);
+  if (!supported) return json({ error: "unsupported_update" }, 503);
   try {
-    const result = await rpc(env, "accept_telegram_start", {
-      p_update_id: start.updateId,
-      p_chat_id: start.chatId,
-      p_locale: start.locale,
-    });
+    const procedure = command.command === "start" ? "accept_telegram_start"
+      : command.command === "products" ? "accept_telegram_catalog" : "create_hybrid_product";
+    const params = command.command === "start" ? {
+      p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
+    } : command.command === "products" ? {
+      p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
+    } : {
+      p_update_id: command.updateId,
+      p_chat_id: command.chatId,
+      p_actor_telegram_id: command.actorId,
+      p_product: product,
+    };
+    const result = await rpc(env, procedure, params);
     const outcome = Array.isArray(result) ? result[0] : result;
-    if (!outcome || !["queued", "duplicate"].includes(outcome.status)) {
-      console.warn("telegram", { event: "start_update", outcome: "rpc_rejected" });
+    const acceptable = command.command === "admin_product_add"
+      ? ["created", "duplicate", "duplicate_sku", "invalid_product"]
+      : ["queued", "duplicate"];
+    if (!outcome || !acceptable.includes(outcome.status)) {
+      console.warn("telegram", { event: "private_update", command: command.command, outcome: "rpc_rejected" });
       return json({ error: "update_unavailable" }, 503);
     }
-    console.info("telegram", { event: "start_update", outcome: outcome.status });
-    return json({ ok: true, status: outcome.status });
+    console.info("telegram", { event: "private_update", command: command.command, outcome: outcome.status });
+    return json({ ok: true, status: outcome.status === "invalid_product" || outcome.status === "duplicate_sku" ? "rejected" : outcome.status });
   } catch {
     // Telegram retries non-2xx responses. The database RPC claims update_id and
     // enqueues its reply in one transaction, so retries cannot enqueue twice.
-    console.warn("telegram", { event: "start_update", outcome: "rpc_failed" });
+    console.warn("telegram", { event: "private_update", command: command.command, outcome: "rpc_failed" });
     return json({ error: "update_unavailable" }, 503);
   }
 }
@@ -402,7 +463,7 @@ async function sendTelegramOutboxOne(env) {
   const item = Array.isArray(claimed) ? claimed[0] : claimed;
   if (!item || !Number.isSafeInteger(item.update_id) || !Number.isSafeInteger(item.chat_id)
       || !["vi", "en"].includes(item.locale)) return;
-  const text = item.locale === "vi"
+  const text = typeof item.message_text === "string" && item.message_text.length > 0 ? item.message_text : item.locale === "vi"
     ? "LHBAppPremiumAI Shop | Tài khoản AI & App Premium\nMọi ứng dụng Premium – Một nơi duy nhất.\nDanh mục đang được hoàn thiện. Hỗ trợ: @Lehoaibao09"
     : "LHBAppPremiumAI Shop | AI & Premium Apps\nAll Your Premium Apps in One Place.\nThe catalog is being prepared. Support: @Lehoaibao09";
   let sent = false;
@@ -424,6 +485,30 @@ async function sendTelegramOutboxOne(env) {
   } catch {
     // The row remains in sending and is moved to review by stale-claim recovery.
   }
+}
+
+async function sendOwnerNotificationOne(env) {
+  const chatIdText = String(env.TELEGRAM_OWNER_CHAT_ID || "");
+  if (!/^[1-9][0-9]{0,18}$/.test(chatIdText) || !env.TELEGRAM_BOT_TOKEN
+      || !env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+  const chatId = Number(chatIdText);
+  if (!Number.isSafeInteger(chatId) || chatId < 1) return;
+  let item;
+  try {
+    item = await rpc(env, "claim_web_store_owner_notification", { p_owner_chat_id: chatId });
+    if (Array.isArray(item)) item = item[0];
+  } catch { return; }
+  if (!item || !item.id || item.chat_id !== chatId || typeof item.text !== "string") return;
+  let sent = false;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text: item.text }),
+    });
+    sent = response.ok && (await response.json())?.ok === true;
+  } catch { /* uncertain delivery is reviewed, never retried automatically */ }
+  console.info("telegram", { event: "owner_notification", outcome: sent ? "sent" : "review" });
+  try { await rpc(env, "finish_web_store_owner_notification", { p_id: item.id, p_sent: sent }); } catch { /* stale sending remains review-only */ }
 }
 
 async function telegramApi(env, method, payload) {
@@ -648,8 +733,9 @@ export default {
       rpc(env, "review_stale_telegram_outbox", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "telegram_stale_review", outcome: "failed" })),
       ensureTelegramWebhook(env).then((ready) => console.info("telegram", { event: "scheduled_task", task: "webhook_setup", outcome: ready ? "ready" : "not_ready" })),
       sendTelegramOutboxOne(env),
+      sendOwnerNotificationOne(env),
     ]));
   },
 };
 
-export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr, supabaseApiHeaders, privateTelegramStart, ensureTelegramWebhook };
+export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr, supabaseApiHeaders, privateTelegramStart, privateTelegramCommand, telegramAdminAllowed, ensureTelegramWebhook, sendOwnerNotificationOne };

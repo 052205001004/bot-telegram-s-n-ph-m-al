@@ -138,17 +138,28 @@ test("product listing queries and maps the migration's stock columns", async () 
     return new Response(JSON.stringify([{
       id: "11111111-1111-4111-8111-111111111111", sku: "MOCK-1", title: "Fixture",
       price_vnd: 159000, stock_on_hand: 4, stock_reserved: 1, active: true, source_mode: "MOCK",
+      title_en: "Fixture EN", description: "Mô tả", description_en: "Description", source_type: "LOCAL_INVENTORY",
+      category_key: "apps", image_url: "https://example.invalid/product.png", processing_window: "Instant",
+      duration_label: "30 days", warranty_policy: "7 days", quantity_limit: 2,
+      customer_fields: ["email", "password"], show_website: true, show_telegram: false, sort_order: 4, featured: true,
     }]), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
     const response = await worker.fetch(new Request("https://shop.example/api/products"), sandboxEnv());
     assert.equal(response.status, 200);
     assert.deepEqual(requested.searchParams.get("select").split(","), [
-      "id", "sku", "title", "price_vnd", "stock_on_hand", "stock_reserved", "active", "source_mode",
+      "id", "sku", "title", "title_en", "description", "description_en", "price_vnd", "stock_on_hand", "stock_reserved", "active", "source_mode", "source_type", "category_key", "image_url", "processing_window", "duration_label", "warranty_policy", "quantity_limit", "customer_fields", "show_website", "show_telegram", "sort_order", "featured",
     ]);
+    assert.equal(requested.searchParams.get("show_website"), "eq.true");
+    assert.equal(requested.searchParams.get("order"), "featured.desc,sort_order.asc,sku.asc");
     assert.deepEqual(await response.json(), { products: [{
       id: "11111111-1111-4111-8111-111111111111", sku: "MOCK-1", name: "Fixture",
-      description: "", price_vnd: 159000, stock_count: 3,
+      name_vi: "Fixture", name_en: "Fixture EN", source_type: "LOCAL_INVENTORY", title: { vi: "Fixture", en: "Fixture EN" },
+      description: { vi: "Mô tả", en: "Description" }, price_vnd: 159000, stock_count: 3,
+      description_vi: "Mô tả", description_en: "Description",
+      category_key: "apps", image_url: "https://example.invalid/product.png", processing_window: "Instant",
+      duration_label: "30 days", warranty_policy: "7 days", quantity_limit: 2,
+      customer_fields: ["email"], channels: { website: true, telegram: false }, sort_order: 4, featured: true,
     }] });
   } finally { globalThis.fetch = originalFetch; }
 });
@@ -431,7 +442,7 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
   const calls = [];
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), body: JSON.parse(options.body) });
-    return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+    return new Response(JSON.stringify({ status: String(url).endsWith("/rpc/create_hybrid_product") ? "created" : "queued" }), { status: 200 });
   };
   try {
     const oversized = await worker.fetch(telegramRequest("x".repeat(32 * 1024 + 1)), telegramEnv());
@@ -459,6 +470,86 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
     assert.equal(calls.length, 1);
     assert.match(calls[0].url, /\/rpc\/accept_telegram_start$/);
     assert.deepEqual(calls[0].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi" });
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("hybrid catalog Telegram commands share the catalog RPC and fail closed for unlisted admins", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), body: JSON.parse(options.body) });
+    return new Response(JSON.stringify({ status: String(url).endsWith("/rpc/create_hybrid_product") ? "created" : "queued" }), { status: 200 });
+  };
+  try {
+    const catalog = await worker.fetch(telegramRequest(telegramStart({ text: "/products" })), telegramEnv());
+    assert.deepEqual(await catalog.json(), { ok: true, status: "queued" });
+    assert.match(calls[0].url, /\/rpc\/accept_telegram_catalog$/);
+    assert.deepEqual(calls[0].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi" });
+
+    const product = {
+      source_type: "MANUAL_SERVICE", sku: "SERVICE-MOCK-1", title_vi: "Hỗ trợ kỹ thuật",
+      title_en: "Technical support", description_vi: "Chỉ yêu cầu thông tin cần thiết.",
+      description_en: "Only request necessary information.", price_vnd: 25000, cost_vnd: 0,
+      stock_on_hand: 20, quantity_limit: 1, sort_order: 0,
+    };
+    const denied = await worker.fetch(telegramRequest(telegramStart({ text: `/admin_product_add ${JSON.stringify(product)}` })), telegramEnv());
+    assert.deepEqual(await denied.json(), { ok: true, ignored: true });
+    assert.equal(calls.length, 1, "unlisted Telegram users cannot invoke the product creation RPC");
+
+    const allowed = await worker.fetch(telegramRequest(telegramStart({ text: `/admin_product_add ${JSON.stringify(product)}` })), telegramEnv({ TELEGRAM_ADMIN_IDS: "5001" }));
+    assert.deepEqual(await allowed.json(), { ok: true, status: "created" });
+    assert.match(calls[1].url, /\/rpc\/create_hybrid_product$/);
+    assert.deepEqual(calls[1].body, {
+      p_update_id: 101, p_chat_id: 5001, p_actor_telegram_id: 5001, p_product: product,
+    });
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("hybrid Telegram product creation rejects unknown fields without logging submitted values", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; return new Response(JSON.stringify({ status: "invalid_product" })); };
+  try {
+    const diagnostics = [];
+    const originalInfo = console.info;
+    const originalWarn = console.warn;
+    console.info = (...args) => diagnostics.push(JSON.stringify(args));
+    console.warn = (...args) => diagnostics.push(JSON.stringify(args));
+    try {
+      const response = await worker.fetch(telegramRequest(telegramStart({
+        text: "/admin_product_add {\"password\":\"fixture-secret-value\"}",
+      })), telegramEnv({ TELEGRAM_ADMIN_IDS: "5001" }));
+      assert.deepEqual(await response.json(), { ok: true, status: "rejected" });
+      assert.equal(calls, 1, "strict product-field validation is performed by the database RPC");
+      assert.equal(diagnostics.join("\n").includes("fixture-secret-value"), false);
+    } finally { console.info = originalInfo; console.warn = originalWarn; }
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("manual service owner notification is fail-closed and marked once after send", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (String(url).endsWith("/rpc/claim_web_store_owner_notification")) {
+      return new Response(JSON.stringify({ id: "notification-fixture", chat_id: 5001, text: "Manual service paid · fixture" }));
+    }
+    if (String(url).includes("api.telegram.org")) return new Response(JSON.stringify({ ok: true }));
+    if (String(url).endsWith("/rpc/finish_web_store_owner_notification")) return new Response(JSON.stringify({ updated: true }));
+    throw new Error("unexpected request");
+  };
+  try {
+    await __test.sendOwnerNotificationOne(telegramEnv({
+      TELEGRAM_BOT_TOKEN: "test-token-only", TELEGRAM_OWNER_CHAT_ID: "5001",
+    }));
+    assert.deepEqual(calls.map((call) => call.url.split("/").at(-1)), [
+      "claim_web_store_owner_notification", "sendMessage", "finish_web_store_owner_notification",
+    ]);
+    assert.deepEqual(JSON.parse(calls[1].options.body), { chat_id: 5001, text: "Manual service paid · fixture" });
+    assert.deepEqual(JSON.parse(calls[2].options.body), { p_id: "notification-fixture", p_sent: true });
+    calls.length = 0;
+    await __test.sendOwnerNotificationOne(telegramEnv({ TELEGRAM_BOT_TOKEN: "test-token-only" }));
+    assert.equal(calls.length, 0, "notifications are not routed anywhere until a verified owner chat ID exists");
   } finally { globalThis.fetch = originalFetch; }
 });
 

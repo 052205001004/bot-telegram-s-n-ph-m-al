@@ -76,6 +76,74 @@ The full schema is [reseller-openapi.yaml](../reseller-openapi.yaml). It is a lo
 
 All paths require reseller bearer authentication as described by the OpenAPI document. Order creation requires an `Idempotency-Key`; using the same key with different inputs is rejected. Mock confirmation can be disabled and is not a real purchase or payment. Key issue/rotate/revoke is managed by BWD operator controls, not by these API paths.
 
+## Shared hybrid catalog — V10.1 mock slice
+
+Website `GET /api/products` and the Worker Telegram `/products` command read the same
+`public.web_store_products` rows. The canonical record contains:
+
+| Field | Meaning |
+|---|---|
+| `id`, `sku` | Stable product identity and unique shop SKU |
+| `source_type` | `SUPPLIER_API`, `MANUAL_SERVICE`, or `LOCAL_INVENTORY` |
+| `title.vi`, `title.en`; `description.vi`, `description.en` | Bilingual catalog text |
+| `price_vnd`, `stock_count` | Retail price and sellable stock/capacity |
+| `category_key`, `image_url`, `processing_window`, `duration_label`, `warranty_policy` | Optional display/service metadata |
+| `quantity_limit`, `customer_fields` | Per-order cap and an allowlisted request-field set (`email`, `display_name`, `order_note`) |
+| `channels.website`, `channels.telegram`, `sort_order`, `featured` | Shared channel visibility and ordering |
+
+Example:
+
+```json
+{
+  "id": "<uuid>",
+  "sku": "MOCK-SERVICE-1",
+  "source_type": "MANUAL_SERVICE",
+  "title": { "vi": "Dịch vụ hỗ trợ", "en": "Support service" },
+  "description": { "vi": "Mô tả", "en": "Description" },
+  "price_vnd": 25000,
+  "stock_count": 20,
+  "quantity_limit": 1,
+  "customer_fields": ["email", "order_note"],
+  "channels": { "website": true, "telegram": true }
+}
+```
+
+The current storefront also receives compatibility aliases `name`, `name_vi`,
+`name_en`, `description_vi`, and `description_en`. Cost and supplier credentials are
+not included in the public catalog response.
+
+The staging Worker accepts an owner product command only when `TELEGRAM_ADMIN_IDS`
+contains the sender's numeric Telegram ID:
+
+```text
+/admin_product_add {"source_type":"MANUAL_SERVICE","sku":"MOCK-SERVICE-1","title_vi":"Dịch vụ hỗ trợ","title_en":"Support service","price_vnd":25000,"cost_vnd":0,"stock_on_hand":20,"quantity_limit":1,"sort_order":0}
+```
+
+The JSON is validated against a strict field allowlist and persisted through the
+service-role-only `create_hybrid_product` RPC. Product creation and the Telegram
+update receipt are atomic and replay-safe. Unknown fields are rejected; customer
+credentials, OTPs, cookies, and arbitrary form fields are not accepted. The
+`TELEGRAM_ADMIN_IDS` allowlist is intentionally unset in the current staging
+environment, so Telegram product administration fails closed until the owner's ID
+is securely verified and configured.
+
+`SUPPLIER_API` products require a stable `source_product_key` and are forced inactive
+until a trusted supplier catalog synchronization confirms their price and stock. This
+slice has no HitMeow purchase route and does not deduct supplier balance.
+`MANUAL_SERVICE` products enter `waiting_owner` and create one unique owner-notification
+row only after a verified mock payment. Sending that notification requires a verified
+`TELEGRAM_OWNER_CHAT_ID`; with it unset the row remains queued. Mixed-source carts are
+held for review. `LOCAL_INVENTORY` uses only synthetic `MOCK:` payloads in this slice;
+real delivery material needs a separate encrypted inventory import path. Mock
+inventory is allocated only after a verified mock payment and each item/order pairing
+is unique.
+
+Migration `supabase/migrations/20261211000400_hybrid_catalog_mock.sql` is source-only
+and has been applied only to disposable PostgreSQL integration fixtures. It has not
+been applied to Supabase staging or deployed to Cloudflare. The cloud catalog remains
+on its previous schema until an owner-approved staging migration/deployment
+checkpoint. The Admin Dashboard does not yet manage these new central Supabase fields.
+
 ## Evidence and implementation references
 
 - Reference surface: [EVIDENCE.md](EVIDENCE.md) (`IMG-03`).

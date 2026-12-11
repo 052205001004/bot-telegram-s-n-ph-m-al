@@ -19,6 +19,15 @@
 - [ ] Owner-authored Terms/privacy approval and cloud backup/restore rehearsal remain outstanding. Final acceptance reports are updated. Supabase schema/ACL and Worker read-only catalog connectivity are verified; no cloud order/payment writes have run.
 - [ ] Cloud admin review remains blocked: the optional admin reader only permits loopback PostgreSQL and stays unset by default; no cloud `service_role` access or remote database reader is configured.
 
+## V10.1 hybrid product source slice — 2026-12-11
+
+- [x] Add a common Supabase-backed mock catalog schema for `SUPPLIER_API`, `MANUAL_SERVICE`, and `LOCAL_INVENTORY`, including VI/EN text, safe customer-field allowlist, channel flags, quantity limit and display metadata. Website `/api/products` and Telegram `/products` read the same catalog rows/contract.
+- [x] Add owner-allowlisted Telegram `/admin_product_add <JSON>` through a service-role-only RPC with strict fields and update-ID replay protection. Supplier mappings are forced inactive pending a verified catalog sync. Mock local inventory uses only generated `MOCK:` values.
+- [x] Add verified-payment-only manual-service queue and a deduplicated owner notification outbox. Owner delivery fails closed when `TELEGRAM_OWNER_CHAT_ID` is missing. Manual service and local inventory paths do not call HitMeow or debit a supplier balance; mixed-source carts go to review.
+- [x] Add disposable PostgreSQL 16 integration fixtures for common catalog listing, admin create/replay, manual service payment-to-owner queue/notification, unpaid local stock hold, and mock local-stock allocation/delivery.
+- [x] Verification: `npm run check`, Worker unit/proxy tests **33/33**, and `npm run test:postgres` **1/1** passed after the final migration revision; all DB/payment/message data in this run was local fixture/MOCK.
+- [ ] Migration `20261211000400_hybrid_catalog_mock.sql` and the matching Worker change are source/local-test only; they are not yet applied or deployed to Supabase/Cloudflare. No staging owner ID is configured. Cloud Admin Dashboard management, edits/copy/hide, real encrypted inventory import, owner service-state actions, trusted HitMeow sync/purchase, and the remaining V10 bot flows remain outstanding.
+
 ## V10 current checkpoint — 2026-12-11 (MOCK cloud catalog connected)
 
 - Current cloud evidence and acceptance gates: [V10 Cloud Staging Status](reports/V10_CLOUD_STAGING_STATUS.md). Supabase staging project `oniqwumjmixxfqxfkylj` is Healthy; active Worker deployment `6d07f9b5` reads its labelled fixture in MOCK mode. Pages deployment `4f294984` renders the same fixture through the Worker binding. Checkout/payments remain disabled. SePay Test Mode has no successful webhook/event.
