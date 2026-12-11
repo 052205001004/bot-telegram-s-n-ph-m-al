@@ -26,6 +26,8 @@ The local serial performance baseline ran on disposable fixtures only. Catalog a
 
 ## Acceptance gates
 
+**Latest V10.4 staging delta (2026-12-11):** the private owner-ID lookup migration `20261211000800_private_telegram_identity.sql` is now applied and permission-checked on `LHBAppPremiumAI-Staging` (`oniqwumjmixxfqxfkylj`). The additive table column and self-only RPC are present; only `service_role` can execute, `anon`/`authenticated` cannot, RLS remains enabled, and commerce remains `MOCK:false`. The matching Worker `/myid` source is locally tested but not deployed yet. Live numeric ID confirmation and any admin allowlist grant remain pending.
+
 | Gate | State | Evidence / limit |
 |---|---|---|
 | `CLOUDFLARE_WORKER_DEPLOYED` | PASS (staging) | Worker `lhbapp-premium-shop-staging` is deployed at [workers.dev](https://lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev/), linked to the intended GitHub repository. The owner supplied the narrow deploy token in Cloudflare; its value was not read. Checkout remains disabled. |

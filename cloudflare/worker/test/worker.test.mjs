@@ -547,7 +547,7 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("Telegram menu, search, product, admin, and language commands route to deduplicated RPCs", async () => {
+test("Telegram menu, search, product, identity, admin, and language commands route to deduplicated RPCs", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   const seenUpdates = new Set();
@@ -559,7 +559,7 @@ test("Telegram menu, search, product, admin, and language commands route to dedu
     return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
   };
   try {
-    for (const [updateId, text] of [[201, "/catalog"], [202, "/admin"], [203, "/language"], [204, "/unsupported"], [205, "/menu"], [206, "/search V10 Test"], [207, "/product V10-MOCK-159K"]]) {
+    for (const [updateId, text] of [[201, "/catalog"], [202, "/admin"], [203, "/language"], [204, "/unsupported"], [205, "/menu"], [206, "/search V10 Test"], [207, "/product V10-MOCK-159K"], [208, "/myid"]]) {
       const response = await worker.fetch(telegramRequest(telegramStart({ updateId, text })), telegramEnv());
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { ok: true, status: "queued" });
@@ -567,7 +567,7 @@ test("Telegram menu, search, product, admin, and language commands route to dedu
     const replay = await worker.fetch(telegramRequest(telegramStart({ updateId: 203, text: "/language" })), telegramEnv());
     assert.equal(replay.status, 200);
     assert.deepEqual(await replay.json(), { ok: true, status: "duplicate" });
-    assert.equal(calls.length, 8);
+    assert.equal(calls.length, 9);
     assert.match(calls[0].url, /\/rpc\/accept_telegram_catalog$/);
     assert.match(calls[1].url, /\/rpc\/accept_telegram_command$/);
     assert.deepEqual(calls[1].body, { p_update_id: 202, p_chat_id: 5001, p_locale: "vi", p_command: "admin" });
@@ -580,6 +580,8 @@ test("Telegram menu, search, product, admin, and language commands route to dedu
     assert.deepEqual(calls[5].body, { p_update_id: 206, p_chat_id: 5001, p_locale: "vi", p_action: "search", p_query: "V10 Test" });
     assert.match(calls[6].url, /\/rpc\/accept_telegram_product_query$/);
     assert.deepEqual(calls[6].body, { p_update_id: 207, p_chat_id: 5001, p_locale: "vi", p_action: "product", p_query: "V10-MOCK-159K" });
+    assert.match(calls[7].url, /\/rpc\/accept_telegram_identity$/);
+    assert.deepEqual(calls[7].body, { p_update_id: 208, p_chat_id: 5001, p_actor_telegram_id: 5001, p_locale: "vi" });
   } finally { globalThis.fetch = originalFetch; }
 });
 

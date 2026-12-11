@@ -19,6 +19,8 @@ TELEGRAM_COMMAND_PATH = Path(__file__).parent / "supabase" / "migrations" / "202
 TELEGRAM_COMMAND_SQL = TELEGRAM_COMMAND_PATH.read_text(encoding="utf-8-sig").lower()
 TELEGRAM_MENU_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000700_telegram_menu_search.sql"
 TELEGRAM_MENU_SQL = TELEGRAM_MENU_PATH.read_text(encoding="utf-8-sig").lower()
+TELEGRAM_IDENTITY_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000800_private_telegram_identity.sql"
+TELEGRAM_IDENTITY_SQL = TELEGRAM_IDENTITY_PATH.read_text(encoding="utf-8-sig").lower()
 
 
 class SupabaseMigrationContractTests(unittest.TestCase):
@@ -68,6 +70,16 @@ class SupabaseMigrationContractTests(unittest.TestCase):
         self.assertIn("to service_role", TELEGRAM_MENU_SQL)
         self.assertNotRegex(TELEGRAM_MENU_SQL, r"grant\s+(?:select|insert|update|delete|all).*telegram_(?:update_receipts|outbox)")
         self.assertNotRegex(TELEGRAM_COMMAND_SQL, r"\b(raw_update|username|password|otp|cookie|token)\b")
+
+    def test_private_telegram_identity_is_self_only_deduplicated_and_redacted(self):
+        self.assertIn("p_chat_id <> p_actor_telegram_id", TELEGRAM_IDENTITY_SQL)
+        self.assertIn("insert into public.telegram_update_receipts", TELEGRAM_IDENTITY_SQL)
+        self.assertIn("redact_after_delivery", TELEGRAM_IDENTITY_SQL)
+        self.assertIn("[redacted after delivery]", TELEGRAM_IDENTITY_SQL)
+        self.assertIn("create or replace function public.finish_telegram_outbox", TELEGRAM_IDENTITY_SQL)
+        self.assertIn("create or replace function public.review_stale_telegram_outbox", TELEGRAM_IDENTITY_SQL)
+        self.assertIn("revoke all on function public.accept_telegram_identity", TELEGRAM_IDENTITY_SQL)
+        self.assertIn("to service_role", TELEGRAM_IDENTITY_SQL)
 
     def test_service_role_followup_is_read_limited_and_keeps_rpc_workflow(self):
         self.assertIn("revoke all privileges on table", GRANTS_SQL)

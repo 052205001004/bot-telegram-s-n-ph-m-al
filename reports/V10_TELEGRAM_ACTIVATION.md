@@ -1,5 +1,11 @@
 # V10 Telegram activation status
 
+## V10.4 private owner identity lookup — 2026-12-11 22:47 Asia/Bangkok
+
+The new migration `20261211000800_private_telegram_identity.sql` was applied to the confirmed Supabase staging project `LHBAppPremiumAI-Staging` (`oniqwumjmixxfqxfkylj`). Before execution, read-only preflight confirmed the RPC and redaction column were absent, the `telegram_outbox` table had RLS enabled, and commerce mode was `MOCK:false`. The SQL editor reported success. Read-only verification confirmed the RPC and column exist, `service_role` can execute the RPC, `anon` and `authenticated` cannot, and RLS remains enabled.
+
+Source adds `/myid`, which only accepts a private chat where Telegram's chat ID equals the sender ID, deduplicates on `update_id`, and marks the queued response for redaction. After send, failure, or stale-send review, the outbox clears its recipient/locale and replaces the numeric ID message with `[redacted after delivery]`. Local verification: Worker 40/40, `npm run check`, migration source tests 14/14, PostgreSQL 16 integration 1/1. These tests are local/mock. At this report point the code change has not been deployed, and no numeric ID has been obtained or stored. The logged-in Telegram profile showed username `@Lehoaibao09`; this alone is not identity proof.
+
 ## V10.4 latest runtime acceptance — 2026-12-11 22:30 Asia/Bangkok
 
 Cloudflare Deployments showed Worker version `fbb03036` Ready at **100% traffic**, linked to source commit `b934741ad00e18abed0a64f6455fb133adb2b8bb` on `main`. Fresh messages in the logged-in Telegram Web chat for `@LHBAppPremiumAI_Bot` received bot-authored replies for `/menu`, `/search V10`, `/product V10-MOCK-159K`, and `/products`. The catalog replies expose only the staging fixture: `V10 Test Product (MOCK only)`, `LOCAL_INVENTORY`, 180,000 VND, available quantity 1. No purchase, payment, or supplier call occurred.

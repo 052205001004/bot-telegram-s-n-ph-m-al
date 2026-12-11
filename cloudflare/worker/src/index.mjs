@@ -459,6 +459,7 @@ async function handleTelegram(request, env, ctx) {
   const supported = command.command === "start" && !command.args
     || catalogCommand
     || ["admin", "language", "menu"].includes(command.command) && !command.args
+    || command.command === "myid" && !command.args
     || validQuery
     || command.command === "admin_product_add" && Boolean(product)
     || command.command === "admin_product_state" && Boolean(productState);
@@ -471,10 +472,16 @@ async function handleTelegram(request, env, ctx) {
     };
     const procedure = acceptedCommand === "catalog" ? "accept_telegram_catalog"
       : acceptedCommand === "product_query" ? "accept_telegram_product_query"
+      : acceptedCommand === "myid" ? "accept_telegram_identity"
         : ["admin", "language", "menu"].includes(acceptedCommand) ? "accept_telegram_command"
       : acceptedCommand === "admin_product_add" ? "create_hybrid_product"
         : acceptedCommand === "admin_product_state" ? "set_hybrid_product_state" : "accept_telegram_start";
-    const params = ["admin", "language", "menu"].includes(acceptedCommand) ? {
+    const params = acceptedCommand === "myid" ? {
+      p_update_id: command.updateId,
+      p_chat_id: command.chatId,
+      p_actor_telegram_id: command.actorId,
+      p_locale: command.locale,
+    } : ["admin", "language", "menu"].includes(acceptedCommand) ? {
       p_update_id: command.updateId,
       p_chat_id: command.chatId,
       p_locale: command.locale,
