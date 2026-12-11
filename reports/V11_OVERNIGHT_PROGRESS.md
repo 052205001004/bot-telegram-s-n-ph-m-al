@@ -33,7 +33,7 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 ## V11 Task 04 checkpoint — 2026-12-12
 
 - Task04 source changes: `pricing.py` adds version 3 strategy columns while preserving v1/v2 percentage rules; `/pricing` Admin supports percentage, additional VND and fixed retail price. Default 13% and existing scope precedence are unchanged.
-- Focused verification: `test_pricing`, supplier catalog/balance/provider/checkout suites, Telegram admin, and Admin web suite passed **135/135**; the Admin audit-view regression passed **1/1** after the final column selection adjustment. `py_compile` and `git diff --check` pass.
+- Focused verification: `test_pricing`, supplier catalog/balance/provider/checkout suites, Telegram admin, and Admin web suite passed **135/135**; the Admin audit-view regression passed **1/1** after the final column selection adjustment. `py_compile` and `git diff --check` pass. Commit `d64b5cf7efe50d941d5b7dcf0264676b5c2d6564` is pushed and remote-matched; exact-SHA GitHub Actions run [48896182955](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48896182955) passed.
 - Official API evidence: public CanBoSo Buyer API Swagger 2.3.0, read without credentials. Rate limits, fields and routes are recorded in `reports/V11_TASK04_HITMEOW_RESELLER.md`.
 - Safety: no credential/API key read or transmitted, no authenticated supplier requests, purchase, wallet deduction, top-up, live payment, or deployment. HitMeow identity and wallet linkage remain unverified; purchase remains locked. The source-level cost-change owner alert also remains open.
 - Task05 prompt is unavailable in the current handoff; it remains TODO until its requirements are provided.
