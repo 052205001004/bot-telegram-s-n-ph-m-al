@@ -2,11 +2,11 @@
 
 Latest checkpoint: Supabase Free staging `LHBAppPremiumAI-Staging` is Healthy and the mock-only migration/ACLs are verified. The Cloudflare Worker preview is deployed and its `/api/products` endpoint reads the labelled staging fixture. `/api/config` reports MOCK with payments and checkout disabled. SePay Test Mode has a fake OCB account and an `LHB` + 16-character payment code; QR preview only, with no simulated payment or webhook. BotFather did not list `@LHBAppPremiumAI_Bot`; no bot/token was created. Read [`reports/V10_CLOUD_STAGING_STATUS.md`](reports/V10_CLOUD_STAGING_STATUS.md) and [`reports/OWNER_ACTION_REQUIRED.md`](reports/OWNER_ACTION_REQUIRED.md) for remaining gates.
 
-## V10 current checkpoint — 2026-12-11 (MOCK cloud read-only verified)
+## V10 current checkpoint — 2026-12-11 (MOCK cloud catalog connected)
 
-- Current cloud evidence and acceptance gates: [V10 Cloud Staging Status](reports/V10_CLOUD_STAGING_STATUS.md). The MOCK storefront is deployed at [the Worker Assets preview](https://lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev/), with read-only Supabase staging catalog/config access. No SePay Test Mode event has passed through the public endpoint.
+- Current cloud evidence and acceptance gates: [V10 Cloud Staging Status](reports/V10_CLOUD_STAGING_STATUS.md). Deployment `6d07f9b5` returns the labelled Supabase mock fixture; `/api/config` remains MOCK with checkout/payments disabled. No SePay Test Mode event has passed through the public endpoint.
 - This slice adds a VI/EN storefront and supplied logo, a disabled-by-default Cloudflare Worker, a Supabase mock-only schema, idempotent order/payment/fulfillment RPC source, and tests. Checkout requires a current terms version and explicit customer acceptance; its version and timestamp are stored on the order. Supplier mode is MOCK only. Telegram digital goods remain on Stars.
-- Existing local verification: Python **432/432**, migration source contracts **8/8**, isolated PostgreSQL 16 harnesses passed; latest Worker suite **19/19** and syntax checks passed at SHA `5831553d50c4396899ac98b523bbb7f65a7a0c59`. CI passed for that SHA. Read-only Worker runtime passed; this does not verify a SePay Test Mode webhook.
+- CI run [48733084145](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48733084145) passed Worker **20/20**, syntax, PostgreSQL E2E and Python tests at SHA `5d31c535e7c36a7f77d7e4a2f78201f1e6f1c75d`; revalidation of the tracked Wrangler URL is pending. Read-only Worker runtime passed; this does not verify a SePay Test Mode webhook.
 - The supplier API credential disclosed in chat remains exposed and must be rotated. It was not used. Preserve all prior implementation and the existing untracked `work/` directory.
 
 # LHBAppPremiumAI Shop — hướng dẫn bắt đầu
