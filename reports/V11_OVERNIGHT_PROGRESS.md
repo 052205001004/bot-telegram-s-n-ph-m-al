@@ -90,7 +90,7 @@ No root cause is claimed for reported no-response, latency, or 503. Traffic allo
 | Purchase/payment/supplier | BLOCKED | Checkout remains disabled; no real or mock order was created by Task 03. |
 | Staging migration | VERIFIED | Additive `20261212000700_telegram_customer_store_navigation.sql` applied once; history version `20261211225634`. New RPCs exist, execute is denied to `anon`/`authenticated` and granted to `service_role`; pending-action/preferences RLS is enabled; staging remains MOCK with checkout disabled. |
 | Worker unit / check / PostgreSQL 16 integration | TESTED | Worker 49/49; `npm run check`; local PostgreSQL integration 1/1, including fake `sendMessage` keyboard payloads. No Telegram API request was sent. |
-| Commit/push and exact-SHA CI | IN_PROGRESS | Source and docs are being reviewed before the checkpoint commit. |
+| Commit/push and exact-SHA CI | VERIFIED | Feature commit `f654ce7a16a52038c5600e76a12e375c2de9d5f0` is on `main`; remote matches. GitHub Actions run [48893940163](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48893940163) passed for this exact SHA. |
 | Cloudflare deploy / active traffic / real Telegram button acceptance | BLOCKED | No Cloudflare deploy/control-plane tool or Wrangler credential is available. Local tests cannot prove that Telegram users receive the new UI. |
 
 See [Telegram customer interface report](TELEGRAM_CUSTOMER_INTERFACE.md) for screen behavior and dependencies. Do not mark `TELEGRAM_RUNTIME_VERIFIED` or Task 03 `VERIFIED` until the Worker deployment and actual Telegram button replies are observed.
