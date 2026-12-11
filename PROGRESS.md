@@ -1,6 +1,8 @@
 
 
-Added offline dynamic VietQR PNG generation using pinned MIT `vietqr@1.2.0`; OCB BIN and receiver account are checked. Checkout cannot be enabled by an env flag alone. Hardened SQL helper permissions, idempotent Terms checks, stock locking and transaction-time validation. Worker 17/17, source contracts 13/13, npm audit 0 vulnerabilities. Full Python suite pending. No cloud DB migration or Worker deployment; project state and blockers in `reports/V10_CLOUD_STAGING_STATUS.md`.
+Latest V10 Telegram activation checkpoint: bot identity/branding was set, then the owner revoked its token. Commit `aed1509ec1e3ec06386014e441bfcc9cee73bdb3` adds a secure private `/start` webhook slice and isolated Supabase RPC migration; exact-SHA GitHub Actions run [48750033301](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48750033301) passed Python and Worker/PostgreSQL 16 harnesses. Local Python passed 437/437 and Worker 28/28. The Telegram migration and Worker update are not applied/deployed; webhook remains unset and checkout remains off. Full bot features and replacement token are pending. Details: `reports/V10_TELEGRAM_ACTIVATION.md`.
+
+Earlier storefront work added offline dynamic VietQR PNG generation using pinned MIT `vietqr@1.2.0`; OCB BIN and receiver account are checked. Checkout cannot be enabled by an env flag alone. Hardened SQL helper permissions, idempotent Terms checks, stock locking and transaction-time validation. No live payment, cloud order, supplier purchase, or Telegram webhook was run; historical V10 cloud blockers remain in `reports/V10_CLOUD_STAGING_STATUS.md`.
 
 ## V10 current checkpoint — 2026-12-11 (source/mock; cloud verification pending)
 

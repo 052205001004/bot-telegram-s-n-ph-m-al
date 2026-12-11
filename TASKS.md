@@ -240,4 +240,4 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 - [ ] Run the new migration on Supabase staging, deploy the Worker handler, and set a fresh BotFather token + independent webhook secret directly in Cloudflare encrypted secrets; do not set Telegram webhook until all gates pass.
 - [ ] Port and verify catalog/search, product detail, cart, orders, wallet, warranty, support, VI/EN menus, owner/admin, and Telegram Stars XTR flows. The existing Python bot remains separate.
 - [ ] Confirm owner numeric Telegram ID from a verified private update before enabling any admin action; never authorize by username.
-- [x] Local regression checkpoint: Python 437/437, Worker 28/28, migration contracts 11/11, syntax and diff checks pass; independent review completed. PostgreSQL 16 harness is pending hosted CI because the local Docker CLI stalled.
+- [x] Regression checkpoint: Python 437/437, Worker 28/28, migration contracts 11/11, syntax and diff checks pass; independent review completed. Local Docker CLI stalled, but hosted CI passed the PostgreSQL 16 migration + Worker harness.
