@@ -310,13 +310,17 @@ async function handleSePay(request, env) {
     });
     const outcome = Array.isArray(result) ? result[0] : result;
     if (!outcome) return json({ error: "verification_unavailable" }, 503);
-    const verdict = typeof outcome.success === "boolean"
-      ? outcome.success
-      : outcome.status === "confirmed";
     if (typeof outcome.success !== "boolean" && !["confirmed", "review", "duplicate", "invalid_event", "conflicting_duplicate"].includes(outcome.status)) {
       return json({ error: "verification_unavailable" }, 503);
     }
-    return json({ success: verdict, outcome: String(outcome.outcome || outcome.status || "REVIEW").slice(0, 40) }, 200);
+    const outcomeName = String(outcome.outcome || outcome.status || "").slice(0, 40);
+    // SePay requires exactly a successful delivery acknowledgment after it has
+    // accepted the webhook. This is distinct from confirming a customer's
+    // payment: an unmatched/unsafe event is durably quarantined by the RPC,
+    // remains unpaid, and must not be retried as though the database failed.
+    const durablyHandled = ["confirmed", "duplicate_confirmed", "review", "duplicate_review", "transaction_id_payload_conflict", "duplicate", "conflicting_duplicate"].includes(outcomeName);
+    if (!durablyHandled) return json({ error: "verification_unavailable" }, 503);
+    return json({ success: true }, 200);
   } catch {
     // Keep provider retry behavior: do not acknowledge an event until DB commit succeeds.
     return json({ error: "verification_unavailable" }, 503);

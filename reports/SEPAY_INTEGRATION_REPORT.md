@@ -3,6 +3,14 @@
 Updated: 2026-12-11 (Asia/Bangkok)
 Source base: `0dd17b011b5ee40f38cb689df8af4c9d5e946ba3` (`main`, equal to `origin/main` at start of this slice). Source checkpoint: `488d2aee6c0e55af3a341ba85f42b3b1707c4ded` (pushed and fetch-verified against `origin/main`).
 
+## V10 staging continuation — current checkpoint
+
+The deployed Worker is connected to the separate Supabase staging project and remains fail-closed: `/api/config` returned `mode=SANDBOX`, `checkout_enabled=false`, and `payments_enabled=false`. `SUPPLIER_MODE=MOCK`; no customer order, supplier purchase, Telegram delivery, or live transfer was enabled. The staging Worker has encrypted Supabase and webhook secrets; neither value is included in source or reports. The previously exposed staging key was rotated and revoked after the dashboard accessibility output exposed it.
+
+An authenticated SePay **Test Mode** webhook was configured for only the fake OCB account/VA, incoming transfers, JSON, HMAC-SHA256, and payment verification. Automatic retry on non-2xx is enabled. One simulated 1,000 VND test event used an unissued `LHB...` reference because checkout is disabled. SePay reached the Worker over HTTPS and received HTTP 200 in 2.387 seconds, but rejected the response because the committed review result was `{ "success": false }`; the simulator marked that webhook delivery failed. The database review row was not independently queried, so durable cloud persistence is not yet claimed. SePay documentation requires HTTP 200/201 with `{"success": true}` and says a 200 response with a different body is not retried.
+
+The source fix now separates transport acknowledgment from payment confirmation: only after the atomic RPC returns a recognized durable result will the Worker return exactly `{"success": true}`; database errors, invalid/unrecognized results, and missing results still return retryable 503. A `review` outcome remains unpaid and does not create a fulfillment job. Unit coverage now includes this unmatched-payment behavior. This source fix has passed 20/20 Worker unit tests and syntax checks locally, but has not yet been deployed or re-tested against SePay Test Mode. Therefore webhook configuration is verified, while sandbox delivery acceptance remains pending.
+
 This report records the OCB-specific continuation. The OCB account and VA replace the earlier VPBank payment configuration request. Telegram digital goods remain on Telegram Stars; a SePay channel is allowed only for a separate non-Telegram storefront. No bank details, QR data, transaction payloads, tokens, or account holder data are committed here.
 
 ## Acceptance gates
@@ -15,17 +23,17 @@ This report records the OCB-specific continuation. The OCB account and VA replac
 | `OCB_VA_VERIFIED` | PASS (dashboard status only) | The owner-provided OCB virtual-account entry appeared active. Dashboard indicated no balance event received yet; that is not a live payment verification. |
 | `OCB_VIETQR_GENERATION_PASS` | BLOCKED | Read-only SePay QR page showed OCB with the VA selected, but no order amount or payment reference in the current preview; it displayed a hosted `vietqr.app` image URL. The URL was not opened separately or downloaded. No order-specific QR is generated in BWD. No local QR encoder is installed, and using the hosted URL would disclose bank/VA details to a third party. A payment-code prefix/template still needs confirmation; source will not invent one. |
 | `OCB_WEBHOOK_AUTHENTICATION_PASS` | PASS (fixture/mock only) | `SePayPayments.verify_signature` checks HMAC-SHA256 over `timestamp + b'.' + raw_body`, constant-time comparison, and the documented ±300 second timestamp window. Exact OCB account, VA, incoming direction, code, amount, expiry, and transaction time are validated before payment state changes. |
-| `OCB_WEBHOOK_DEPLOYED` | BLOCKED | No public HTTPS webhook/runtime is deployed. The local Python app uses polling, threads, and SQLite; existing local Admin HTTP is loopback-bound. No SePay webhook was created. |
+| `OCB_WEBHOOK_DEPLOYED` | PASS (staging) | HTTPS Cloudflare Worker and authenticated SePay Test Mode webhook are configured for only the mock OCB account/VA. The initial event reached Worker; the new response-contract fix is not deployed yet. |
 | `PAYMENT_RECONCILIATION_PASS` | PARTIAL (mock) | A separate SePay intent/event store supports exact reference/amount matching, late/unknown events, encrypted raw payload retention, atomic SQLite state transitions, and provider retries after database failure. There is no transaction API poll/reconciliation worker or manual-review UI. |
 | `DUPLICATE_PAYMENT_PROTECTION_PASS` | PASS (fixture/mock only) | Unique provider transaction ID, immutable payment-reference terms, payload-digest conflict detection, SQLite `BEGIN IMMEDIATE`, and a one-payment-per-intent conditional update. Concurrent fixture events result in one paid intent. |
-| `SEPAY_SANDBOX_VERIFIED` | NOT RUN | No SePay Test Mode account/payload was used. Synthetic tests do not count as provider sandbox verification. |
+| `SEPAY_SANDBOX_VERIFIED` | PARTIAL | One Test Mode fake transaction was sent to the Worker. HTTP 200 arrived, but SePay rejected the body because it was not `{"success": true}`. The source fix is local only; repeat after deployment is required. No live transfer occurred. |
 | `SEPAY_ADMIN_DASHBOARD_VERIFIED` | NOT RUN | No OCB payment/event/exception dashboard or export view was added. Existing Admin pages were not changed to expose personal bank transactions. |
 | `OCB_COST_QUOTA_VERIFIED` | PARTIAL | Dashboard showed the Free plan. Public SePay pricing currently lists 50 transactions/month and allows overage billing; OCB is listed among supported banks. This does not verify an OCB-specific connection/VA fee or guarantee a zero-cost monthly total. No checkout is enabled. |
 | `HITMEOW_MOCK_FULFILLMENT_PASS` | NOT RUN for SePay | Existing Stars/supplier mock suites do not prove a SePay-to-order-to-HitMeow path. This isolated adapter intentionally does not write Telegram order rows, call supplier purchase, or deliver goods. |
-| `FINAL_REGRESSION_PASS` | PASS (offline) | Focused SePay suite **13/13** and full `unittest discover -q` **419/419 in 249.237 s** passed. `compileall`, `git diff --check`, and `docker compose config --quiet` passed. Fixture/mock only. |
+| `FINAL_REGRESSION_PASS` | PASS (current Worker slice) | Worker suite **20/20** and `npm run check` passed for the SePay acknowledgment fix. Earlier Python/SePay totals above refer to the historical isolated Python adapter and are not proof of this Worker path. |
 | `CLOUD_STAGING_VERIFIED` | BLOCKED | No cloud project/resources were created; the prior compatibility audit found the current source does not directly fit the proposed Worker/Pages + SQLite/threaded polling model. |
 | `OCB_LIVE_PAYMENT_VERIFIED` | NOT RUN | No real transfer or live webhook was made/received. The dashboard showed no received balance event. |
-| `PRODUCTION_READY` | NO | QR, public webhook, independent external checkout, provider sandbox, order/fulfillment integration, Admin review, and cloud/runtime gates are incomplete. |
+| `PRODUCTION_READY` | NO | Terms/consent approval and actual checkout remain disabled; successful SePay sandbox acknowledgment, cloud order/ledger, mock fulfillment, Admin review, and live-provider gates remain incomplete. |
 
 ## Implemented source
 
@@ -64,7 +72,8 @@ These are source/fixture tests only. They are not a SePay sandbox test, OCB tran
 2. In the owner-controlled SePay dashboard, confirm the payment-code template/prefix and any OCB/VA charges or overage exposure before enabling checkout. Current dashboard plan is Free, but public terms permit overage billing.
 3. Decide on an independently hosted non-Telegram storefront and a compatible public HTTPS runtime/database/queue before creating a webhook. Do not route Telegram digital goods to SePay/VietQR.
 4. Generate/serve QR locally from the confirmed OCB VA and payment-code contract; do not use a hosted QR service with private account data.
-5. Add provider Test Mode evidence, HTTP ingress authentication/response contract, durable retry/reconciliation, owner exception review, and an independent external-order/fulfillment bridge before any checkout can be enabled.
-6. Keep account/bank fields and keys in a local secret store only. No production values are needed for the current mock tests.
+5. Deploy the current webhook response-contract fix, then repeat a Test Mode unmatched event and verify SePay records HTTP 200 plus exactly `{"success": true}`. Separately verify the event/review row in staging SQL before claiming durable persistence. Keep the unmatched event unpaid and ensure it creates no fulfillment job.
+6. Before any checkout is enabled, obtain owner-approved terms and add provider Test Mode evidence for an actual mock order through payment, ledger, fulfillment and order lookup, plus durable retry/reconciliation and owner exception review.
+7. Keep account/bank fields and keys in encrypted staging secret stores only. No production values are needed for the current mock tests.
 
-No real payment, bank transfer, supplier purchase, refund, bot activation, webhook creation, cloud resource, paid service, or deployment was performed in this slice.
+No real payment, bank transfer, supplier purchase, refund, bot activation, or production deployment was performed. This continuation created only a SePay Test Mode webhook and fake transaction, stored staging secrets in encrypted Cloudflare bindings, and did not enable customer checkout.

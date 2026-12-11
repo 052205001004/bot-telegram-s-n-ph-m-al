@@ -171,7 +171,7 @@ test("webhook rejects missing, stale and forged authentication before database a
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("authenticated webhook calls the atomic RPC and only acknowledges its committed verdict", async () => {
+test("authenticated webhook calls the atomic RPC and returns SePay's exact delivery acknowledgment", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, options) => {
@@ -197,7 +197,7 @@ test("authenticated webhook calls the atomic RPC and only acknowledges its commi
       method: "POST", headers: { "x-sepay-timestamp": timestamp, "x-sepay-signature": sig }, body,
     }), sandboxEnv());
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { success: true, outcome: "confirmed" });
+    assert.deepEqual(await response.json(), { success: true });
     assert.equal(calls.length, 1);
     assert.match(calls[0].url, /\/rpc\/confirm_sepay_payment$/);
     const params = JSON.parse(calls[0].options.body);
@@ -214,6 +214,32 @@ test("authenticated webhook calls the atomic RPC and only acknowledges its commi
     assert.equal(Object.hasOwn(params, "p_account_number"), false);
     assert.equal(Object.hasOwn(params, "p_sub_account"), false);
     assert.notEqual(params.p_encrypted_payload, JSON.stringify(event));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("durably recorded unmatched payments are acknowledged without confirming an order", async () => {
+  const originalFetch = globalThis.fetch;
+  let rpcCalls = 0;
+  globalThis.fetch = async () => {
+    rpcCalls += 1;
+    return new Response(JSON.stringify({ success: false, outcome: "review", reason: "unknown_reference" }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const event = {
+      id: 8124, gateway: "OCB", transactionDate: "2026-12-11 12:00:00", accountNumber: "1234567890",
+      subAccount: "SBX12345", code: "TESTORDER123", transferType: "in", transferAmount: 1000,
+    };
+    const body = new TextEncoder().encode(JSON.stringify(event));
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const sig = await signature(timestamp, body);
+    const response = await worker.fetch(new Request("https://shop.example/webhooks/sepay", {
+      method: "POST", headers: { "x-sepay-timestamp": timestamp, "x-sepay-signature": sig }, body,
+    }), sandboxEnv());
+    assert.equal(rpcCalls, 1);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { success: true });
   } finally { globalThis.fetch = originalFetch; }
 });
 
