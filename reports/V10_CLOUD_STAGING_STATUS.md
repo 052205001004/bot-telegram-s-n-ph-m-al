@@ -2,7 +2,9 @@
 
 ## Telegram activation overlay — 2026-12-11
 
-The earlier BotFather observation below is superseded: `@LHBAppPremiumAI_Bot` was subsequently created and branded. The owner then confirmed its BotFather token was revoked. The new token-free webhook source is in [V10 Telegram Activation](V10_TELEGRAM_ACTIVATION.md), but that migration and Worker change are not deployed. No webhook is registered, and the revoked token is not used.
+The earlier BotFather observation below is superseded: `@LHBAppPremiumAI_Bot` was subsequently created and branded. The owner then confirmed its BotFather token was revoked. The token-free webhook source is in [V10 Telegram Activation](V10_TELEGRAM_ACTIVATION.md); the Worker source is now deployed, while its Supabase migration has not been run. No webhook is registered, and the revoked token is not used.
+
+The Worker code is now Git-deployed from `ac79cf2514f9200f63261f78dde8cee09a27293b` (ready version `2d690288`). `/api/config` returned MOCK with checkout/payments false; POST `/webhooks/telegram` without a secret returned 503. The third SQL migration is loaded in the staging editor but has not been executed; it awaits action-time confirmation because it grants execution of narrow RPCs to `service_role`.
 
 Updated: 2026-12-11 (Asia/Bangkok)
 Verified source base at kickoff: `c858ca76f0893440e09599f0e06c62b946739f7f` (`main` = `origin/main`). Final source checkpoint `1c4d722771f91cc383aa401fcecaab349b919e44` is pushed and fetch-verified as `origin/main`. GitHub Actions run [48743217041](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48743217041) passed both Python and Worker/PostgreSQL jobs on that SHA. The Pages preview now serves the VI/EN slogans; live `/api/config` remains MOCK with checkout/payments disabled. All measurements below are source/mock unless explicitly labelled cloud dashboard.
