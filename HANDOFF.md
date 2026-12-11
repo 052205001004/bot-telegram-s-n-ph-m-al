@@ -17,6 +17,7 @@ Source base `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` matched `origin/main`; ba
 - The page shows only orders needing review or ledger mismatch, compares expected order payment to payment ledger and expected fulfillment state, and displays mock supplier cost. IDs are shortened; customer, delivery, webhook, bank and review-detail payloads are never rendered. GET only; no payment approval, ledger mutation, cloud connection, checkout or deployment.
 - PostgreSQL harness provisions a disposable reader role with RLS and column-level SELECT only for the exact snapshot fields. Runtime rejects superuser/BYPASSRLS, table-level SELECT, write grants, writer RPC execution and any extra column SELECT; its SQL transaction is read-only. The end-to-end test drives this snapshot through the actual admin HTTP route and checks redaction and GET-only behavior.
 - Verification: `npm run test:postgres --prefix cloudflare/worker` passed **1/1**, including `LOCAL_POSTGRES_ADMIN_READER=PASS`; `.venv\Scripts\python.exe -m unittest test_admin_web -v` passed **41/41**; Worker syntax check and `git diff --check` pass. No cloud or live checks were run.
+- GitHub Actions run [48693754175](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48693754175) for source SHA `686c82450c14e40b46090221e0b32498dc2d4015` passed the full Python suite and Worker/PostgreSQL mock job.
 
 ## GitHub Actions Worker/PostgreSQL checks (2026-12-11)
 
