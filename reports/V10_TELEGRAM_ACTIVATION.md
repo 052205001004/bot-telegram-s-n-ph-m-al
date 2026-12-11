@@ -1,6 +1,14 @@
 # V10 Telegram activation status
 
-## Current result — 2026-12-11 (latest staging check)
+## V10.4 latest runtime acceptance — 2026-12-11 22:30 Asia/Bangkok
+
+Cloudflare Deployments showed Worker version `fbb03036` Ready at **100% traffic**, linked to source commit `b934741ad00e18abed0a64f6455fb133adb2b8bb` on `main`. Fresh messages in the logged-in Telegram Web chat for `@LHBAppPremiumAI_Bot` received bot-authored replies for `/menu`, `/search V10`, `/product V10-MOCK-159K`, and `/products`. The catalog replies expose only the staging fixture: `V10 Test Product (MOCK only)`, `LOCAL_INVENTORY`, 180,000 VND, available quantity 1. No purchase, payment, or supplier call occurred.
+
+Read-only HTTPS checks returned `/api/config` HTTP 200 with `mode=MOCK`, `checkout_enabled=false`, `payments_enabled=false`, and `/api/products` HTTP 200 with the same labelled fixture. In this check, neither a direct fresh `getWebhookInfo` response nor a per-invocation Cloudflare log trace was captured; the visible Telegram replies and current deployment allocation are the runtime evidence. The `503 webhook_disabled` response is reserved for `POST /webhooks/sepay` while payment mode is MOCK, and is the intended guard rather than a Telegram webhook failure.
+
+This closes the live acceptance gate only for these four read-only Telegram commands. `/admin` remains a truthful disabled-tools response; `/language` reports that selection is unavailable. Owner ID proof/admin authorization, cart, order history, wallet/credit, warranty/support workflows, Stars sandbox, payment/purchase/delivery, and full V10 acceptance remain open.
+
+## Previous runtime report — 2026-12-11 (superseded by V10.4 latest runtime acceptance above)
 
 ### V10.4 follow-up — 22:05 Asia/Bangkok
 
