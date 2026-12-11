@@ -547,7 +547,7 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("Telegram /admin and /language get explicit deduplicated status replies", async () => {
+test("Telegram menu, search, product, admin, and language commands route to deduplicated RPCs", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   const seenUpdates = new Set();
@@ -559,7 +559,7 @@ test("Telegram /admin and /language get explicit deduplicated status replies", a
     return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
   };
   try {
-    for (const [updateId, text] of [[201, "/catalog"], [202, "/admin"], [203, "/language"], [204, "/unsupported"]]) {
+    for (const [updateId, text] of [[201, "/catalog"], [202, "/admin"], [203, "/language"], [204, "/unsupported"], [205, "/menu"], [206, "/search V10 Test"], [207, "/product V10-MOCK-159K"]]) {
       const response = await worker.fetch(telegramRequest(telegramStart({ updateId, text })), telegramEnv());
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { ok: true, status: "queued" });
@@ -567,7 +567,7 @@ test("Telegram /admin and /language get explicit deduplicated status replies", a
     const replay = await worker.fetch(telegramRequest(telegramStart({ updateId: 203, text: "/language" })), telegramEnv());
     assert.equal(replay.status, 200);
     assert.deepEqual(await replay.json(), { ok: true, status: "duplicate" });
-    assert.equal(calls.length, 5);
+    assert.equal(calls.length, 8);
     assert.match(calls[0].url, /\/rpc\/accept_telegram_catalog$/);
     assert.match(calls[1].url, /\/rpc\/accept_telegram_command$/);
     assert.deepEqual(calls[1].body, { p_update_id: 202, p_chat_id: 5001, p_locale: "vi", p_command: "admin" });
@@ -575,6 +575,11 @@ test("Telegram /admin and /language get explicit deduplicated status replies", a
     assert.deepEqual(calls[2].body, { p_update_id: 203, p_chat_id: 5001, p_locale: "vi", p_command: "language" });
     assert.match(calls[3].url, /\/rpc\/accept_telegram_start$/);
     assert.match(calls[4].url, /\/rpc\/accept_telegram_command$/);
+    assert.deepEqual(calls[4].body, { p_update_id: 205, p_chat_id: 5001, p_locale: "vi", p_command: "menu" });
+    assert.match(calls[5].url, /\/rpc\/accept_telegram_product_query$/);
+    assert.deepEqual(calls[5].body, { p_update_id: 206, p_chat_id: 5001, p_locale: "vi", p_action: "search", p_query: "V10 Test" });
+    assert.match(calls[6].url, /\/rpc\/accept_telegram_product_query$/);
+    assert.deepEqual(calls[6].body, { p_update_id: 207, p_chat_id: 5001, p_locale: "vi", p_action: "product", p_query: "V10-MOCK-159K" });
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -662,6 +667,27 @@ test("catalog command degrades to the durable welcome only when its RPC is absen
     assert.deepEqual(await response.json(), { ok: true, status: "queued" });
     assert.match(calls[0], /\/rpc\/accept_telegram_catalog$/);
     assert.match(calls[1], /\/rpc\/accept_telegram_start$/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Telegram search and product detail input is bounded and invalid queries never reach the RPC", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), body: JSON.parse(options.body) });
+    return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+  };
+  try {
+    for (const [updateId, text] of [[301, "/search "], [302, `/search ${"x".repeat(81)}`], [303, "/product sku/with/slash"]]) {
+      const response = await worker.fetch(telegramRequest(telegramStart({ updateId, text })), telegramEnv());
+      assert.equal(response.status, 200);
+      assert.match(calls.at(-1).url, /\/rpc\/accept_telegram_start$/);
+    }
+    const valid = await worker.fetch(telegramRequest(telegramStart({ updateId: 304, text: "/product sku-1" })), telegramEnv());
+    assert.deepEqual(await valid.json(), { ok: true, status: "queued" });
+    assert.equal(calls.length, 4);
+    assert.match(calls[3].url, /\/rpc\/accept_telegram_product_query$/);
+    assert.equal(calls[3].body.p_query, "sku-1");
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -793,7 +819,7 @@ test("scheduled Telegram delivery uses the encrypted-store token and marks uncer
     assert.match(telegramCall.url, /mock-token-not-a-real-credential\/sendMessage$/);
     assert.deepEqual(JSON.parse(telegramCall.options.body), {
       chat_id: 5001,
-      text: "LHBAppPremiumAI Shop | AI & Premium Apps\nAll Your Premium Apps in One Place.\nThe catalog is being prepared. Support: @Lehoaibao09",
+      text: "LHBAppPremiumAI Shop | AI & Premium Apps\nAll Your Premium Apps in One Place.\n\n/menu — main menu\n/products — browse catalog\n/search <keyword> — search products\n/product <SKU> — product details\n\nSupport: @Lehoaibao09\nPayments and ordering are disabled during testing.",
     });
     const finish = calls.find((call) => call.url.endsWith("/rpc/finish_telegram_outbox"));
     assert.ok(finish);

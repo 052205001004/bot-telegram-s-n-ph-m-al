@@ -17,6 +17,8 @@ TELEGRAM_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000
 TELEGRAM_SQL = TELEGRAM_PATH.read_text(encoding="utf-8-sig").lower()
 TELEGRAM_COMMAND_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000600_telegram_command_replies.sql"
 TELEGRAM_COMMAND_SQL = TELEGRAM_COMMAND_PATH.read_text(encoding="utf-8-sig").lower()
+TELEGRAM_MENU_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000700_telegram_menu_search.sql"
+TELEGRAM_MENU_SQL = TELEGRAM_MENU_PATH.read_text(encoding="utf-8-sig").lower()
 
 
 class SupabaseMigrationContractTests(unittest.TestCase):
@@ -50,6 +52,21 @@ class SupabaseMigrationContractTests(unittest.TestCase):
         self.assertIn("insert into public.telegram_outbox(update_id, chat_id, locale, message_text)", TELEGRAM_COMMAND_SQL)
         self.assertIn("revoke all on function public.accept_telegram_command", TELEGRAM_COMMAND_SQL)
         self.assertIn("to service_role", TELEGRAM_COMMAND_SQL)
+
+    def test_telegram_menu_search_and_product_details_are_private_mock_only_and_deduplicated(self):
+        self.assertIn("p_command not in ('admin', 'language', 'menu')", TELEGRAM_MENU_SQL)
+        self.assertRegex(TELEGRAM_MENU_SQL, r"create function public\.accept_telegram_product_query\(\s*p_update_id bigint,\s*p_chat_id bigint,\s*p_locale text,\s*p_action text,\s*p_query text\s*\)")
+        self.assertIn("p_action not in ('search', 'product')", TELEGRAM_MENU_SQL)
+        self.assertIn("length(query_value) > 80", TELEGRAM_MENU_SQL)
+        self.assertIn("p.active and p.show_telegram and p.source_mode = 'mock'", TELEGRAM_MENU_SQL)
+        self.assertIn("p.source_type <> 'supplier_api' or p.source_product_key is not null", TELEGRAM_MENU_SQL)
+        self.assertIn("on conflict (update_id) do nothing", TELEGRAM_MENU_SQL)
+        self.assertIn("'duplicate'", TELEGRAM_MENU_SQL)
+        self.assertIn("p.price_vnd::text", TELEGRAM_MENU_SQL)
+        self.assertNotIn("p.cost_vnd", TELEGRAM_MENU_SQL)
+        self.assertIn("revoke all on function public.accept_telegram_product_query", TELEGRAM_MENU_SQL)
+        self.assertIn("to service_role", TELEGRAM_MENU_SQL)
+        self.assertNotRegex(TELEGRAM_MENU_SQL, r"grant\s+(?:select|insert|update|delete|all).*telegram_(?:update_receipts|outbox)")
         self.assertNotRegex(TELEGRAM_COMMAND_SQL, r"\b(raw_update|username|password|otp|cookie|token)\b")
 
     def test_service_role_followup_is_read_limited_and_keeps_rpc_workflow(self):

@@ -453,27 +453,38 @@ async function handleTelegram(request, env, ctx) {
     if (!product || typeof product !== "object" || Array.isArray(product)) return json({ ok: true, status: "rejected" });
   }
   const catalogCommand = ["products", "catalog", "categories"].includes(command.command) && !command.args;
+  const queryCommand = command.command === "search" || command.command === "product";
+  const validQuery = queryCommand && command.args.trim().length > 0 && command.args.trim().length <= 80
+    && (command.command !== "product" || /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(command.args.trim()));
   const supported = command.command === "start" && !command.args
     || catalogCommand
-    || ["admin", "language"].includes(command.command) && !command.args
+    || ["admin", "language", "menu"].includes(command.command) && !command.args
+    || validQuery
     || command.command === "admin_product_add" && Boolean(product)
     || command.command === "admin_product_state" && Boolean(productState);
   // The catalog reply needs the separately reviewed hybrid schema. Older
   // staging projects still queue the durable welcome when that RPC is missing.
-  const acceptedCommand = catalogCommand ? "catalog" : supported ? command.command : "start";
+  const acceptedCommand = catalogCommand ? "catalog" : queryCommand && validQuery ? "product_query" : supported ? command.command : "start";
   try {
     const startParams = {
       p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
     };
     const procedure = acceptedCommand === "catalog" ? "accept_telegram_catalog"
-      : ["admin", "language"].includes(acceptedCommand) ? "accept_telegram_command"
+      : acceptedCommand === "product_query" ? "accept_telegram_product_query"
+        : ["admin", "language", "menu"].includes(acceptedCommand) ? "accept_telegram_command"
       : acceptedCommand === "admin_product_add" ? "create_hybrid_product"
         : acceptedCommand === "admin_product_state" ? "set_hybrid_product_state" : "accept_telegram_start";
-    const params = ["admin", "language"].includes(acceptedCommand) ? {
+    const params = ["admin", "language", "menu"].includes(acceptedCommand) ? {
       p_update_id: command.updateId,
       p_chat_id: command.chatId,
       p_locale: command.locale,
       p_command: acceptedCommand,
+    } : acceptedCommand === "product_query" ? {
+      p_update_id: command.updateId,
+      p_chat_id: command.chatId,
+      p_locale: command.locale,
+      p_action: command.command,
+      p_query: command.args.trim(),
     } : acceptedCommand === "admin_product_add" ? {
       p_update_id: command.updateId,
       p_chat_id: command.chatId,
@@ -487,16 +498,17 @@ async function handleTelegram(request, env, ctx) {
       p_state: productState.state,
     } : startParams;
     let result;
-    let usedCatalogFallback = false;
+    let usedCompatibilityFallback = false;
     try {
       result = await rpc(env, procedure, params);
     } catch (error) {
-      if (acceptedCommand !== "catalog" || !["PGRST202", "42883"].includes(error?.code)) throw error;
+      if (!["catalog", "product_query", "menu"].includes(acceptedCommand)
+          || !["PGRST202", "42883"].includes(error?.code)) throw error;
       result = await rpc(env, "accept_telegram_start", startParams);
-      usedCatalogFallback = true;
+      usedCompatibilityFallback = true;
     }
     const outcome = Array.isArray(result) ? result[0] : result;
-    const effectiveCommand = usedCatalogFallback ? "start" : acceptedCommand;
+    const effectiveCommand = usedCompatibilityFallback ? "start" : acceptedCommand;
     const acceptable = effectiveCommand === "admin_product_add"
       ? ["created", "duplicate", "duplicate_sku", "invalid_product"]
       : effectiveCommand === "admin_product_state"
@@ -512,7 +524,7 @@ async function handleTelegram(request, env, ctx) {
     if (["queued", "created", "updated"].includes(outcome.status)) {
       ctx?.waitUntil?.(sendTelegramOutboxOne(env));
     }
-    console.info("telegram", { event: "private_update", command: command.command, outcome: usedCatalogFallback ? "catalog_unavailable_welcome_queued" : outcome.status });
+    console.info("telegram", { event: "private_update", command: command.command, outcome: usedCompatibilityFallback ? "feature_rpc_unavailable_welcome_queued" : outcome.status });
     return json({ ok: true, status: outcome.status === "invalid_product" || outcome.status === "duplicate_sku" ? "rejected" : outcome.status });
   } catch {
     // Telegram retries non-2xx responses. The database RPC claims update_id and
@@ -530,8 +542,8 @@ async function sendTelegramOutboxOne(env) {
   if (!item || !Number.isSafeInteger(item.update_id) || !Number.isSafeInteger(item.chat_id)
       || !["vi", "en"].includes(item.locale)) return;
   const text = typeof item.message_text === "string" && item.message_text.length > 0 ? item.message_text : item.locale === "vi"
-    ? "LHBAppPremiumAI Shop | Tài khoản AI & App Premium\nMọi ứng dụng Premium – Một nơi duy nhất.\nDanh mục đang được hoàn thiện. Hỗ trợ: @Lehoaibao09"
-    : "LHBAppPremiumAI Shop | AI & Premium Apps\nAll Your Premium Apps in One Place.\nThe catalog is being prepared. Support: @Lehoaibao09";
+    ? "LHBAppPremiumAI Shop | Tài khoản AI & App Premium\nMọi ứng dụng Premium – Một nơi duy nhất.\n\n/menu — menu chính\n/products — xem danh mục\n/search <từ khóa> — tìm sản phẩm\n/product <SKU> — xem chi tiết\n\nHỗ trợ: @Lehoaibao09\nThanh toán và đặt hàng đang tắt trong giai đoạn thử nghiệm."
+    : "LHBAppPremiumAI Shop | AI & Premium Apps\nAll Your Premium Apps in One Place.\n\n/menu — main menu\n/products — browse catalog\n/search <keyword> — search products\n/product <SKU> — product details\n\nSupport: @Lehoaibao09\nPayments and ordering are disabled during testing.";
   let sent = false;
   try {
     const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
