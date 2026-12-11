@@ -47,7 +47,7 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 
 ## Gates still open
 
-1. Verify a real Telegram Login Widget session on the registered staging Worker hostname, then exercise product/category/manual-service UI while authenticated.
+1. Owner Telegram Login Widget session is verified on the registered staging hostname; dashboard and inventory reads were exercised. Authenticated product/category/manual-service mutations still need live UI acceptance.
 2. Complete the live authenticated role audit for `authenticated` and `service_role`; local PostgreSQL tests already cover grants and RLS.
 3. Owner-authenticate the deployed read-only inventory and product-audit UI; then complete Admin operations for customer directory, warranty, refunds/compensation, notifications, financial detail, HitMeow read-only catalog/balance, and Telegram workflow parity. Manual-service queue is deployed but awaits an authenticated owner UI test.
 4. `/language` responds safely but selection remains unavailable; implement/enable it only after privacy/terms review and the required migration/flag checks.
@@ -68,9 +68,18 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 - Admin UI replaces the unavailable inventory placeholder with a count-only table. Refresh remains read-only; stock import/adjustment is not exposed until an atomic inventory ledger and payload handling are implemented.
 - Source checkpoint `679b45940630cfbdc3aed30d95549dab28574e3c` is pushed to `main`; `origin/main` matched. GitHub Actions run `48850298538` passed for this exact SHA.
 - Cloudflare dashboard showed deployment row `71911107` (“Add read-only Admin inventory view”) in `Ready` state at **100% traffic**, linked to the exact source SHA above. This dashboard row is the available deployment identifier; no separate version UUID was exposed in the row.
-- Live probes: `/admin.js` returns 200 and includes `/api/admin/inventory`; unauthenticated inventory access returns 401; `/api/config` remains `MOCK` with checkout and payments disabled. This verifies deployment and fail-closed access, not owner-authenticated rendering.
+- Live probes: `/admin.js` returns 200 and includes `/api/admin/inventory`; unauthenticated inventory access returns 401; `/api/config` remains `MOCK` with checkout and payments disabled. Owner-authenticated rendering is recorded in the login-fix checkpoint below.
 - Local checks on this source: Worker tests **45/45**, `npm run check`, `node --check cloudflare/storefront/admin.js`, `git diff --check`, and isolated PostgreSQL 16 integration **1/1**. The database fixture verifies 3 on hand, 1 reserved, 2 available, with response redaction. No staging schema change, cloud fixture, or transaction was needed.
-- Next: owner must complete Telegram Login Widget authorization before the authenticated inventory UI can be accepted. Inventory writes remain unavailable.
+- Inventory writes remain unavailable pending a separately designed and tested atomic ledger.
+
+## Admin Login Widget runtime fix — 2026-12-12
+
+- Reproduction: owner clicked the Telegram `Log in as` button, but the sign-in card stayed over the dashboard. Browser Network events showed `POST /api/admin/session` **200** and the authenticated overview request **200**; there were no browser console errors.
+- Root cause: the login callback successfully set `#sign-in[hidden]` and revealed `#app`, but `.login-wrap { display:grid }` overrode the browser's default hidden styling. The dashboard was loaded behind a still-visible login card.
+- Fix: `admin.css` now explicitly applies `display:none!important` to `#sign-in[hidden]` and `#app[hidden]`. A source regression test failed before the change and passes afterward.
+- Source commit `595b45d6bea3fe5bf79da9cce7bb55f8e11d5c0d` is pushed and matches `origin/main`; GitHub Actions run `48855395602` passed on the exact SHA. Cloudflare deployment row `11d32072` is Ready at **100% traffic** and links to this SHA.
+- Post-deploy browser verification: reload sent authenticated `GET /api/admin/session` **200** and overview **200**; the login card disappeared and the owner dashboard rendered. The authenticated inventory screen then requested `GET /api/admin/inventory` **200** and displayed the staging fixture `V10-MOCK-159K`: 1 on hand, 0 reserved, 1 available. This verifies login plus those reads only; protected mutations and other Admin flows remain separate acceptance gates.
+- Safety state stayed `MOCK`; checkout and payments remained disabled. No supplier call, purchase, real transaction, migration, or cloud data fixture was used for this fix.
 
 ## Handoff
 
