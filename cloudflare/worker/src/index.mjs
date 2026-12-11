@@ -403,12 +403,15 @@ async function handleTelegram(request, env) {
     return json({ error: "invalid_update" }, 400);
   }
   const command = privateTelegramCommand(update, env.TELEGRAM_BOT_USERNAME || "");
-  // Group traffic is intentionally ignored. All other unsupported updates receive
-  // a retryable response so callbacks, pre-checkout, Stars payments, and private
-  // commands cannot be silently acknowledged as processed.
+  // Group traffic and non-command private messages are ignored. Successful-payment
+  // updates remain retryable until payment processing exists. Returning 503 for
+  // ordinary commands wedges Telegram's webhook retry queue.
   if (!command) {
     if (update.message?.chat?.type && update.message.chat.type !== "private") return json({ ok: true, ignored: true });
-    return json({ error: "unsupported_update" }, 503);
+    if (update.message?.successful_payment || update.pre_checkout_query) {
+      return json({ error: "unsupported_payment_update" }, 503);
+    }
+    return json({ ok: true, ignored: true });
   }
   if (command.command === "admin_product_add" && !telegramAdminAllowed(command.actorId, env.TELEGRAM_ADMIN_IDS)) {
     // Do not leak whether an administrator allowlist exists or which IDs it contains.
@@ -421,15 +424,14 @@ async function handleTelegram(request, env) {
     if (!product || typeof product !== "object" || Array.isArray(product)) return json({ ok: true, status: "rejected" });
   }
   const supported = command.command === "start" && !command.args
-    || command.command === "products" && !command.args
     || command.command === "admin_product_add" && Boolean(product);
-  if (!supported) return json({ error: "unsupported_update" }, 503);
+  // Staging has only the durable /start receipt/outbox migration today. Reuse its
+  // idempotent welcome for unsupported commands so they are answered and cannot
+  // poison the retry queue; this does not implement the command's business logic.
+  const acceptedCommand = supported ? command.command : "start";
   try {
-    const procedure = command.command === "start" ? "accept_telegram_start"
-      : command.command === "products" ? "accept_telegram_catalog" : "create_hybrid_product";
-    const params = command.command === "start" ? {
-      p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
-    } : command.command === "products" ? {
+    const procedure = acceptedCommand === "start" ? "accept_telegram_start" : "create_hybrid_product";
+    const params = acceptedCommand === "start" ? {
       p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
     } : {
       p_update_id: command.updateId,
@@ -439,7 +441,7 @@ async function handleTelegram(request, env) {
     };
     const result = await rpc(env, procedure, params);
     const outcome = Array.isArray(result) ? result[0] : result;
-    const acceptable = command.command === "admin_product_add"
+    const acceptable = acceptedCommand === "admin_product_add"
       ? ["created", "duplicate", "duplicate_sku", "invalid_product"]
       : ["queued", "duplicate"];
     if (!outcome || !acceptable.includes(outcome.status)) {

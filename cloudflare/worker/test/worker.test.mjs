@@ -437,7 +437,7 @@ test("Telegram webhook fails closed when disabled or unauthenticated before data
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("Telegram webhook bounds and validates updates, ignores group messages, and only queues private /start", async () => {
+test("Telegram webhook bounds and validates updates, ignores group messages, and queues private /start", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, options) => {
@@ -455,25 +455,53 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
     assert.equal(group.status, 200);
     assert.deepEqual(await group.json(), { ok: true, ignored: true });
     const otherCommand = await worker.fetch(telegramRequest(telegramStart({ text: "/admin" })), telegramEnv());
-    assert.equal(otherCommand.status, 503);
-    assert.deepEqual(await otherCommand.json(), { error: "unsupported_update" });
+    assert.equal(otherCommand.status, 200);
+    assert.deepEqual(await otherCommand.json(), { ok: true, status: "queued" });
     const otherBotCommand = await worker.fetch(telegramRequest(telegramStart({ text: "/start@SomeOtherBot" })), telegramEnv());
-    assert.equal(otherBotCommand.status, 503, "a bot-targeted command is accepted only for this bot's username");
+    assert.equal(otherBotCommand.status, 200, "commands for other bots are acknowledged without processing");
+    assert.deepEqual(await otherBotCommand.json(), { ok: true, ignored: true });
     const paymentUpdate = await worker.fetch(telegramRequest({
       update_id: 102,
       message: { chat: { id: 5001, type: "private" }, from: { id: 5001 }, successful_payment: { currency: "XTR", total_amount: 1 } },
     }), telegramEnv());
     assert.equal(paymentUpdate.status, 503, "unimplemented Stars payments are not acknowledged as processed");
+    const preCheckoutUpdate = await worker.fetch(telegramRequest({ update_id: 103, pre_checkout_query: { id: "mock-only" } }), telegramEnv());
+    assert.equal(preCheckoutUpdate.status, 503, "unimplemented pre-checkout updates remain retryable");
     const privateStart = await worker.fetch(telegramRequest(telegramStart({ language: "vi-VN", text: "/start@LHBAppPremiumAI_Bot" })), telegramEnv());
     assert.equal(privateStart.status, 200);
     assert.deepEqual(await privateStart.json(), { ok: true, status: "queued" });
-    assert.equal(calls.length, 1);
-    assert.match(calls[0].url, /\/rpc\/accept_telegram_start$/);
-    assert.deepEqual(calls[0].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi" });
+    assert.equal(calls.length, 2);
+    assert.match(calls[1].url, /\/rpc\/accept_telegram_start$/);
+    assert.deepEqual(calls[1].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi" });
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("hybrid catalog Telegram commands share the catalog RPC and fail closed for unlisted admins", async () => {
+test("Telegram webhook acknowledges unsupported private commands through the deduplicated welcome outbox", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const seenUpdates = new Set();
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), body: JSON.parse(options.body) });
+    const updateId = calls.at(-1).body.p_update_id;
+    if (seenUpdates.has(updateId)) return new Response(JSON.stringify({ status: "duplicate" }), { status: 200 });
+    seenUpdates.add(updateId);
+    return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+  };
+  try {
+    for (const [updateId, text] of [[201, "/catalog"], [202, "/admin"], [203, "/language"]]) {
+      const response = await worker.fetch(telegramRequest(telegramStart({ updateId, text })), telegramEnv());
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { ok: true, status: "queued" });
+    }
+    const replay = await worker.fetch(telegramRequest(telegramStart({ updateId: 203, text: "/language" })), telegramEnv());
+    assert.equal(replay.status, 200);
+    assert.deepEqual(await replay.json(), { ok: true, status: "duplicate" });
+    assert.equal(calls.length, 4);
+    assert.ok(calls.every(({ url }) => url.endsWith("/rpc/accept_telegram_start")));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("hybrid catalog command reports through the durable welcome and product creation fails closed for unlisted admins", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, options) => {
@@ -483,7 +511,7 @@ test("hybrid catalog Telegram commands share the catalog RPC and fail closed for
   try {
     const catalog = await worker.fetch(telegramRequest(telegramStart({ text: "/products" })), telegramEnv());
     assert.deepEqual(await catalog.json(), { ok: true, status: "queued" });
-    assert.match(calls[0].url, /\/rpc\/accept_telegram_catalog$/);
+    assert.match(calls[0].url, /\/rpc\/accept_telegram_start$/);
     assert.deepEqual(calls[0].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi" });
 
     const product = {
