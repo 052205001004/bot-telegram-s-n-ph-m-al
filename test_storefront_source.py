@@ -24,6 +24,9 @@ class StorefrontSourceTests(unittest.TestCase):
         self.assertNotIn("localStorage", admin_js)
         self.assertIn('"/api/admin/session"', admin_js)
         self.assertIn('"/api/admin/products"', admin_js)
+        self.assertIn('api("/api/admin/categories")', admin_js)
+        self.assertIn('p.publication_state === "published" ? "Ẩn" : "Xuất bản"', admin_js)
+        self.assertIn('p.publication_state === "published" ? "hidden" : "published"', admin_js)
         self.assertIn('"same-origin"', admin_js)
         self.assertNotRegex(admin_js + admin_html, r"(?:service_role|TELEGRAM_BOT_TOKEN|sb_secret_|tgb_)")
 

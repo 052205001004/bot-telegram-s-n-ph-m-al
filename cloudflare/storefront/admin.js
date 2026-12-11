@@ -29,7 +29,11 @@ window.onTelegramAuth = async (user) => {
 
 async function load(view) {
   if (view === "overview") state.overview = await api("/api/admin/overview");
-  if (view === "products") state.products = (await api("/api/admin/products")).products || [];
+  if (view === "products") {
+    const [products, categories] = await Promise.all([api("/api/admin/products"), api("/api/admin/categories")]);
+    state.products = products.products || [];
+    state.categories = categories.categories || [];
+  }
   if (view === "categories") state.categories = (await api("/api/admin/categories")).categories || [];
   if (view === "orders") state.orders = (await api("/api/admin/orders")).orders || [];
 }
@@ -44,7 +48,12 @@ function overviewView() {
 }
 
 function productsView() {
-  const rows = state.products.map(p => `<tr><td><b>${esc(p.title)}</b><small style="display:block;color:#aaa6bc;margin-top:4px">${esc(p.sku)}</small></td><td>${esc(p.category_key || "—")}</td><td>${esc(p.source_type)}</td><td>${money(p.price_vnd)}</td><td>${money(p.cost_vnd)}</td><td><span class="pill ${p.publication_state === "published" ? "green" : "gold"}">${esc(p.publication_state)}</span></td><td><button class="btn secondary" data-edit="${esc(p.id)}">Sửa</button> <button class="btn secondary" data-copy="${esc(p.id)}">Sao chép</button> <button class="btn warn" data-state="${esc(p.id)}" data-next="${p.publication_state === "hidden" ? "published" : "hidden"}">${p.publication_state === "hidden" ? "Hiện" : "Ẩn"}</button></td></tr>`).join("");
+  const rows = state.products.map(p => {
+    const stateAction = p.publication_state === "archived"
+      ? `<button class="btn secondary" disabled>Đã lưu trữ</button>`
+      : `<button class="btn ${p.publication_state === "published" ? "warn" : "secondary"}" data-state="${esc(p.id)}" data-next="${p.publication_state === "published" ? "hidden" : "published"}">${p.publication_state === "published" ? "Ẩn" : "Xuất bản"}</button>`;
+    return `<tr><td><b>${esc(p.title)}</b><small style="display:block;color:#aaa6bc;margin-top:4px">${esc(p.sku)}</small></td><td>${esc(p.category_key || "—")}</td><td>${esc(p.source_type)}</td><td>${money(p.price_vnd)}</td><td>${money(p.cost_vnd)}</td><td><span class="pill ${p.publication_state === "published" ? "green" : "gold"}">${esc(p.publication_state)}</span></td><td><button class="btn secondary" data-edit="${esc(p.id)}">Sửa</button> <button class="btn secondary" data-copy="${esc(p.id)}">Sao chép</button> ${stateAction}</td></tr>`;
+  }).join("");
   return `<section class="panel"><div class="panel-head"><div><h2>Product catalog</h2><p>Catalog dùng chung với Telegram. Supplier API chỉ là mapping; chưa đồng bộ hay mua hàng live.</p></div><button class="btn" id="new-product">＋ Tạo sản phẩm</button></div><div class="table-wrap"><table><thead><tr><th>Sản phẩm</th><th>Danh mục</th><th>Nguồn</th><th>Giá bán</th><th>Giá vốn</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>${rows || `<tr><td colspan="7">Chưa có sản phẩm.</td></tr>`}</tbody></table></div></section><section class="panel" id="editor" hidden></section>`;
 }
 

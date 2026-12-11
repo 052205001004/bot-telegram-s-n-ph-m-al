@@ -10,8 +10,8 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 |---|---|---|---|
 | Owner authentication | Telegram Login Widget signed-payload verifier; allowlist checked on every short-lived HttpOnly session request. | Forgery, stale payload, non-owner, cookie tamper, expiry and allowlist revocation tests. | Mock-tested; not live domain verified. |
 | Admin shell | `cloudflare/storefront/admin.html`, `admin.css`, `admin.js`; separate `/admin` route and restrictive CSP. | Source contract test; unauthenticated APIs fail closed. | Redirect fix deployed: live `GET /admin` returns HTTP 200 `text/html`; post-fix Worker version ID was not captured. |
-| Shared product catalog | `admin_save_product`, `admin_set_product_state`, `admin_list_hybrid_products`; product audit and request idempotency. | PostgreSQL 16 integration creates, replays, publishes and confirms same product appears in shared catalog. | Mock/database tested. |
-| Category management | RLS-protected category table and owner Worker RPCs. | Local integration creates category and reads it back. | Mock/database tested. |
+| Shared product catalog | `admin_save_product`, `admin_set_product_state`, `admin_list_hybrid_products`; product audit and request idempotency. | PostgreSQL 16 integration creates, replays, publishes and confirms same product appears in shared catalog. | Backend mock/database tested; Admin UI now loads shared categories for product editing and offers draft/hidden → publish plus published → hide controls. UI change awaits its Worker rollout and authenticated browser verification. |
+| Category management | RLS-protected category table and owner Worker RPCs. | Local integration creates category and reads it back. | Backend mock/database tested; live UI action remains gated on Admin login setup. |
 | Dashboard/order reads | `admin_dashboard_snapshot`, `admin_list_orders`; bounded projections omit customer credentials, delivery payload and PII. | Local Worker/PostgreSQL assertions. | Mock/database tested. |
 | Supplier markup | Supplier-mapped products derive retail price from cost and markup (default 13%). Supplier publish remains blocked until contract verification. | PostgreSQL fixture asserts 159,000 VND cost → 179,670 VND at 13%, and rejects publish. | Mock/database tested; no HitMeow request. |
 | Browser/database boundary | No service key in browser, no direct DB grants for category/idempotency storage; same-origin mutations; HttpOnly/Secure/SameSite cookie. | Unit/static and PostgreSQL privilege tests. | Migration applied to staging; live read-only checks saw both tables and RLS enabled, and `anon` cannot execute the dashboard RPC. Full live role audit is pending; local PostgreSQL assertions cover the complete grant set. |
@@ -33,6 +33,7 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 
 - Worker unit tests after the redirect fix: `npm test` — **45/45 passed**.
 - Worker source checks: `npm run check` — **passed**.
+- Admin storefront source contract: `python -m unittest test_storefront_source -v` — **7/7 passed**; `node --check cloudflare/storefront/admin.js` passed after the product publish/category-loading change.
 - Isolated PostgreSQL 16 worker integration: `npm run test:postgres` — **1/1 passed**. It exercised migration, Worker Admin category/product APIs, replay safety, lifecycle, 13% markup, overview and public shared catalog with fixture data only.
 - GitHub Actions run `48839950102` passed Python and Worker/PostgreSQL jobs for exact commit `9f7898981b1b993ac47f7d780fcdfecb900c8da1`.
 - Supabase migration source contracts: `.\\work\\v10_4_venv\\Scripts\\python.exe -m unittest test_supabase_migration -v` — **18/18 passed**.
@@ -42,8 +43,8 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 
 ## Gates still open
 
-1. Complete the live authenticated role audit for `authenticated` and `service_role`; local PostgreSQL tests already cover grants and RLS.
-2. Register the staging Worker hostname with BotFather `/setdomain`; verify Telegram Login Widget against the owner account and test the Admin UI while authenticated.
+1. Deploy the latest Admin UI product action change, register the staging Worker hostname with BotFather `/setdomain`, and verify Telegram Login Widget plus product/category flows while authenticated.
+2. Complete the live authenticated role audit for `authenticated` and `service_role`; local PostgreSQL tests already cover grants and RLS.
 3. Complete and connect admin operations for inventory, manual-service jobs, customer directory, warranty, refunds/compensation, notifications, financial audit, HitMeow read-only catalog/balance, and Telegram workflow parity. Those are not implemented by this slice.
 4. `/language` responds safely but selection remains unavailable; implement/enable it only after privacy/terms review and the required migration/flag checks.
 5. SePay test mode, HitMeow read-only and any live supplier behavior remain unverified. No payment, supplier purchase, secret readout or opening was performed.

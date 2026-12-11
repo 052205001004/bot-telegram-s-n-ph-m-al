@@ -8,6 +8,8 @@
 - [ ] Complete live `authenticated`/`service_role` role checks; local PostgreSQL integration covers grants and RLS.
 - [x] Fresh Telegram Web check: `/start`, `/admin`, and `/language` each received one actual bot-authored reply. `/language` clearly says selection is unavailable; web Admin login and protected actions remain unverified.
 - [x] `TELEGRAM_START_VERIFIED` is PASS for the new `/start` observation. Prior historical silence was not reproduced; its cause remains undetermined.
+- [x] Admin product panel now loads categories with products, lets draft/hidden items publish and published items hide, and blocks state changes for archived entries. Source contract, JavaScript syntax and diff checks pass.
+- [ ] Roll out the latest product-panel update and verify it through an authenticated Admin session; BotFather domain registration is required for Telegram Login Widget.
 - Worker tests after route fix: **45/45**, PostgreSQL integration **1/1**, `npm run check` passes; exact-SHA GitHub Actions `48839950102` passed. Checkout remains disabled; no real payment/supplier transaction used.
 
 
