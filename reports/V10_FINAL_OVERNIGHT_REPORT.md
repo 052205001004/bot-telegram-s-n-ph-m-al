@@ -41,6 +41,7 @@ The mock migration now passes on an isolated PostgreSQL 16 instance. The first e
 | `DYNAMIC_VIETQR_VERIFIED` | PARTIAL (mock) | Offline PNG generated with fixture; no provider scan.
 | `LOCAL_POSTGRES_MIGRATION_PASS` | PASS (isolated local PostgreSQL 16) | Migration applied to a disposable DB; mock order, payment, exact replay, changed-payload review, transaction rollback, fulfillment, ledger cost, append-only rejection, RLS and RPC grants passed. Not Supabase cloud.
 | `LOCAL_WORKER_POSTGRES_E2E_PASS` | PASS (fixture only) | Worker catalog/checkout, locally generated QR, fake signed webhook, DB payment ledger, repeat webhook, scheduled mock inventory fulfillment and order lookup passed. No SePay Test Mode or HitMeow API call.
+| `LOCAL_POSTGRES_BACKUP_RESTORE_PASS` | PASS (fixture only) | Logical dump from a temporary source DB restored into a second temporary DB; disabled checkout, fulfilled order, payment/cost ledger, and one-time delivery state persisted. Re-running fulfillment made no change. This does not verify cloud backup, globals/ACLs, encryption, retention, RPO or RTO; see [rehearsal report](V10_POSTGRES_BACKUP_RESTORE_REHEARSAL.md).
 | `SUPABASE_DATABASE_VERIFIED` | BLOCKED | Cloud project is healthy, but migration remains unapplied there.
 | `CLOUDFLARE_WORKER_DEPLOYED` | BLOCKED | No Worker URL; Wrangler dry-run did not start.
 | `SEPAY_SANDBOX_END_TO_END_PASS` | NOT RUN | No sandbox webhook/event.

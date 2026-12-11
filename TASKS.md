@@ -7,10 +7,11 @@
 - [x] Full Python regression after migration fix: 432/432 in 151.727 s; focused migration tests 8/8; isolated PostgreSQL 16 integration pass.
 - [x] Reusable Worker → PostgreSQL end-to-end harness: `npm run test:postgres --prefix cloudflare/worker` (catalog, checkout, fake HMAC webhook, ledger, scheduled mock fulfillment and retry).
 - [x] Apply migration and run order/payment/replay/rollback/ledger/mock fulfillment tests on disposable local PostgreSQL 16.
+- [x] Local PostgreSQL backup/restore rehearsal: fixture database → `pg_dump` → second temporary database; checkout disabled, order/ledger preserved, completed fulfillment not repeated. See [rehearsal report](reports/V10_POSTGRES_BACKUP_RESTORE_REHEARSAL.md); cloud backup remains pending.
 - [ ] Apply the migration to Supabase cloud and verify that runtime separately; cloud remains untouched.
 - [ ] Deploy Cloudflare Worker; no Worker URL exists. Wrangler is incomplete; the dashboard has an empty Pages project `lhbapp-premium-preview`, but Chrome blocked file upload until the owner enables “Allow access to file URLs” for the Codex extension (report updated; no files deployed).
 - [ ] Configure owner-controlled SePay OCB Test Mode credentials/receiver and run end-to-end webhook.
-- [ ] Finish owner-authored terms/privacy, private admin reconciliation, backup/restore, and final report.
+- [ ] Finish owner-authored terms/privacy, private admin reconciliation, cloud backup/restore strategy and final report.
 
 ## V10 current checkpoint — 2026-12-11 (source/mock; cloud verification pending)
 

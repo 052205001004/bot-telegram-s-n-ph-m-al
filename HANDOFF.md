@@ -11,6 +11,12 @@ Source base `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` matched `origin/main`; ba
 
 # Bàn giao phiên LHBAppPremiumAI Shop (source BWD Auto Shop)
 
+## Local PostgreSQL backup/restore rehearsal (2026-12-11)
+
+- Extended `cloudflare/worker/test/postgres.integration.test.mjs` to `pg_dump` the completed mock order from a disposable PostgreSQL 16 source database and restore into a second temporary database. `npm run test:postgres --prefix cloudflare/worker` passed **1/1** in 63.0 seconds.
+- Restored fixture preserved checkout disabled, fulfilled order, 180,000 VND customer payment, 159,000 VND mock cost, delivered job and exactly one delivered mock inventory item. Re-running fulfillment left order, ledger and delivery counts unchanged. Temporary container/image were cleaned up; pre-existing stopped containers were left untouched.
+- This is a same-local-cluster fixture rehearsal, not a cloud backup or disaster-recovery proof. No persistent dump artifact, role/ACL recovery, encrypted/offsite retention, cloud RPO/RTO, or Supabase runtime was tested. See `reports/V10_POSTGRES_BACKUP_RESTORE_REHEARSAL.md`.
+
 ## Cloudflare preview upload checkpoint (2026-12-11)
 
 - Cloudflare Workers Free ($0/current) was visible in the authenticated profile; official Pages docs show static assets are free/unlimited on Free. Created an empty direct-upload Pages project `lhbapp-premium-preview` (`lhbapp-premium-preview.pages.dev` prospective hostname). No assets were uploaded and no deployment/URL is live.

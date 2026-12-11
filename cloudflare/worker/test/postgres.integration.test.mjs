@@ -52,6 +52,13 @@ function psql(sql, variables = {}) {
   ], sql);
 }
 
+function psqlIn(database, sql) {
+  return docker([
+    "exec", "-i", container, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+    "-U", "postgres", "-d", database,
+  ], sql);
+}
+
 function sqlLiteral(variable) {
   return `:'${variable}'`;
 }
@@ -253,6 +260,48 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       review_events: 0,
     });
     assert.equal(psql("select count(*)::text from public.web_store_financial_ledger where idempotency_key like 'mock-cost:%'"), "1");
+
+    // Exercise a logical backup and restore into a second disposable database.
+    // The restored snapshot is locked before the dump, matching the safe default.
+    psql("update public.web_store_settings set checkout_enabled=false where singleton");
+    const dump = docker(["exec", container, "pg_dump", "-U", "postgres", "-d", "postgres", "--no-owner", "--no-acl"]);
+    docker(["exec", container, "createdb", "-U", "postgres", "--template=template0", "restore_target"]);
+    docker([
+      "exec", "-i", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
+      "-U", "postgres", "-d", "restore_target",
+    ], dump);
+
+    const restored = JSON.parse(psqlIn("restore_target", `select json_build_object(
+      'checkout_enabled',(select checkout_enabled from public.web_store_settings where singleton),
+      'order_state',(select state from public.web_store_orders where id='${order.id}'::uuid),
+      'ledger_entries',(select count(*) from public.web_store_financial_ledger where order_id='${order.id}'::uuid),
+      'customer_payment',(select amount_vnd from public.web_store_financial_ledger where order_id='${order.id}'::uuid and entry_type='customer_payment'),
+      'mock_cost',(select amount_vnd from public.web_store_financial_ledger where order_id='${order.id}'::uuid and entry_type='mock_supplier_cost'),
+      'job_state',(select state from public.web_store_fulfillment_jobs where order_id='${order.id}'::uuid),
+      'delivered_inventory',(select count(*) from public.web_store_mock_inventory where delivered_order_id='${order.id}'::uuid and state='delivered')
+    )::text`));
+    assert.deepEqual(restored, {
+      checkout_enabled: false,
+      order_state: "fulfilled",
+      ledger_entries: 2,
+      customer_payment: 180000,
+      mock_cost: 159000,
+      job_state: "delivered",
+      delivered_inventory: 1,
+    });
+    const beforeRecoveryPass = psqlIn("restore_target", `select json_build_object(
+      'ledger',(select count(*) from public.web_store_financial_ledger where order_id='${order.id}'::uuid),
+      'delivered',(select count(*) from public.web_store_mock_inventory where delivered_order_id='${order.id}'::uuid and state='delivered'),
+      'state',(select state from public.web_store_orders where id='${order.id}'::uuid)
+    )::text`);
+    psqlIn("restore_target", "select public.process_web_store_fulfillment()::text");
+    const afterRecoveryPass = psqlIn("restore_target", `select json_build_object(
+      'ledger',(select count(*) from public.web_store_financial_ledger where order_id='${order.id}'::uuid),
+      'delivered',(select count(*) from public.web_store_mock_inventory where delivered_order_id='${order.id}'::uuid and state='delivered'),
+      'state',(select state from public.web_store_orders where id='${order.id}'::uuid)
+    )::text`);
+    assert.equal(afterRecoveryPass, beforeRecoveryPass, "restored completed order is not delivered or charged twice");
+    t.diagnostic("LOCAL_POSTGRES_BACKUP_RESTORE=PASS; two disposable databases; fixture-only logical dump/restore");
     t.diagnostic("LOCAL_POSTGRES_WORKER_E2E=PASS; fake HMAC webhook only; no SePay sandbox/live payment");
   } finally {
     globalThis.fetch = originalFetch;

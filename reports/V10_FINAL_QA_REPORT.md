@@ -35,9 +35,9 @@ Focused SePay fixtures: **13/13 passed**. Full `unittest discover -q`: **419/419
 | ADMIN_DASHBOARD_VERIFIED | PARTIAL | Local HTTP tests cover auth, VI/EN pages, and logo route; no public cloud dashboard exists. |
 | PAYMENT_SANDBOX_VERIFIED | PARTIAL | Source mock/test coverage exists; no Telegram test bot/token was configured this run. |
 | DATABASE_MIGRATION_VERIFIED | PARTIAL | Existing SQLite migration suite remains the local source of truth; no Supabase project/schema was created. |
-| FREE_CLOUD_STAGING_DEPLOYED | BLOCKED | No cloud project/resources exist in the inspected accounts; no terms accepted or resources created. |
+| FREE_CLOUD_STAGING_DEPLOYED | BLOCKED | An empty Cloudflare Pages project `lhbapp-premium-preview` exists, but no assets were uploaded and no public URL is live. Upload was stopped at the Chrome local-file permission boundary; no terms or extension permissions were accepted. |
 | CLOUD_RUNTIME_VERIFIED | NOT RUN | No cloud deployment. |
-| BACKUP_RESTORE_VERIFIED | PARTIAL | Existing local backup/restore tests/docs remain; no cloud backup was created. |
+| BACKUP_RESTORE_VERIFIED | PARTIAL | Local PostgreSQL 16 fixture logical dump/restore now verified between two temporary databases, preserving checkout lock, order, ledger, and one-time fulfillment. Cloud backup, encryption, retention, role/ACL recovery, and RPO/RTO remain unverified; no cloud backup was created. See `V10_POSTGRES_BACKUP_RESTORE_REHEARSAL.md`. |
 | CONTROLLED_LIVE_PURCHASE_VERIFIED | NOT AUTHORIZED | Live purchase remains locked. |
 | PRODUCTION_READY | NO | Live integration, durable cloud runtime, customer terms and owner identity remain unverified. |
 
