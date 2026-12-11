@@ -562,7 +562,7 @@ test("Telegram inline callbacks are private, idempotent, answered, and dispatche
   };
   try {
     const update = { update_id: 301, callback_query: { id: "callback-fixture", from: { id: 5001, language_code: "vi" }, data: "shop:products", message: { message_id: 1, chat: { id: 5001, type: "private" } } } };
-    const request = (body) => new Request("https://shop.example/webhooks/telegram", { method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret }, body: JSON.stringify(body) });
+    const request = (body) => telegramRequest(body);
     const context = { waitUntil(promise) { this.tasks ||= []; this.tasks.push(promise); } };
     const response = await worker.fetch(telegramRequest(update), telegramEnv({ TELEGRAM_BOT_TOKEN: "callback-fixture-token" }), context);
     assert.deepEqual(await response.json(), { ok: true, status: "queued" });
@@ -577,6 +577,51 @@ test("Telegram inline callbacks are private, idempotent, answered, and dispatche
     const invalid = { ...update, update_id: 302, callback_query: { ...update.callback_query, data: "shop:product:not-a-uuid" } };
     assert.deepEqual(await (await worker.fetch(telegramRequest(invalid), telegramEnv())).json(), { ok: true, ignored: true });
     assert.equal(__test.privateTelegramCallback(invalid), null);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Telegram mock cart callbacks enforce private-chat ownership and dispatch only bounded cart RPC actions", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    const body = options.body ? JSON.parse(options.body) : {};
+    calls.push({ target, body });
+    if (target.endsWith("/rpc/accept_telegram_cart_action")) return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+    if (target.includes("api.telegram.org")) return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    if (target.endsWith("/rpc/claim_telegram_outbox")) return new Response(JSON.stringify({ update_id: 401, chat_id: 5001, locale: "vi", message_text: "Mock cart", reply_markup: { inline_keyboard: [[{ text: "Continue", callback_data: "shop:products" }]] } }), { status: 200 });
+    if (target.endsWith("/rpc/finish_telegram_outbox")) return new Response(JSON.stringify({ updated: true }), { status: 200 });
+    throw new Error("unexpected request");
+  };
+  try {
+    const uuid = "123e4567-e89b-42d3-a456-426614174000";
+    const callback = (updateId, data, chatId = 5001, fromId = chatId) => ({
+      update_id: updateId,
+      callback_query: { id: `cart-${updateId}`, from: { id: fromId, language_code: "vi" }, data,
+        message: { message_id: updateId, chat: { id: chatId, type: "private" } } },
+    });
+    const request = (body) => telegramRequest(body);
+    const context = { waitUntil(promise) { this.tasks ||= []; this.tasks.push(promise); } };
+    const env = telegramEnv({ TELEGRAM_BOT_TOKEN: "callback-fixture-token" });
+    for (const [updateId, data, action, productId] of [
+      [401, "shop:cart", "view", null],
+      [402, `shop:cart:add:${uuid}`, "add", uuid],
+      [403, `shop:cart:remove:${uuid}`, "remove", uuid],
+      [404, "shop:cart:clear", "clear", null],
+      [405, "shop:cart:clear:yes", "clear_confirm", null],
+      [406, "shop:cart:clear:no", "clear_cancel", null],
+    ]) {
+      const response = await worker.fetch(request(callback(updateId, data)), env, context);
+      assert.deepEqual(await response.json(), { ok: true, status: "queued" });
+      assert.deepEqual(calls.find((call) => call.target.endsWith("/rpc/accept_telegram_cart_action") && call.body.p_update_id === updateId).body, {
+        p_update_id: updateId, p_chat_id: 5001, p_locale: "vi", p_action: action, p_product_id: productId,
+      });
+    }
+    await Promise.all(context.tasks);
+    assert.equal(calls.filter((call) => call.target.endsWith("/answerCallbackQuery")).length, 6);
+    assert.equal(__test.privateTelegramCallback(callback(407, "shop:cart", 5001, 5002)), null, "mismatched actor and private chat is ignored");
+    assert.equal(__test.privateTelegramCallback({ ...callback(408, "shop:cart"), callback_query: { ...callback(408, "shop:cart").callback_query, message: { chat: { id: -10, type: "group" } } } }), null, "group chat callbacks are ignored");
+    assert.equal(__test.privateTelegramCallback(callback(409, `shop:cart:add:${uuid}`.repeat(2))), null, "oversized callback payload is rejected");
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -1014,6 +1059,8 @@ test("Admin APIs fail closed before authentication and login requires same origi
   assert.equal(auditDenied.status, 401);
   const inventoryDenied = await worker.fetch(new Request("https://shop.example/api/admin/inventory"), {});
   assert.equal(inventoryDenied.status, 401);
+  const ledgerDenied = await worker.fetch(new Request("https://shop.example/api/admin/ledger"), {});
+  assert.equal(ledgerDenied.status, 401);
   const manualMutationDenied = await worker.fetch(new Request("https://shop.example/api/admin/manual-services/11111111-1111-4111-8111-111111111111/state", {
     method: "POST", headers: { "content-type": "application/json", "idempotency-key": "22222222-2222-4222-8222-222222222222", origin: "https://shop.example" },
     body: JSON.stringify({ state: "completed" }),
@@ -1023,6 +1070,30 @@ test("Admin APIs fail closed before authentication and login requires same origi
     method: "POST", headers: { origin: "https://attacker.example", "content-type": "application/json" }, body: "{}",
   }), {});
   assert.equal(response.status, 403);
+});
+
+test("Admin financial ledger is owner-session gated and calls only the bounded read RPC", async () => {
+  const originalFetch = globalThis.fetch;
+  const entry = { id: 19, order_id: "fixture-order-id", entry_type: "mock_supplier_cost", amount_vnd: 159000, currency: "VND", created_at: "2026-12-12T01:00:00Z" };
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), method: options.method, body: options.body });
+    return new Response(JSON.stringify([entry]), { status: 200 });
+  };
+  try {
+    const env = { TELEGRAM_BOT_API_TOKEN: "123456:admin-ledger-fixture-token", TELEGRAM_BOT_TOKEN: "123456:admin-ledger-fixture-token",
+      TELEGRAM_ADMIN_IDS: "88001", SUPABASE_URL: "https://db.example.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture-service-role-secret" };
+    const session = await __test.createAdminSession("88001", env, now);
+    const response = await worker.fetch(new Request("https://shop.example/api/admin/ledger", {
+      headers: { cookie: `${__test.ADMIN_SESSION_COOKIE}=${session.value}` },
+    }), env);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { entries: [entry] });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /\/rpc\/admin_list_financial_ledger$/);
+    assert.equal(calls[0].method, "POST");
+    assert.equal(calls[0].body, "{}");
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test("Admin route uses the extensionless asset URL and permits Telegram Login Widget origins", async () => {

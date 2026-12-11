@@ -362,3 +362,13 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 - [ ] Implement remaining Admin flows: customer, warranty, notifications, owner refund/compensation, financial/audit detail, HitMeow read-only sync/balance; inventory import/adjustment requires a separately designed and tested atomic ledger.
 - [ ] Continue V10 Telegram functions (catalog/search/details, history, warranty/support, VI/EN preferences/admin and safe purchase/delivery mock acceptance) after runtime gate.
 - [ ] Preserve P2/parity denominator and record cloud/live blockers without claiming mock tests as live verification.
+
+## V10.9 checkpoint — 2026-12-12
+
+- [x] Verified connected `supabase-lhb-staging` points to project `oniqwumjmixxfqxfkylj`; the previously approved inline menu migration is present. Staging remains `MOCK`, checkout disabled, and RLS enabled on the inspected `web_store_*` tables.
+- [x] Added a Telegram MOCK cart source slice: private-chat callbacks for view/add/remove/clear, server-side stock/quantity checks, a 10-item bound, 7-day expiry, advisory locking, replay protection, and durable responses. It does not create orders, reserve stock, collect payment, or call a supplier.
+- [x] Added an owner-session-only Admin Financial Ledger read view: service RPC only, newest 100 rows, no ledger metadata, idempotency keys, customer PII, or delivery payloads.
+- [x] Local verification: Worker tests 48/48; PostgreSQL 16 integration 1/1; syntax and diff checks pass. The PostgreSQL test uses disposable local fixtures and fake webhook signing only.
+- [ ] New migrations `20261212000500_telegram_mock_cart.sql` and `20261212000600_admin_financial_ledger_read.sql` are local-only and not yet applied to staging. Apply only with a compatible Worker release ready; otherwise the older Worker may display an unsupported cart button.
+- [ ] Cloudflare deployment/version/traffic and fresh Telegram menu replies remain unverified in this session. Wrangler, Cloudflare token, dashboard/log connector are unavailable. Do not report `TELEGRAM_MENU_VERIFIED` or Admin live acceptance as PASS.
+- [ ] SePay MCP is read-only; this does not verify Test Mode API authentication or complete the 7/8 API setup checklist. No sandbox key was read or used.

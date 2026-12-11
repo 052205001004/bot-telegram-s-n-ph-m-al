@@ -21,4 +21,8 @@ Phase Two website work belongs in the separate Codex session and branch `website
 
 ## Not a live integration claim
 
-The Admin source migration has local PostgreSQL 16 coverage but is not yet applied to staging or deployed at this checkpoint. Telegram live response remains separately gated because the owner most recently reported no reply; the earlier greeting evidence is stale and does not prove current traffic. HitMeow credentials/wallet association, SePay Test Mode and real deliveries are not verified. The website session must independently confirm current main SHA and cloud deployment before consuming Admin APIs.
+Earlier V10.7 Admin migrations through product audit have staging evidence; the V10.9 cart and financial ledger migrations/source are local-only at this checkpoint. Telegram live response remains separately gated because the owner most recently reported no reply; the earlier greeting evidence is stale and does not prove current traffic. HitMeow credentials/wallet association, SePay Test Mode and real deliveries are not verified. The website session must independently confirm current main SHA and cloud deployment before consuming Admin APIs.
+
+## V10.9 backend source update
+
+The local source now also defines a Telegram-only MOCK cart RPC and owner-session-gated `GET /api/admin/ledger` (100 newest entries, no metadata or idempotency key). These routes are not yet deployed; migrations `20261212000500` and `20261212000600` remain unapplied to staging. The website must continue using the published `/api/products`, order, and payment contracts above, and must not treat the Admin cookie or Telegram cart as a customer session/cart API. Checkout remains disabled.

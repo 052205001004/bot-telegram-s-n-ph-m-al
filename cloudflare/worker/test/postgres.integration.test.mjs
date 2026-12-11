@@ -24,6 +24,8 @@ const adminCoreMigration = resolve(root, "supabase/migrations/20261212000100_adm
 const adminManualServicesMigration = resolve(root, "supabase/migrations/20261212000200_admin_manual_services.sql");
 const adminAuditMigration = resolve(root, "supabase/migrations/20261212000300_admin_product_audit_read.sql");
 const telegramInlineMenuMigration = resolve(root, "supabase/migrations/20261212000400_telegram_inline_store_menu.sql");
+const adminLedgerMigration = resolve(root, "supabase/migrations/20261212000600_admin_financial_ledger_read.sql");
+const telegramMockCartMigration = resolve(root, "supabase/migrations/20261212000500_telegram_mock_cart.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
@@ -119,6 +121,9 @@ function rpc(name, params) {
     case "accept_telegram_callback":
       sql = `select public.accept_telegram_callback(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_action")},nullif(${sqlLiteral("p_product_id")},'null')::uuid,nullif(${sqlLiteral("p_category_key")},'null'))::text`;
       break;
+    case "accept_telegram_cart_action":
+      sql = `select public.accept_telegram_cart_action(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_action")},nullif(${sqlLiteral("p_product_id")},'null')::uuid)::text`;
+      break;
     case "accept_telegram_search_text":
       sql = `select public.accept_telegram_search_text(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_query")})::text`;
       break;
@@ -136,6 +141,7 @@ function rpc(name, params) {
     case "admin_list_categories": sql = "select public.admin_list_categories()::text"; break;
     case "admin_list_orders": sql = "select public.admin_list_orders()::text"; break;
     case "admin_list_product_audit": sql = "select public.admin_list_product_audit()::text"; break;
+    case "admin_list_financial_ledger": sql = "select public.admin_list_financial_ledger()::text"; break;
     case "admin_save_category":
       sql = `select public.admin_save_category(${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_category")}::jsonb)::text`;
       break;
@@ -286,10 +292,15 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/admin-manual-services.sql"]);
     docker(["cp", adminAuditMigration, `${container}:/tmp/admin-product-audit.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/admin-product-audit.sql"]);
+    docker(["cp", adminLedgerMigration, `${container}:/tmp/admin-financial-ledger-read.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/admin-financial-ledger-read.sql"]);
     assert.equal(psql(`select case when
       has_function_privilege('service_role','public.admin_list_product_audit()','execute')
       and not has_function_privilege('anon','public.admin_list_product_audit()','execute')
       and not has_function_privilege('authenticated','public.admin_list_product_audit()','execute')
+      and has_function_privilege('service_role','public.admin_list_financial_ledger()','execute')
+      and not has_function_privilege('anon','public.admin_list_financial_ledger()','execute')
+      and not has_function_privilege('authenticated','public.admin_list_financial_ledger()','execute')
       then 'ok' else 'bad' end`), "ok", "audit RPC is only executable by the Worker service role");
     assert.equal(psql(`select case when
       has_column_privilege('service_role','public.web_store_products','sku','select')
@@ -493,13 +504,24 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
 
     docker(["cp", telegramInlineMenuMigration, `${container}:/tmp/telegram-inline-store-menu.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-inline-store-menu.sql"]);
+    docker(["cp", telegramMockCartMigration, `${container}:/tmp/telegram-mock-cart.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-mock-cart.sql"]);
     assert.equal(psql(`select case when
       has_function_privilege('service_role','public.accept_telegram_callback(bigint,bigint,text,text,uuid,text)','execute')
+      and has_function_privilege('service_role','public.accept_telegram_cart_action(bigint,bigint,text,text,uuid)','execute')
       and has_function_privilege('service_role','public.accept_telegram_search_text(bigint,bigint,text,text)','execute')
       and not has_function_privilege('anon','public.accept_telegram_callback(bigint,bigint,text,text,uuid,text)','execute')
+      and not has_function_privilege('anon','public.accept_telegram_cart_action(bigint,bigint,text,text,uuid)','execute')
       and not has_function_privilege('authenticated','public.accept_telegram_search_text(bigint,bigint,text,text)','execute')
       and not has_table_privilege('service_role','public.telegram_pending_actions','select')
+      and not has_table_privilege('service_role','public.telegram_mock_cart_items','select')
+      and (select relrowsecurity from pg_class where oid='public.telegram_mock_cart_items'::regclass)
       then 'ok' else 'bad' end`), "ok", "inline menus and pending search are limited to service RPCs");
+
+    assert.equal(psql("select public.accept_telegram_cart_action(77901,88001,null,'view',null)->>'status'"), "invalid_update", "cart RPC rejects a null locale");
+    assert.equal(psql("select public.accept_telegram_cart_action(77902,88001,'vi',null,null)->>'status'"), "invalid_update", "cart RPC rejects a null action");
+    assert.equal(psql("select public.telegram_queue_product_query(77903,88001,null,'search','test')->>'status'"), "invalid_update", "product query RPC rejects a null locale");
+    assert.equal(psql("select count(*)::text from public.telegram_update_receipts where update_id between 77901 and 77903"), "0", "invalid Telegram RPC arguments are not recorded as accepted updates");
 
     const inlineProductId = psql("select id::text from public.web_store_products where sku='V10-MOCK-159K'");
     const inlineUpdate = (updateId, data, chatId = 88001) => ({
@@ -518,6 +540,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
 
     assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77021, `shop:product:${inlineProductId}`)), telegramEnv)).json(), { ok: true, status: "queued" });
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77021"), /V10 Test Product[\s\S]*180000 VND[\s\S]*Hết hàng/);
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77021"), /shop:cart:add:/, "product detail offers an add-to-cart callback");
     assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77022, "shop:search")), telegramEnv)).json(), { ok: true, status: "queued" });
     assert.equal(psql("select reply_markup->>'force_reply' from public.telegram_outbox where update_id=77022"), "true");
     const searchText = { update_id: 77023, message: { chat: { id: 88001, type: "private" }, from: { id: 88001, language_code: "vi" }, text: "V10 Test" } };
@@ -542,13 +565,45 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77026"), /V10 Test Product/);
     assert.equal(psql("select count(*)::text from public.telegram_outbox where update_id=77026"), "1", "category callback replay does not enqueue twice");
 
+    const orderCountBeforeCart = psql("select count(*)::text from public.web_store_orders");
+    psql("update public.web_store_products set stock_on_hand=5,stock_reserved=0 where id='" + inlineProductId + "'");
+    const cartCallback = (updateId, action, chatId = 88001) => inlineUpdate(updateId, action, chatId);
+    const cartAdd = cartCallback(77027, `shop:cart:add:${inlineProductId}`);
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartAdd), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartAdd), telegramEnv)).json(), { ok: true, status: "duplicate" });
+    assert.equal(psql("select quantity::text from public.telegram_mock_cart_items where chat_id=88001 and product_id='" + inlineProductId + "'"), "1", "callback replay cannot add twice");
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77027"), /V10 Test Product .*×1[\s\S]*180000 VND[\s\S]*thanh toán đang tắt/i);
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77027"), /shop:cart:remove:/);
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77028, `shop:cart:add:${inlineProductId}`)), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select quantity::text from public.telegram_mock_cart_items where chat_id=88001 and product_id='" + inlineProductId + "'"), "2");
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77029, "shop:cart:clear")), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select count(*)::text from public.telegram_mock_cart_items where chat_id=88001"), "1", "clear screen only requests confirmation");
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77029"), /shop:cart:clear:yes[\s\S]*shop:cart:clear:no/);
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77030, "shop:cart:clear:no")), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select count(*)::text from public.telegram_mock_cart_items where chat_id=88001"), "1", "cancel preserves the cart");
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77031, "shop:cart:clear:yes")), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select count(*)::text from public.telegram_mock_cart_items where chat_id=88001"), "0", "confirmed clear empties cart");
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77032, `shop:cart:add:${inlineProductId}`)), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77033, `shop:cart:remove:${inlineProductId}`, 88002)), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select quantity::text from public.telegram_mock_cart_items where chat_id=88001 and product_id='" + inlineProductId + "'"), "1", "another private chat cannot remove this cart row");
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77034, `shop:cart:remove:${inlineProductId}`)), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select count(*)::text from public.telegram_mock_cart_items where chat_id=88001"), "0", "remove callback deletes only the current user's item");
+    assert.equal(psql("select count(*)::text from public.web_store_orders"), orderCountBeforeCart, "cart actions never create orders");
+    psql("update public.web_store_products set stock_on_hand=0 where id='" + inlineProductId + "'");
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77036, `shop:cart:add:${inlineProductId}`)), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77036"), /Tồn kho thử nghiệm không đủ/);
+    assert.equal(psql("select count(*)::text from public.telegram_mock_cart_items where chat_id=88001"), "0", "out-of-stock add is rejected with a durable reply");
+    psql("insert into public.telegram_mock_cart_items(chat_id,product_id,quantity,updated_at,expires_at) values (88001,'" + inlineProductId + "',1,now()-interval '8 days',now()-interval '1 day')");
+    assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77035, "shop:cart")), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select count(*)::text from public.telegram_mock_cart_items where chat_id=88001"), "0", "expired cart rows are discarded on view");
+
     psql("update public.telegram_outbox set created_at=now()+interval '1 day' where status='queued' and update_id<77020; update public.telegram_outbox set created_at=now()-interval '1 day' where update_id=77020");
     const markupClaim = JSON.parse(psql("select public.claim_telegram_outbox()::text"));
     assert.ok(markupClaim.reply_markup, "Telegram sender claim contains inline keyboard markup");
     psql(`select public.finish_telegram_outbox(${markupClaim.update_id},true)`);
     assert.equal(psql(`select case when chat_id is null and locale is null and reply_markup is null and status='sent' then 'ok' else 'bad' end from public.telegram_outbox where update_id=${markupClaim.update_id}`), "ok", "terminal outbox rows discard recipient and keyboard payload");
     psql("update public.telegram_outbox set created_at=now()-interval '1 minute' where status='queued' and update_id<77020");
-    psql("update public.telegram_outbox set status='review',chat_id=null,locale=null,reply_markup=null,updated_at=now() where status='queued' and update_id between 77020 and 77026");
+    psql("update public.telegram_outbox set status='review',chat_id=null,locale=null,reply_markup=null,updated_at=now() where status='queued' and update_id between 77020 and 77036");
 
     let telegramSends = 0;
     globalThis.fetch = async (input, options) => {
@@ -753,6 +808,16 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.ok(adminAudit.some((entry) => entry.product_id === adminCreated.id && entry.action === "admin_state"));
     assert.equal(adminAudit.some((entry) => Object.keys(entry).some((key) => /email|token|payload|telegram_id/i.test(key))), false,
       "audit projection excludes customer data and actor identifiers");
+    psql(`insert into public.web_store_financial_ledger(order_id,entry_type,amount_vnd,idempotency_key,metadata)
+      select null,'compensation',1,'admin-ledger-fixture:'||n,jsonb_build_object('secret_marker','never-return')
+      from generate_series(1,105) n`);
+    const adminLedgerResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/ledger", { headers: adminHeaders }), adminEnv);
+    const adminLedger = (await adminLedgerResponse.json()).entries;
+    assert.equal(adminLedgerResponse.status, 200);
+    assert.equal(adminLedger.length, 100, "ledger RPC exposes only the newest 100 entries");
+    assert.ok(adminLedger[0].id > adminLedger.at(-1).id, "ledger entries are newest first with a stable id tiebreaker");
+    assert.equal(Object.keys(adminLedger[0]).sort().join(","), "amount_vnd,created_at,currency,entry_type,id,order_id");
+    assert.equal(JSON.stringify(adminLedger).includes("never-return"), false, "ledger projection never returns metadata or private fixture markers");
     const sharedAdminCatalog = await worker.fetch(new Request("https://shop.example.invalid/api/products"), adminEnv);
     assert.ok((await sharedAdminCatalog.json()).products.some((row) => row.id === adminCreated.id), "Admin-created product is shared with public/Telegram catalog contract");
     assert.equal(psql("select count(*)::text from public.web_store_product_audit where product_id=(select id from public.web_store_products where sku='ADMIN-CORE-MOCK-1') and action in ('admin_create','admin_state')"), "2");

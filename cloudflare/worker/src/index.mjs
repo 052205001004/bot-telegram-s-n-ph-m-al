@@ -411,7 +411,7 @@ function privateTelegramCallback(update) {
       || !Number.isSafeInteger(query.from?.id) || query.from.id < 1
       || message?.chat?.type !== "private" || !Number.isSafeInteger(message.chat.id)
       || message.chat.id < 1 || message.chat.id !== query.from.id) return null;
-  const match = /^(shop:(?:home|products|categories|search|language)|shop:product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:category:[a-z0-9][a-z0-9_-]{0,45}|shop:language:(?:vi|en))$/i.exec(query.data);
+  const match = /^(shop:(?:home|products|categories|search|language)|shop:product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:category:[a-z0-9][a-z0-9_-]{0,45}|shop:language:(?:vi|en)|shop:cart(?::(?:(?:add|remove):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|clear(?::(?:yes|no))?))?)$/i.exec(query.data);
   if (!match) return null;
   const language = typeof query.from.language_code === "string" ? query.from.language_code.toLowerCase() : "";
   return {
@@ -581,6 +581,10 @@ async function handleAdminApi(request, env, url) {
     try { return json({ entries: await rpc(env, "admin_list_product_audit", {}) }); }
     catch { return json({ error: "admin_data_unavailable" }, 503); }
   }
+  if (request.method === "GET" && url.pathname === "/api/admin/ledger") {
+    try { return json({ entries: await rpc(env, "admin_list_financial_ledger", {}) }); }
+    catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
   if (request.method === "GET" && url.pathname === "/api/admin/manual-services") {
     try { return json({ jobs: await rpc(env, "admin_list_manual_service_jobs", {}) }); }
     catch { return json({ error: "admin_data_unavailable" }, 503); }
@@ -670,6 +674,32 @@ async function handleTelegram(request, env, ctx) {
     const productMatch = /^shop:product:([0-9a-f-]{36})$/.exec(data);
     const categoryMatch = /^shop:category:([a-z0-9][a-z0-9_-]{0,45})$/.exec(data);
     const selectionMatch = /^shop:language:(vi|en)$/.exec(data);
+    const cartMatch = /^shop:cart(?::(?:(add|remove):([0-9a-f-]{36})|clear(?::(yes|no))?))?$/.exec(data);
+    if (cartMatch) {
+      const cartAction = cartMatch[1] === "add" ? "add"
+        : cartMatch[1] === "remove" ? "remove"
+          : cartMatch[3] === "yes" ? "clear_confirm"
+            : cartMatch[3] === "no" ? "clear_cancel"
+              : data === "shop:cart:clear" ? "clear" : "view";
+      try {
+        const result = await rpc(env, "accept_telegram_cart_action", {
+          p_update_id: callback.updateId, p_chat_id: callback.chatId, p_locale: callback.locale,
+          p_action: cartAction, p_product_id: cartMatch[1] ? cartMatch[2] : null,
+        });
+        const outcome = Array.isArray(result) ? result[0] : result;
+        if (!outcome || !["queued", "duplicate"].includes(outcome.status)) {
+          console.warn("telegram", { event: "cart_callback", outcome: "rejected" });
+          return json({ error: "update_unavailable" }, 503);
+        }
+        try { await telegramApi(env, "answerCallbackQuery", { callback_query_id: callback.queryId }); } catch { /* outbox remains durable */ }
+        if (outcome.status === "queued") ctx?.waitUntil?.(sendTelegramOutboxOne(env));
+        console.info("telegram", { event: "cart_callback", outcome: outcome.status });
+        return json({ ok: true, status: outcome.status });
+      } catch {
+        console.warn("telegram", { event: "cart_callback", outcome: "rpc_failed" });
+        return json({ error: "update_unavailable" }, 503);
+      }
+    }
     const callbackAction = productMatch ? "product" : categoryMatch ? "category" : selectionMatch ? "language" : data.slice("shop:".length);
     const selection = selectionMatch?.[1] || "";
     const procedure = selection ? "accept_telegram_language_preference" : "accept_telegram_callback";
