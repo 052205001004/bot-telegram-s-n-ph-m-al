@@ -9,7 +9,7 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 | Requirement | Source | Verification | Status |
 |---|---|---|---|
 | Owner authentication | Telegram Login Widget signed-payload verifier; allowlist checked on every short-lived HttpOnly session request. | Forgery, stale payload, non-owner, cookie tamper, expiry and allowlist revocation tests. | Mock-tested; not live domain verified. |
-| Admin shell | `cloudflare/storefront/admin.html`, `admin.css`, `admin.js`; separate `/admin` route and restrictive CSP. | Source contract test; unauthenticated APIs fail closed. | Deployed in Worker version `085082fe`, but initial live `/admin` returned a self-redirect; root cause fixed in a follow-up source change, deployment verification pending. |
+| Admin shell | `cloudflare/storefront/admin.html`, `admin.css`, `admin.js`; separate `/admin` route and restrictive CSP. | Source contract test; unauthenticated APIs fail closed. | Redirect fix deployed: live `GET /admin` returns HTTP 200 `text/html`; post-fix Worker version ID was not captured. |
 | Shared product catalog | `admin_save_product`, `admin_set_product_state`, `admin_list_hybrid_products`; product audit and request idempotency. | PostgreSQL 16 integration creates, replays, publishes and confirms same product appears in shared catalog. | Mock/database tested. |
 | Category management | RLS-protected category table and owner Worker RPCs. | Local integration creates category and reads it back. | Mock/database tested. |
 | Dashboard/order reads | `admin_dashboard_snapshot`, `admin_list_orders`; bounded projections omit customer credentials, delivery payload and PII. | Local Worker/PostgreSQL assertions. | Mock/database tested. |
@@ -21,13 +21,20 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 - Confirmed the dashboard project was `LHBAppPremiumAI-Staging` (`oniqwumjmixxfqxfkylj`). Preflight showed the Admin tables were absent and commerce was `MOCK:false`.
 - Applied `supabase/migrations/20261212000100_admin_dashboard_core.sql`; Supabase returned `Success. No rows returned`. The migration is transactional and fixture-only/additive for the Admin surface. Its SHA-256 is `d42dce3ce1cd4ab37a06d14dfa8c4c738a70d187b6653a89e62622994ad47501`.
 - Read-only postflight confirmed both Admin tables exist, both have RLS enabled, `anon` RPC execute is false, and checkout remains disabled in MOCK mode. Local PostgreSQL integration additionally verifies the full intended privileges and workflows.
-- Cloudflare showed Worker version `085082fe` for source commit `75bee216afa05722e136ae1c21079e21837db791` at 100% traffic (dashboard snapshot: 0 requests/sec, 0% errors). The public `/admin` and `/admin.html` requests returned `307 Location: /admin`; `/api/admin/session` returned the expected unauthenticated `401`. The cause was rewriting `/admin` to `/admin.html` before the Static Assets binding, which canonicalizes `.html` back to `/admin`. A follow-up removes that rewrite. Do not treat the UI as live-ready until the follow-up deploy returns an Admin document without a redirect loop.
+- Cloudflare initially showed Worker version `085082fe` for source commit `75bee216afa05722e136ae1c21079e21837db791` at 100% traffic. The public `/admin` and `/admin.html` requests returned `307 Location: /admin`; `/api/admin/session` returned the expected unauthenticated `401`. The cause was rewriting `/admin` to `/admin.html` before the Static Assets binding, which canonicalizes `.html` back to `/admin`. Commit `9f7898981b1b993ac47f7d780fcdfecb900c8da1` removes that rewrite; the follow-up live `GET /admin` now returns HTTP 200 `text/html`, `/api/admin/session` remains `401`, and `/api/config` remains `MOCK` with checkout/payments false. The exact post-fix Worker version ID was not recorded.
+
+## Fresh Telegram live check
+
+- On the currently deployed `@LHBAppPremiumAI_Bot`, Telegram Web showed one new bot-authored greeting after `/start`, one owner-allowlist guidance response after `/admin`, and one explicit “language selection is not available yet” response after `/language`. No duplicate reply was visible for these single inputs.
+- `TELEGRAM_START_VERIFIED` is PASS for this fresh `/start` observation. The prior silence is not reproduced; its historical root cause is still unknown. This does not verify the Admin web login, BotFather `/setdomain`, VI/EN selection, or owner-only action execution.
+- Evidence screenshot: `telegram-staging-live-replies-2026-12-12.jpg` (saved in the Codex outputs folder). No token or secret was read or recorded.
 
 ## Commands and evidence
 
 - Worker unit tests after the redirect fix: `npm test` — **45/45 passed**.
 - Worker source checks: `npm run check` — **passed**.
 - Isolated PostgreSQL 16 worker integration: `npm run test:postgres` — **1/1 passed**. It exercised migration, Worker Admin category/product APIs, replay safety, lifecycle, 13% markup, overview and public shared catalog with fixture data only.
+- GitHub Actions run `48839950102` passed Python and Worker/PostgreSQL jobs for exact commit `9f7898981b1b993ac47f7d780fcdfecb900c8da1`.
 - Supabase migration source contracts: `.\\work\\v10_4_venv\\Scripts\\python.exe -m unittest test_supabase_migration -v` — **18/18 passed**.
 - Full Python suite using repository venv: **446/446 passed** on rerun after the known Windows socket abort. The affected Admin request test passed alone; `10053` did not recur in the successful full rerun.
 - One earlier full Python invocation used system Python without `cryptography` and failed import-dependent tests; this is an environment mismatch, not a product failure. The run is not counted as a pass.
@@ -35,12 +42,11 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 
 ## Gates still open
 
-1. Verify the follow-up Worker deployment fixes `/admin` over HTTPS and that APIs still fail closed while logged out.
-2. Complete the live authenticated role audit for `authenticated` and `service_role`; local PostgreSQL tests already cover grants and RLS.
-3. Register the staging Worker hostname with BotFather `/setdomain`; verify Telegram Login Widget against the owner account.
-4. Reopen `TELEGRAM_START_VERIFIED`: the latest owner report says `/start` currently receives no response. Verify current `getMe`, `getWebhookInfo`, active traffic and a new bot-authored reply before PASS.
-5. Complete and connect admin operations for inventory, manual-service jobs, customer directory, warranty, refunds/compensation, notifications, financial audit, HitMeow read-only catalog/balance, and Telegram workflow parity. Those are not implemented by this slice.
-6. SePay test mode, HitMeow read-only and any live behavior remain unverified. No payment, supplier purchase, secret readout or opening was performed.
+1. Complete the live authenticated role audit for `authenticated` and `service_role`; local PostgreSQL tests already cover grants and RLS.
+2. Register the staging Worker hostname with BotFather `/setdomain`; verify Telegram Login Widget against the owner account and test the Admin UI while authenticated.
+3. Complete and connect admin operations for inventory, manual-service jobs, customer directory, warranty, refunds/compensation, notifications, financial audit, HitMeow read-only catalog/balance, and Telegram workflow parity. Those are not implemented by this slice.
+4. `/language` responds safely but selection remains unavailable; implement/enable it only after privacy/terms review and the required migration/flag checks.
+5. SePay test mode, HitMeow read-only and any live supplier behavior remain unverified. No payment, supplier purchase, secret readout or opening was performed.
 
 ## Handoff
 
