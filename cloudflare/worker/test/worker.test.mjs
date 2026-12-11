@@ -517,7 +517,7 @@ test("scheduled Telegram delivery uses the encrypted-store token and marks uncer
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("Telegram setup verifies bot identity, preserves an existing webhook, and registers only the fixed HTTPS route", async () => {
+test("Telegram setup verifies bot identity and registers only the fixed HTTPS route", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   let webhook = "";
@@ -549,23 +549,47 @@ test("Telegram setup verifies bot identity, preserves an existing webhook, and r
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("Telegram setup does not replace a mismatched existing webhook or accept malformed configuration", async () => {
+test("Telegram setup reconciles a mismatched webhook without dropping pending updates", async () => {
   const originalFetch = globalThis.fetch;
+  const originalInfo = console.info;
+  const originalWarn = console.warn;
   const calls = [];
-  globalThis.fetch = async (url) => {
+  const diagnostics = [];
+  console.info = (...args) => diagnostics.push(JSON.stringify(args));
+  console.warn = (...args) => diagnostics.push(JSON.stringify(args));
+  let webhook = "https://old.example/hook";
+  globalThis.fetch = async (url, options = {}) => {
     const path = String(url).split("/").at(-1);
     calls.push(path);
     if (path === "getMe") return new Response(JSON.stringify({ ok: true, result: { is_bot: true, username: "LHBAppPremiumAI_Bot" } }));
-    if (path === "getWebhookInfo") return new Response(JSON.stringify({ ok: true, result: { url: "https://other.example/hook" } }));
-    throw new Error("must not overwrite a different webhook");
+    if (path === "getWebhookInfo") return new Response(JSON.stringify({ ok: true, result: { url: webhook, pending_update_count: 2, last_error_message: "redacted fixture error", last_error_date: 123 } }));
+    if (path === "setWebhook") {
+      const body = JSON.parse(options.body);
+      assert.equal(body.url, "https://lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev/webhooks/telegram");
+      assert.equal(Object.hasOwn(body, "drop_pending_updates"), false);
+      webhook = body.url;
+      return new Response(JSON.stringify({ ok: true, result: true }));
+    }
+    throw new Error("unexpected Telegram method");
   };
   try {
     const env = telegramEnv({
       TELEGRAM_BOT_TOKEN: "mock-token-only",
       TELEGRAM_WEBHOOK_URL: "https://lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev/webhooks/telegram",
     });
-    assert.equal(await __test.ensureTelegramWebhook(env, Date.now() + 200000000), false);
-    assert.deepEqual(calls, ["getMe", "getWebhookInfo"]);
+    assert.equal(await __test.ensureTelegramWebhook(env, Date.now() + 200000000), true);
+    assert.deepEqual(calls, ["getMe", "getWebhookInfo", "setWebhook", "getWebhookInfo"]);
+    const renderedDiagnostics = diagnostics.join("\n");
+    for (const forbidden of [env.TELEGRAM_BOT_TOKEN, telegramSecret, env.TELEGRAM_WEBHOOK_URL, "redacted fixture error"]) {
+      assert.equal(renderedDiagnostics.includes(forbidden), false, `diagnostics must not contain ${forbidden}`);
+    }
+    assert.match(renderedDiagnostics, /"url_matches":false/);
+    assert.match(renderedDiagnostics, /"pending_count":2/);
+    assert.match(renderedDiagnostics, /"last_error_present":true/);
     assert.equal(await __test.ensureTelegramWebhook({ ...env, TELEGRAM_WEBHOOK_SECRET: "secret with spaces" }, Date.now() + 200000001), false);
-  } finally { globalThis.fetch = originalFetch; }
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.info = originalInfo;
+    console.warn = originalWarn;
+  }
 });

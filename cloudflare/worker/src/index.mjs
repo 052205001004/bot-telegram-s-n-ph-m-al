@@ -381,11 +381,16 @@ async function handleTelegram(request, env) {
       p_locale: start.locale,
     });
     const outcome = Array.isArray(result) ? result[0] : result;
-    if (!outcome || !["queued", "duplicate"].includes(outcome.status)) return json({ error: "update_unavailable" }, 503);
+    if (!outcome || !["queued", "duplicate"].includes(outcome.status)) {
+      console.warn("telegram", { event: "start_update", outcome: "rpc_rejected" });
+      return json({ error: "update_unavailable" }, 503);
+    }
+    console.info("telegram", { event: "start_update", outcome: outcome.status });
     return json({ ok: true, status: outcome.status });
   } catch {
     // Telegram retries non-2xx responses. The database RPC claims update_id and
     // enqueues its reply in one transaction, so retries cannot enqueue twice.
+    console.warn("telegram", { event: "start_update", outcome: "rpc_failed" });
     return json({ error: "update_unavailable" }, 503);
   }
 }
@@ -413,6 +418,7 @@ async function sendTelegramOutboxOne(env) {
     // A network error may occur after Telegram accepted the message. Never retry
     // that send automatically; close it as review to avoid duplicate greetings.
   }
+  console.info("telegram", { event: "outbox_send", outcome: sent ? "sent" : "review" });
   try {
     await rpc(env, "finish_telegram_outbox", { p_update_id: item.update_id, p_sent: sent });
   } catch {
@@ -433,14 +439,26 @@ async function telegramApi(env, method, payload) {
 }
 
 async function ensureTelegramWebhook(env, now = Date.now()) {
-  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return false;
-  if (!/^[A-Za-z0-9_-]{1,256}$/.test(env.TELEGRAM_WEBHOOK_SECRET)) return false;
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) {
+    console.warn("telegram", { event: "webhook_setup", stage: "config", outcome: "missing_secret" });
+    return false;
+  }
+  if (!/^[A-Za-z0-9_-]{1,256}$/.test(env.TELEGRAM_WEBHOOK_SECRET)) {
+    console.warn("telegram", { event: "webhook_setup", stage: "config", outcome: "invalid_secret_format" });
+    return false;
+  }
   let target;
   try {
     target = new URL(env.TELEGRAM_WEBHOOK_URL || "");
     if (target.protocol !== "https:" || target.username || target.password || target.search || target.hash
-        || target.pathname !== "/webhooks/telegram") return false;
-  } catch { return false; }
+        || target.pathname !== "/webhooks/telegram") {
+      console.warn("telegram", { event: "webhook_setup", stage: "config", outcome: "invalid_target" });
+      return false;
+    }
+  } catch {
+    console.warn("telegram", { event: "webhook_setup", stage: "config", outcome: "invalid_target" });
+    return false;
+  }
 
   if (telegramSetupPromise) return telegramSetupPromise;
   const cacheWindow = telegramSetupResult ? TELEGRAM_SETUP_RECHECK_MS : 5 * 60 * 1000;
@@ -450,22 +468,46 @@ async function ensureTelegramWebhook(env, now = Date.now()) {
     try {
       const me = await telegramApi(env, "getMe");
       const wantedUsername = String(env.TELEGRAM_BOT_USERNAME || "").replace(/^@/, "").toLowerCase();
-      if (!me?.is_bot || !me.username || me.username.toLowerCase() !== wantedUsername) return false;
+      if (!me?.is_bot || !me.username || me.username.toLowerCase() !== wantedUsername) {
+        console.warn("telegram", { event: "webhook_setup", stage: "get_me", outcome: me ? "identity_mismatch" : "failed" });
+        return false;
+      }
+      console.info("telegram", { event: "webhook_setup", stage: "get_me", outcome: "verified" });
 
       const info = await telegramApi(env, "getWebhookInfo");
-      if (!info || (info.url && info.url !== target.href)) return false;
+      if (!info) {
+        console.warn("telegram", { event: "webhook_setup", stage: "get_webhook_info", outcome: "failed" });
+        return false;
+      }
+      console.info("telegram", {
+        event: "webhook_setup",
+        stage: "get_webhook_info",
+        outcome: "received",
+        url_matches: info.url === target.href,
+        pending_count: Number.isSafeInteger(info.pending_update_count) ? info.pending_update_count : null,
+        last_error_present: typeof info.last_error_message === "string" && info.last_error_message.length > 0,
+        last_error_at: Number.isSafeInteger(info.last_error_date) ? info.last_error_date : null,
+      });
       const registered = await telegramApi(env, "setWebhook", {
         url: target.href,
         secret_token: env.TELEGRAM_WEBHOOK_SECRET,
         allowed_updates: ["message"],
         max_connections: 10,
       });
-      if (registered !== true) return false;
+      if (registered !== true) {
+        console.warn("telegram", { event: "webhook_setup", stage: "set_webhook", outcome: "failed" });
+        return false;
+      }
       const verified = await telegramApi(env, "getWebhookInfo");
-      if (!verified || verified.url !== target.href) return false;
+      if (!verified || verified.url !== target.href) {
+        console.warn("telegram", { event: "webhook_setup", stage: "verify_webhook", outcome: "mismatch" });
+        return false;
+      }
+      console.info("telegram", { event: "webhook_setup", stage: "verify_webhook", outcome: "ready" });
       configured = true;
       return true;
     } catch {
+      console.warn("telegram", { event: "webhook_setup", stage: "telegram_api", outcome: "failed" });
       return false;
     } finally {
       telegramSetupCheckedAt = now;
