@@ -11,6 +11,8 @@ Focused migration source tests pass **8/8**; reusable Worker-to-local-PostgreSQL
 
 Date: 2026-12-11 (Asia/Bangkok). Base source: `e223bbb73ca72081aa9f0aefc33367e040a7425d` on `main`.
 
+Current cloud continuation is tracked in [V10 Cloud Staging Status](V10_CLOUD_STAGING_STATUS.md): the MOCK Worker Assets preview is deployed and its read-only Supabase staging catalog/config checks pass. This does not change the report's local-only payment/ledger evidence or mark SePay, checkout, admin cloud, supplier, or production gates complete.
+
 Shipped source checkpoint: `16495b05e2359e2bcd9f879e6403d0ae3ea5baca`; final report checkpoint `1ea768ebe9cabbed7f32b540f62e2a77e48c36ca`. Both were pushed to `origin/main` and fetch-verified equal at their respective checkpoints.
 
 ## OCB / SePay continuation (current source slice)

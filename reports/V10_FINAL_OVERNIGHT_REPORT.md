@@ -4,6 +4,8 @@ Date: 2026-12-11 (Asia/Bangkok)
 
 ## Current outcome
 
+**Cloud continuation update — 2026-12-11:** The later staging checkpoint supersedes the historical cloud-blocked status in this overnight snapshot. Source commit `5831553d50c4396899ac98b523bbb7f65a7a0c59` is pushed and CI passed. The Cloudflare Worker Assets preview is live at [workers.dev](https://lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev/), connected to the separate Supabase staging project with an encrypted replacement server key. Read-only `/api/products` returned the mock fixture; `/api/config` reports MOCK with checkout and payments disabled. See [current cloud staging status](V10_CLOUD_STAGING_STATUS.md) for acceptance gates. No SePay event, cloud order/payment write, live supplier call, or real transaction is claimed.
+
 Baseline source checkpoint: `d0b8ab6fc4a206bb037e73b287177b6f21dbe95f`. Tested migration/runtime source commit: `f1a1c1e2eff86e79801d3e96395937495e052630`, pushed and fetch-verified against `origin/main`.
 
 The mock migration now passes on an isolated PostgreSQL 16 instance. The first end-to-end attempt exposed a missing `created_at` column in mock inventory; the migration and source assertion were fixed, then the clean database was rebuilt and the complete order/payment/replay/rollback/fulfillment/ledger path passed. Cloud staging acceptance remains blocked. The temporary container and downloaded image were removed; `work/` remains untouched.
