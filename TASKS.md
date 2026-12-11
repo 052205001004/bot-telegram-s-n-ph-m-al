@@ -14,7 +14,9 @@
 - [ ] Configure owner-controlled SePay OCB Test Mode credentials/receiver and run end-to-end webhook.
 - [x] Add authenticated loopback-only, read-only admin reconciliation for MOCK storefront snapshots; compares review orders to payment/cost ledger and expected fulfillment state, and redacts customer, delivery, and bank fields. PostgreSQL DSN remains unset by default.
 - [x] Add optional localhost PostgreSQL reader for the loopback MOCK admin view. It requires a non-privileged RLS role with exact column SELECT grants, has no write path, and remains unconfigured by default; the isolated DB harness verifies it end to end.
+- [x] Measure repeatable low-load local catalog, signed mock webhook, and authenticated admin/PostgreSQL fixture latency; record environment, sample counts, percentiles, reproduction commands, and cloud limitations in [V10 Local Performance Baseline](reports/V10_LOCAL_PERFORMANCE_BASELINE.md). No production performance defect found; no runtime change.
 - [ ] Finish owner-authored terms/privacy, cloud backup/restore strategy and final report. Supabase/cloud storefront access remains unconfigured and unverified.
+- [ ] Cloud admin review remains blocked: the optional admin reader only permits loopback PostgreSQL and stays unset by default; no cloud `service_role` access or remote database reader is configured.
 
 ## V10 current checkpoint — 2026-12-11 (source/mock; cloud verification pending)
 

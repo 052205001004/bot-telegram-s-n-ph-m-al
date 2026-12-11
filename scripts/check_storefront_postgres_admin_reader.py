@@ -1,8 +1,11 @@
 """Exercise the loopback admin page against the PostgreSQL reader fixture."""
 import base64
+import json
 import os
+import platform
 import sys
 import tempfile
+import time
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -58,6 +61,15 @@ def main():
             assert "delivered" in html
             assert "LOCAL-REVIEW-DETAILS-ONLY" not in html
             assert "MOCK:PRIVATE-DELIVERY" not in html
+            samples_ms = []
+            for _ in range(30):
+                started = time.perf_counter_ns()
+                connection.request("GET", "/storefront-reconciliation", headers={"Authorization": authorization})
+                measured = connection.getresponse()
+                measured_html = measured.read().decode()
+                elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
+                assert measured.status == 200 and order_id[-8:] in measured_html
+                samples_ms.append(elapsed_ms)
             connection.request("POST", "/storefront-reconciliation", headers={"Authorization": authorization})
             response = connection.getresponse()
             response.read()
@@ -66,6 +78,19 @@ def main():
             connection.close()
             server.shutdown()
             worker.join()
+        ordered = sorted(samples_ms)
+        print("LOCAL_BENCH_ENV " + json.dumps({
+            "python": platform.python_version(),
+            "os": platform.platform(),
+            "requests": "serial localhost HTTP + local PostgreSQL connection; no external requests",
+        }, sort_keys=True))
+        print("LOCAL_BENCH_ADMIN_PG_HTTP " + json.dumps({
+            "n": len(samples_ms),
+            "mean_ms": round(sum(samples_ms) / len(samples_ms), 3),
+            "median_ms": round(ordered[len(ordered) // 2], 3),
+            "p95_ms": round(ordered[-2], 3),
+            "max_ms": round(max(samples_ms), 3),
+        }, sort_keys=True))
         print("LOCAL_POSTGRES_ADMIN_READER=PASS; restricted role, redacted fixture, read-only route")
 
 

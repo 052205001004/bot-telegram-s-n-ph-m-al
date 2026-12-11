@@ -19,6 +19,12 @@ Source base `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` matched `origin/main`; ba
 - Verification: `npm run test:postgres --prefix cloudflare/worker` passed **1/1**, including `LOCAL_POSTGRES_ADMIN_READER=PASS`; `.venv\Scripts\python.exe -m unittest test_admin_web -v` passed **41/41**; Worker syntax check and `git diff --check` pass. No cloud or live checks were run.
 - GitHub Actions run [48693754175](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48693754175) for source SHA `686c82450c14e40b46090221e0b32498dc2d4015` passed the full Python suite and Worker/PostgreSQL mock job.
 
+## Local performance baseline (2026-12-11)
+
+- Added repeatable low-load timing diagnostics to the isolated Worker/PostgreSQL harness and the loopback admin-reader check. On Windows 10.0.26300 / Node 26.7.0 / Docker PostgreSQL 16, catalog (25 mock products, 50 samples) mean/P95 was **0.238/0.568 ms**; signed mock webhook (25 samples, in-memory RPC) **0.661/1.104 ms**; authenticated admin with local PostgreSQL reader (30 samples) **50.693/70.390 ms**.
+- `npm run test:postgres --prefix cloudflare/worker` passed **1/1** with the harness and backup/restore acceptance; `npm run check --prefix cloudflare/worker`, Python `compileall`, and `git diff --check` passed. No production runtime code changed; no clear local performance defect appeared.
+- These are serial local fixture timings, not Cloudflare/Supabase latency or capacity evidence. The optional admin DSN remains unset by default. Cloud admin is still unimplemented/unverified. Full methodology and limits: [V10 Local Performance Baseline](reports/V10_LOCAL_PERFORMANCE_BASELINE.md).
+
 ## GitHub Actions Worker/PostgreSQL checks (2026-12-11)
 
 - `.github/workflows/tests.yml` retains the Python job and adds a Node 22 Worker job: clean `npm ci`, Worker tests, syntax checks, and the PostgreSQL 16 E2E plus backup/restore harness. Triggers remain push and pull request; workflow permission remains `contents: read`; no secrets, deployment, or writable token access are configured.

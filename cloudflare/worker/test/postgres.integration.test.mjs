@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import os from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
 import worker from "../src/index.mjs";
@@ -136,6 +137,24 @@ async function hmac(timestamp, body) {
 
 function vietnamTime(date) {
   return new Date(date.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 19).replace("T", " ");
+}
+
+function percentile(values, fraction) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.ceil(fraction * sorted.length) - 1)];
+}
+
+async function measureLocal(name, count, task) {
+  for (let i = 0; i < 5; i += 1) await task();
+  const samples = [];
+  for (let i = 0; i < count; i += 1) {
+    const start = performance.now();
+    await task();
+    samples.push(performance.now() - start);
+  }
+  const mean = samples.reduce((sum, value) => sum + value, 0) / samples.length;
+  return { name, n: samples.length, mean_ms: +mean.toFixed(3), median_ms: +percentile(samples, 0.5).toFixed(3),
+    p95_ms: +percentile(samples, 0.95).toFixed(3), max_ms: +Math.max(...samples).toFixed(3) };
 }
 
 test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time mock delivery", { timeout: 120_000 }, async (t) => {
@@ -338,6 +357,67 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       },
     });
     assert.match(adminReader, /LOCAL_POSTGRES_ADMIN_READER=PASS/);
+    const catalogFixture = Array.from({ length: 25 }, (_, index) => ({
+      id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+      sku: `BENCH-${String(index + 1).padStart(3, "0")}`,
+      title: `Local mock product ${index + 1}`,
+      price_vnd: 180000,
+      stock_on_hand: 10,
+      stock_reserved: 2,
+      active: true,
+      source_mode: "MOCK",
+    }));
+    const priorFetch = globalThis.fetch;
+    let catalogStats;
+    let webhookStats;
+    try {
+      globalThis.fetch = async () => new Response(JSON.stringify(catalogFixture), { status: 200 });
+      catalogStats = await measureLocal("worker_catalog_25_mock_products", 50, async () => {
+        const response = await worker.fetch(new Request("https://shop.example.invalid/api/products"), serviceEnv);
+        assert.equal(response.status, 200);
+        assert.equal((await response.json()).products.length, catalogFixture.length);
+      });
+
+      globalThis.fetch = async () => new Response(JSON.stringify({ success: true, outcome: "fixture_confirmed" }), { status: 200 });
+      const event = {
+        id: 919000001,
+        gateway: "OCB",
+        transactionDate: vietnamTime(new Date()),
+        accountNumber: ocAccount,
+        subAccount: virtualAccount,
+        code: "BENCHORDER001",
+        transferType: "in",
+        transferAmount: 180000,
+        referenceCode: "LOCAL-MOCK-BENCH",
+      };
+      const body = new TextEncoder().encode(JSON.stringify(event));
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const signature = await hmac(timestamp, body);
+      webhookStats = await measureLocal("worker_verified_webhook_in_memory_rpc", 25, async () => {
+        const response = await worker.fetch(new Request("https://shop.example.invalid/webhooks/sepay", {
+          method: "POST",
+          headers: { "x-sepay-timestamp": timestamp, "x-sepay-signature": signature },
+          body: body.slice(),
+        }), serviceEnv);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { success: true, outcome: "fixture_confirmed" });
+      });
+    } finally {
+      globalThis.fetch = priorFetch;
+    }
+    t.diagnostic(`LOCAL_BENCH_ENV ${JSON.stringify({
+      node: process.version,
+      os: `${os.platform()} ${os.release()}`,
+      arch: os.arch(),
+      logical_cpus: os.cpus().length,
+      cpu_model: os.cpus()[0]?.model || "unknown",
+      memory_gib: +(os.totalmem() / (1024 ** 3)).toFixed(1),
+      postgres_image: image,
+      mode: "serial local fixtures; no external requests",
+    })}`);
+    t.diagnostic(`LOCAL_BENCH ${JSON.stringify(catalogStats)}`);
+    t.diagnostic(`LOCAL_BENCH ${JSON.stringify(webhookStats)}`);
+    for (const line of adminReader.trim().split(/\r?\n/)) t.diagnostic(line);
     t.diagnostic("LOCAL_POSTGRES_BACKUP_RESTORE=PASS; two disposable databases; fixture-only logical dump/restore");
     t.diagnostic("LOCAL_POSTGRES_ADMIN_READER=PASS; localhost role uses RLS and column SELECT only; admin route is GET-only/redacted");
     t.diagnostic("LOCAL_POSTGRES_WORKER_E2E=PASS; fake HMAC webhook only; no SePay sandbox/live payment");
