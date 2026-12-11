@@ -10,51 +10,51 @@ This is a practical product draft, not a legal opinion or a determination that t
 
 ### Điều khoản bán hàng
 
-**1. Bên bán và liên hệ**  
+**1. Bên bán và liên hệ**<br>
 LHBAppPremiumAI Shop được vận hành bởi **[OWNER: tên pháp lý/chủ thể kinh doanh]**, địa chỉ **[OWNER: địa chỉ liên hệ hợp lệ]**, mã số thuế/đăng ký **[OWNER: nếu áp dụng]**. Hỗ trợ: Telegram **@Lehoaibao09**; kênh thay thế **[OWNER: email/địa chỉ tiếp nhận khiếu nại]**. Nếu các thông tin này chưa được điền và xác minh, không công bố bản điều khoản.
 
-**2. Sản phẩm và thông tin trước khi đặt hàng**  
+**2. Sản phẩm và thông tin trước khi đặt hàng**<br>
 Shop bán sản phẩm/dịch vụ số của bên thứ ba. Trang sản phẩm phải nêu đúng loại dịch vụ, thời hạn, số slot/thiết bị nếu có, yêu cầu email hoặc định danh, phương thức giao, giá cuối cùng, tình trạng hàng và điều kiện bảo hành đã được xác minh. Quyền truy cập, tính năng và thời hạn có thể phụ thuộc nhà cung cấp. Không đặt mua nếu nội dung sản phẩm hoặc giới hạn sử dụng chưa rõ.
 
-**3. Đặt hàng và thanh toán**  
+**3. Đặt hàng và thanh toán**<br>
 Đơn hàng chỉ được xác nhận thanh toán sau khi hệ thống nhận và xác minh thông báo giao dịch hợp lệ từ nhà cung cấp thanh toán. Ảnh chụp biên lai, nội dung chuyển khoản chưa đối soát hoặc trang QR đã tạo không tự chứng minh thanh toán thành công. Khách hàng cần kiểm tra người nhận, số tiền và mã đơn trước khi xác nhận tại ứng dụng ngân hàng. Giá và nội dung đơn được chốt tại thời điểm tạo đơn; mọi phí phải được hiển thị trước khi khách xác nhận.
 
-**4. Giao hàng và thông tin khách cung cấp**  
+**4. Giao hàng và thông tin khách cung cấp**<br>
 Shop giao sản phẩm số theo phương thức và thời hạn hiển thị ở trang sản phẩm/đơn hàng. Khách chỉ cung cấp định danh tối thiểu được yêu cầu (ví dụ email cho sản phẩm cần email). Shop không yêu cầu mật khẩu, mã OTP, cookie, mã phiên hoặc token đăng nhập của khách. Không gửi các dữ liệu đó qua Telegram hay biểu mẫu hỗ trợ. Nếu đơn chưa giao, bị giao sai hoặc trạng thái chưa rõ, khách liên hệ hỗ trợ và cung cấp mã đơn; shop kiểm tra trạng thái trước khi thử giao lại.
 
-**5. Hủy, hoàn tiền và bồi thường**  
+**5. Hủy, hoàn tiền và bồi thường**<br>
 Yêu cầu hủy/hoàn tiền/đổi sản phẩm/credit được chủ shop hoặc người được ủy quyền kiểm tra theo trạng thái thanh toán, khả năng giao hàng, bằng chứng sự cố, điều kiện sản phẩm và quyền bắt buộc của người tiêu dùng. Bot không tự quyết định hoàn tiền thông thường. Shop không dùng điều khoản này để loại trừ quyền khiếu nại hoặc quyền lợi không thể từ bỏ theo pháp luật áp dụng. Cách thức, điều kiện và thời gian xử lý: **[OWNER: chốt chính sách và SLA trước khi công bố]**. Credit chỉ được cấp sau khi chủ shop phê duyệt; credit không thay thế khoản hoàn tiền mà pháp luật yêu cầu.
 
-**6. Bảo hành và hỗ trợ**  
+**6. Bảo hành và hỗ trợ**<br>
 Thời hạn, phạm vi và bằng chứng bảo hành phải được ghi trên từng trang sản phẩm dựa trên chính sách nhà cung cấp đã xác minh. Khách gửi mã đơn và mô tả lỗi qua **@Lehoaibao09** hoặc kênh **[OWNER: email hỗ trợ]**. Chủ shop quyết định biện pháp xử lý phù hợp sau khi kiểm tra; không cam kết thời hạn/điều kiện bảo hành chưa được HitMeow hoặc nhà cung cấp liên quan xác nhận.
 
-**7. Sử dụng hợp lệ và giới hạn bên thứ ba**  
+**7. Sử dụng hợp lệ và giới hạn bên thứ ba**<br>
 Khách tuân thủ điều kiện sử dụng của sản phẩm và nhà cung cấp. Shop không yêu cầu khách chia sẻ thông tin xác thực của tài khoản cá nhân. Tạm ngừng xử lý đơn chỉ khi cần ngăn gian lận, bảo vệ khách hoặc đáp ứng yêu cầu pháp lý; chủ shop phải thông báo lý do và cách liên hệ khi có thể. Điều khoản này không giới hạn trách nhiệm mà pháp luật không cho phép giới hạn.
 
-**8. Khiếu nại và cập nhật điều khoản**  
+**8. Khiếu nại và cập nhật điều khoản**<br>
 Gửi khiếu nại kèm mã đơn đến **@Lehoaibao09** hoặc **[OWNER: kênh khiếu nại thay thế]**. Điều khoản mới chỉ áp dụng cho đơn phát sinh sau khi phiên bản mới được công bố và khách có cơ hội xem trước; việc thay đổi không hồi tố quyền đã phát sinh. Ngày hiệu lực và mã phiên bản: **[OWNER: điền sau khi duyệt]**.
 
 ### Thông báo quyền riêng tư
 
-**1. Đơn vị kiểm soát và liên hệ**  
+**1. Đơn vị kiểm soát và liên hệ**<br>
 Đơn vị xử lý dữ liệu: **[OWNER: tên pháp lý/chủ thể kinh doanh và địa chỉ]**. Đầu mối quyền riêng tư: **[OWNER: email/kênh tiếp nhận yêu cầu]**. Không công bố thông báo trước khi các đầu mối này được điền.
 
-**2. Dữ liệu có thể xử lý**  
+**2. Dữ liệu có thể xử lý**<br>
 Tùy tính năng được khách sử dụng: Telegram ID và tên hiển thị/username; mã đơn; sản phẩm, số lượng, giá và trạng thái; mã tham chiếu thanh toán và metadata cần để đối soát; email/định danh bắt buộc cho sản phẩm; nội dung khách tự gửi khi yêu cầu hỗ trợ/bảo hành; nhật ký kỹ thuật và dấu thời gian an toàn. Shop không chủ động thu mật khẩu, OTP, cookie, token phiên, dữ liệu thẻ hoặc thông tin đăng nhập ngân hàng. Khách không gửi các dữ liệu này trong nội dung hỗ trợ.
 
-**3. Mục đích và cơ sở xử lý cần xác nhận**  
+**3. Mục đích và cơ sở xử lý cần xác nhận**<br>
 Xử lý để tạo và thực hiện đơn, xác minh thanh toán, giao hàng, hỗ trợ/bảo hành, xử lý khiếu nại, chống trùng/gian lận, bảo vệ hệ thống và đáp ứng nghĩa vụ pháp lý/kế toán. Trước khi triển khai, chủ shop phải lập bảng dữ liệu–mục đích–cơ sở xử lý, xác định dữ liệu bắt buộc/tùy chọn, cung cấp thông tin và xin sự đồng ý khi pháp luật yêu cầu. Không sử dụng dữ liệu cho quảng cáo hoặc mục đích khác nếu chưa thông báo/có cơ sở phù hợp.
 
-**4. Bên nhận và xử lý bên ngoài**  
+**4. Bên nhận và xử lý bên ngoài**<br>
 Khi cần để vận hành, dữ liệu giới hạn có thể đi qua Telegram, Cloudflare, Supabase, nhà cung cấp thanh toán và nhà cung cấp sản phẩm/đại lý. Trước khi mở bán, chủ shop phải xác minh từng bên, vai trò hợp đồng, vùng lưu trữ/chuyển dữ liệu xuyên biên giới, biện pháp bảo vệ, điều kiện chia sẻ và nghĩa vụ thông báo/đánh giá áp dụng. Không khẳng định HitMeow đã nhận dữ liệu khách hoặc đã nối với API cho đến khi contract và luồng tích hợp được xác minh.
 
-**5. Lưu giữ và bảo mật**  
+**5. Lưu giữ và bảo mật**<br>
 Chỉ lưu dữ liệu cần thiết trong thời gian phục vụ đơn, hỗ trợ, đối soát và nghĩa vụ lưu hồ sơ đã xác định. Lịch lưu giữ/xóa: **[OWNER: xác định theo từng loại dữ liệu và nghĩa vụ pháp lý]**. Áp dụng phân quyền tối thiểu, mã hóa phù hợp, nhật ký truy cập và quy trình xử lý sự cố; không đưa secret, mật khẩu khách, OTP hay nội dung giao hàng vào log. Không tuyên bố biện pháp hoặc thời hạn lưu cụ thể nếu chưa được cấu hình và kiểm chứng.
 
-**6. Quyền và yêu cầu của khách**  
+**6. Quyền và yêu cầu của khách**<br>
 Khách có thể gửi yêu cầu xem, sửa, rút lại sự đồng ý, hạn chế hoặc xóa dữ liệu khi quyền đó được pháp luật áp dụng cho phép, qua **[OWNER: đầu mối quyền riêng tư]**. Shop xác minh yêu cầu ở mức cần thiết, phản hồi theo thời hạn pháp luật và giải thích trường hợp phải giữ một số hồ sơ theo nghĩa vụ bắt buộc. Khách cũng có thể khiếu nại qua cơ quan có thẩm quyền theo quy định.
 
-**7. Trẻ em, sự cố và thay đổi**  
+**7. Trẻ em, sự cố và thay đổi**<br>
 Shop không chủ đích cung cấp dịch vụ cho trẻ em nếu chưa xác định yêu cầu bảo vệ/đồng ý áp dụng; **[OWNER: xác định ngưỡng tuổi và quy trình]**. Shop sẽ xử lý, thông báo và báo cáo sự cố dữ liệu theo quy trình và thời hạn luật định. Thông báo này được cập nhật khi mục đích, bên nhận, dữ liệu, thời hạn hoặc hệ thống thay đổi. Phiên bản/ngày hiệu lực: **[OWNER: điền sau khi duyệt]**.
 
 ## EN — Draft English version
