@@ -1,8 +1,8 @@
 # V10 Telegram activation status
 
-## Status at this source checkpoint
+## Status at source and staging checkpoint `c33d5f2926bf37063427fac79bf035141e604fe7`
 
-The previous BotFather token was revoked and must not be reused. The bot `@LHBAppPremiumAI_Bot` was created and branded before revocation. The owner has now entered replacement bot and webhook secrets in Cloudflare's encrypted Production settings. Their values were not read; current token validity remains unverified until `getMe` succeeds.
+The previous BotFather token was revoked and must not be reused. The bot `@LHBAppPremiumAI_Bot` was created and branded before revocation. The owner entered replacement bot and webhook secrets in Cloudflare's encrypted Production settings. Their values were not read. The current Worker was deployed successfully and a real private `/start` returned the branded greeting. This proves the configured bot token and webhook path work for that update; raw Bot API responses and `getWebhookInfo` were not captured.
 
 | Acceptance | Result | Evidence / limit |
 |---|---|---|
@@ -13,10 +13,10 @@ The previous BotFather token was revoked and must not be reused. The bot `@LHBAp
 | Durable update replay protection | PASS (hosted PostgreSQL 16 harness) | Unique `update_id` receipt and outbox insertion share one RPC transaction. Duplicate IDs do not enqueue again. Bot-targeted commands must match the configured username; terminal outbox rows clear private chat identity. |
 | Greeting delivery | PASS (mock transport only; hosted PostgreSQL integration) | Scheduler sends one localized brand greeting; ambiguous/failed sends move to `review` and are not retried automatically. |
 | Supabase migration applied | PASS (staging schema verified) | Project `LHBAppPremiumAI-Staging`, ref `oniqwumjmixxfqxfkylj`, matches the Worker staging URL. Both tables exist with RLS enabled; the four functions match the source signatures and `SECURITY DEFINER`/empty `search_path`; all expected PK/FK/check constraints exist. `anon`/`authenticated` have no table or checked RPC access; `service_role` has no direct table access and can execute the four Telegram RPCs. SQL Editor reports duplicate `telegram_update_receipts` if the non-idempotent migration is run again, so it was not rerun after verification. |
-| Worker deployed with handler | PASS (staging-named Worker; Production environment) | Cloudflare auto-deployed source from `297ebc9752239bf731d0e86036921c1029801b13`; dashboard shows ready version `ee58cf4b`. This is the Production environment of service `lhbapp-premium-shop-staging`. `CHECKOUT_ENABLED=0`, `PAYMENT_MODE=MOCK`, and `SUPPLIER_MODE=MOCK`. |
-| Replacement token and webhook secret configured | PASS (encrypted names visible in Cloudflare Production settings) | Owner entered both secrets in Cloudflare. Only names and encrypted-presence indicators were inspected; values were not read or emitted. This does not verify token validity. |
-| Telegram webhook registered | PENDING guarded Worker deployment | New source will call `getMe`, require the configured username, check `getWebhookInfo`, refuse to overwrite a different webhook, then set and verify only the fixed Worker HTTPS endpoint. No Bot API result has yet been observed. |
-| `/start`, catalog, orders, Stars, admin live UI | PARTIAL / NOT VERIFIED | Only a local mock `/start` adapter is implemented. The Python/SQLite bot remains separate and unconnected to Cloudflare. |
+| Worker deployed with handler | PASS (staging-named Worker; Production environment) | Cloudflare deployed commit `c33d5f2926bf37063427fac79bf035141e604fe7`; dashboard shows Ready version `0b02ae56`, 100% traffic. This is the Production environment of service `lhbapp-premium-shop-staging`. `CHECKOUT_ENABLED=0`, `PAYMENT_MODE=MOCK`, and `SUPPLIER_MODE=MOCK`. |
+| Replacement token and webhook secret configured | PASS (encrypted names visible in Cloudflare Production settings) | Owner entered both secrets in Cloudflare. Only names and encrypted-presence indicators were inspected; values were not read or emitted. The real `/start` reply verifies the current bot route is functional. |
+| Telegram webhook and live `/start` | PASS (staging end-to-end) | After the guarded source deployed, a private `/start` in Telegram Web returned the configured branded greeting and support alias. The code only registers the fixed Worker HTTPS URL, checks `getMe`, and refuses to overwrite a different existing hook. Raw `getMe`/`getWebhookInfo` responses were not captured. |
+| Catalog, search, cart, orders, wallet/credit, warranty, support, VI/EN menus, Stars, admin | NOT IMPLEMENTED in Worker | The Cloudflare Worker currently handles private `/start` only. The existing Python/SQLite bot remains separate and unconnected to Cloudflare. No checkout or Stars payment was initiated. |
 | Owner Telegram ID | BLOCKED | Verify from a protected private interaction before any admin actions. Do not infer from username. |
 | Checkout / supplier purchase | DISABLED / MOCK | No payment, supplier purchase, live fulfillment, or charge was performed. |
 
@@ -29,14 +29,13 @@ The implementation does not claim full bot functionality. Catalog/search, produc
 ## Owner steps after source review
 
 1. Migration is already present and verified in the staging schema. Do not rerun the non-idempotent file; the SQL Editor's duplicate relation response is consistent with the existing objects.
-2. Both secret names now appear encrypted in Cloudflare Production settings. The owner-entered values were not read. Do not repeat the entry; the next Worker deployment validates them without exposing them.
-3. After deployment, the scheduled setup checks `getMe`, verifies the configured username, checks the current webhook, registers the fixed endpoint only if there is no conflicting webhook, then verifies `getWebhookInfo`.
-4. If the scheduled check succeeds, test private `/start` through Telegram Web. If there is no reply, inspect the token in BotFather; keep checkout disabled.
-5. Obtain the owner numeric Telegram ID from a private owner update, then implement and verify admin authorization before enabling any admin route.
-6. Port remaining bot flows to the Worker data model (or choose a compatible Python runtime separately) and test Stars XTR independently. Do not use the VND storefront ledger for Stars.
+2. Both secret names appear encrypted in Cloudflare Production settings. Their values were not read. The successful `/start` confirms the current bot route works; do not repeat the secret entry.
+3. A private `/start` was sent after the guarded source deployed and the bot returned its branded greeting. To independently inspect `getWebhookInfo`, use an owner-controlled protected method; do not expose the bot token.
+4. Obtain the owner numeric Telegram ID from a protected private update, then implement and verify admin authorization before enabling any admin route.
+5. Port remaining bot flows to the Worker data model (or choose a compatible Python runtime separately) and test Stars XTR independently. Do not use the VND storefront ledger for Stars.
 
 ## Verification record
 
-At source checkpoint `297ebc9752239bf731d0e86036921c1029801b13`, Worker tests passed **28/28**, syntax checks passed, and migration contract tests passed **11/11**. Hosted run [48752109177](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48752109177) passed Python, Worker, syntax, and PostgreSQL 16 integration. The supplier threshold change was committed as `1a7f3552a8d0ffc9aa049cfea2ebdb1ba2432924`, exactly matched `origin/main`, and hosted run [48756477609](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48756477609) passed both jobs; Python passed **438/438**. Owner has since entered replacement Telegram bot and webhook secrets in encrypted Cloudflare Production settings; values were not read. This continuation adds guarded webhook setup: Worker tests **30/30**, syntax check, and PostgreSQL 16 E2E/backup/admin harness **1/1** pass locally. It is not yet committed or deployed. No `getMe`, webhook info, or live `/start` result has been observed; catalog, cart, orders, warranty, support, admin, and Stars remain unported to the Worker.
+At base checkpoint `297ebc9752239bf731d0e86036921c1029801b13`, the Worker tests passed **28/28**, migration contract tests passed **11/11**, and hosted run [48752109177](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48752109177) passed. The follow-up source is commit `c33d5f2926bf37063427fac79bf035141e604fe7`; hosted run [48760734773](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48760734773) passed. Local evidence for this change: Worker **30/30**, syntax check, PostgreSQL 16 E2E/backup/admin harness **1/1**. Cloudflare shows Ready version `0b02ae56` from that commit. Telegram Web returned the branded greeting to a private `/start`. This does not verify catalog, cart, orders, warranty, support, admin, or Stars in the Worker; those flows remain unported.
 
-Source implementation commit: `aed1509ec1e3ec06386014e441bfcc9cee73bdb3`.
+Latest source implementation commit: `c33d5f2926bf37063427fac79bf035141e604fe7`.
