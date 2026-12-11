@@ -50,22 +50,14 @@ def _payment(data):
 
 def _purchase_inputs(product_id, quantity, purchase_inputs, product_type):
     """Validate buyer identifiers without accepting account credentials or secrets."""
-    if product_type not in ("account", "slot", "upgrade_account"):
+    if product_type == "upgrade_account":
+        raise ValueError("Nâng cấp tài khoản cần customer_accounts theo contract; mua tự động đang khóa.")
+    if product_type not in ("account", "slot"):
         raise ValueError("Loại sản phẩm CanBoSo không được hỗ trợ.")
     if purchase_inputs is None:
         if product_type != "account" or product_id == "slot_chatgpt_business":
             raise ValueError("Sản phẩm slot cần thông tin người mua.")
         return None
-    if product_type == "upgrade_account":
-        if (type(quantity) is not int or quantity != 1
-                or not isinstance(purchase_inputs, dict)
-                or set(purchase_inputs) != {"customer_email"}):
-            raise ValueError("Nâng cấp tài khoản chỉ nhận một email cho số lượng 1.")
-        email = purchase_inputs.get("customer_email")
-        if (not isinstance(email, str) or len(email.strip()) > 254
-                or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email.strip())):
-            raise ValueError("Email nâng cấp không hợp lệ.")
-        return {"customer_email": email.strip()}
     if product_type != "slot":
         raise ValueError("Chỉ slot hoặc nâng cấp được nhận email người mua.")
     if not isinstance(purchase_inputs, dict) or set(purchase_inputs) - {"customer_email", "slot_months"}:

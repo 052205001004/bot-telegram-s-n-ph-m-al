@@ -11,9 +11,20 @@ import unittest
 
 SQL_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000100_web_store_mock_sandbox.sql"
 SQL = SQL_PATH.read_text(encoding="utf-8-sig").lower()
+GRANTS_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000200_limit_staging_service_role.sql"
+GRANTS_SQL = GRANTS_PATH.read_text(encoding="utf-8-sig").lower()
 
 
 class SupabaseMigrationContractTests(unittest.TestCase):
+    def test_service_role_followup_is_read_limited_and_keeps_rpc_workflow(self):
+        self.assertIn("revoke all privileges on table", GRANTS_SQL)
+        self.assertIn("revoke all privileges on sequence", GRANTS_SQL)
+        self.assertRegex(GRANTS_SQL, r"grant select \(mode, checkout_enabled, payment_code_prefix\)\s+on public\.web_store_settings to service_role")
+        self.assertRegex(GRANTS_SQL, r"grant select \(id, sku, title, price_vnd, stock_on_hand, stock_reserved, active, source_mode\)\s+on public\.web_store_products to service_role")
+        self.assertIn("grant execute on function public.create_web_store_order", GRANTS_SQL)
+        self.assertIn("public.confirm_sepay_payment", GRANTS_SQL)
+        self.assertNotRegex(GRANTS_SQL, r"grant\s+(?:select|insert|update|delete|all).*web_store_orders")
+
     def test_isolated_mock_tables_exist(self):
         for table in (
             "web_store_products", "web_store_orders", "web_store_order_items",

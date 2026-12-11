@@ -1,6 +1,6 @@
 # End-to-End Test Results — V10
 
-The V9.5 core business journey and V9.7 singleton `upgrade_account` journey remain covered by fixture/mock suites, including verified-payment gate, duplicate-event protection, supplier ambiguity/review, exact-order reconciliation, delivery ownership and owner-approved compensation.
+The V9.5 core business journey remains covered by fixture/mock suites, including verified-payment gate, duplicate-event protection, supplier ambiguity/review, exact-order reconciliation, delivery ownership and owner-approved compensation. The earlier V9.7 email-only `upgrade_account` fixture path was based on an incorrect contract interpretation and is disabled; current tests verify it is blocked and legacy queued jobs remain in owner review without supplier calls.
 
 V10 execution status:
 

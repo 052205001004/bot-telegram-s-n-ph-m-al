@@ -1,6 +1,6 @@
 # V10 local performance baseline
 
-Measured: 2026-12-11 (Asia/Bangkok). Production source baseline: `f70c0aef89ea22d2eaa99c306df1bd6208c65e87`; only the local test harness was instrumented for these measurements.
+Measured: 2026-12-11 (Asia/Bangkok). Latest rerun was part of the isolated least-privilege migration acceptance; no production Worker logic changed for performance.
 
 ## Environment
 
@@ -12,9 +12,9 @@ Measured: 2026-12-11 (Asia/Bangkok). Production source baseline: `f70c0aef89ea22
 
 | Path | Samples | Mean | Median | P95 | Max | Fixture details |
 |---|---:|---:|---:|---:|---:|---|
-| Worker catalog | 50 | 0.238 ms | 0.197 ms | 0.568 ms | 1.085 ms | 25 mock products; 5 warm-up requests; Worker runs in-process and uses an in-memory fetch adapter. |
-| Verified webhook | 25 | 0.661 ms | 0.585 ms | 1.104 ms | 1.253 ms | 5 warm-ups; mock signed OCB-shaped event; HMAC validation, payload digest/encryption and an in-memory RPC response. No SePay/Test Mode or PostgreSQL write. |
-| Admin reconciliation | 30 | 50.693 ms | 48.433 ms | 70.390 ms | 82.152 ms | Authenticated loopback HTTP GET; each request reads a disposable PostgreSQL fixture through the dedicated RLS/column-limited role. |
+| Worker catalog | 50 | 0.280 ms | 0.247 ms | 0.705 ms | 0.835 ms | 25 mock products; 5 warm-up requests; Worker runs in-process and uses an in-memory fetch adapter. |
+| Verified webhook | 25 | 0.993 ms | 0.990 ms | 1.435 ms | 1.490 ms | 5 warm-ups; mock signed OCB-shaped event; HMAC validation, payload digest/encryption and an in-memory RPC response. No SePay/Test Mode or PostgreSQL write. |
+| Admin reconciliation | 30 | 56.758 ms | 56.004 ms | 71.397 ms | 75.079 ms | Authenticated loopback HTTP GET; each request reads a disposable PostgreSQL fixture through the dedicated RLS/column-limited role. |
 
 No clear performance defect appeared in these measurements, so no production runtime code was changed for performance.
 

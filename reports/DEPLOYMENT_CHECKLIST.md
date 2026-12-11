@@ -16,8 +16,8 @@
 - [x] Created separate Supabase Free staging project `oniqwumjmixxfqxfkylj`; applied `20261211000100_web_store_mock_sandbox.sql` successfully.
 - [x] Read-only staging SQL verified `MOCK:false`, one mock product and inventory fixture, RLS on all 10 `web_store_*` tables, browser-role SELECT revoked, and `service_role` SELECT/RPC grants present.
 - [x] Deployed Worker Assets preview `lhbapp-premium-shop-staging` at https://lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev/ using the owner-created narrow deploy token.
-- [x] Configured Supabase staging URL and replacement `sb_secret_...` in Cloudflare Worker runtime settings; the Worker returned the seeded mock catalog. The server key has full staging `service_role` privileges and remains in encrypted secret storage only.
-- [ ] Standalone direct-upload Pages project remains empty; storefront is currently served from Worker Assets.
+- [x] Configured Supabase staging URL and replacement server key in Cloudflare Worker secret storage; the Worker returned the seeded mock catalog. Follow-up migration `20261211000200_limit_staging_service_role.sql` is applied and verified: selected-column catalog/settings reads and required RPC execution remain; direct order reads and table writes are denied.
+- [x] Git-connected Pages project `lhbapp-premium-preview` at https://lhbapp-premium-preview.pages.dev/ serves the storefront from `main` and the MOCK Worker Service Binding; checkout/payments are disabled.
 - [x] SePay Test Mode enabled; fake OCB sandbox account created; Test Mode payment-code prefix `LHB` and 16-character suffix saved; QR preview generated for a mock 159,000 VND order.
 - [ ] No SePay Test Mode webhook or simulated transaction/event yet; public Worker callback URL now exists.
 - [ ] Telegram BotFather did not list the requested `@LHBAppPremiumAI_Bot`; no bot/token was created and no web-app connection granted.

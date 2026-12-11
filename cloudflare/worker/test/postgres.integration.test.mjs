@@ -10,6 +10,7 @@ const image = process.env.POSTGRES_TEST_IMAGE || "postgres:16-alpine";
 const container = `lhb-worker-pg-${process.pid}-${Date.now().toString(36)}`;
 const root = resolve(process.cwd(), "../..");
 const migration = resolve(root, "supabase/migrations/20261211000100_web_store_mock_sandbox.sql");
+const grantsMigration = resolve(root, "supabase/migrations/20261211000200_limit_staging_service_role.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
 const adapterErrors = [];
@@ -181,6 +182,18 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     psql("create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls; create schema extensions;");
     docker(["cp", migration, `${container}:/tmp/migration.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/migration.sql"]);
+    docker(["cp", grantsMigration, `${container}:/tmp/grants.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/grants.sql"]);
+    assert.equal(psql(`select case when
+      has_column_privilege('service_role','public.web_store_products','sku','select')
+      and has_column_privilege('service_role','public.web_store_products','price_vnd','select')
+      and not has_column_privilege('service_role','public.web_store_products','cost_vnd','select')
+      and has_column_privilege('service_role','public.web_store_settings','mode','select')
+      and not has_column_privilege('service_role','public.web_store_settings','singleton','select')
+      and not has_table_privilege('service_role','public.web_store_products','insert')
+      and not has_table_privilege('service_role','public.web_store_orders','select')
+      and has_function_privilege('service_role','public.create_web_store_order(jsonb,text,text,text,text,boolean)','execute')
+      then 'ok' else 'bad' end`), "ok", "service_role has only required read columns and RPC execution, no direct table writes or order reads");
     psql(`create role storefront_admin_reader login nosuperuser nobypassrls password 'local-reader-fixture-only';
       grant connect on database postgres to storefront_admin_reader;
       grant usage on schema public to storefront_admin_reader;

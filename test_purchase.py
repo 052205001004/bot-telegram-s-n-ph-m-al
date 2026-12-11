@@ -130,71 +130,23 @@ class PurchaseTests(unittest.TestCase):
         self.assertEqual(result.fulfillment_status, "waiting_seller")
         self.assertEqual(result.order_code, "ORDER_SLOT_2")
 
-    def test_upgrade_account_uses_single_email_without_account_credentials(self):
-        upgrade = {
-            "success": True,
-            "order": {
-                "orderCode": "ORDER_UPGRADE_1", "status": "completed", "productId": "upgrade-sku",
-                "productType": "upgrade_account", "quantity": 1, "bonusQuantity": 0, "finalQuantity": 1,
-            },
-            "payment": {"amount": 159000, "currency": "VND", "balance": 841000},
-        }
-        self.opener.open.return_value = io.BytesIO(json.dumps(upgrade).encode())
-        email = "buyer@example.com"
-        result = CanBoSoPurchase("fixture", enabled=True, opener=self.opener).buy(
-            "upgrade-sku", 1, "upgrade-operation-1", purchase_inputs={"customer_email": email},
-            product_type="upgrade_account",
-        )
-        body = json.loads(self.opener.open.call_args.args[0].data)
-        self.assertEqual(body["customer_email"], email)
-        self.assertNotIn("customer_accounts", body)
-        self.assertEqual(result.state, "COMPLETED")
-        self.assertEqual(result.fulfillment_status, "upgraded")
-        self.assertEqual(result.accounts, ())
-        self.assertNotIn(email, repr(result))
-
-    def test_upgrade_account_rejects_multiple_accounts_and_secret_fields_before_network(self):
+    def test_upgrade_account_is_blocked_without_collecting_contract_identifiers(self):
         client = CanBoSoPurchase("fixture", enabled=True, opener=self.opener)
-        with self.assertRaises(ValueError):
-            client.buy("upgrade-sku", 2, "upgrade-operation-2",
-                       purchase_inputs={"customer_email": "buyer@example.com"},
-                       product_type="upgrade_account")
-        with self.assertRaises(ValueError):
-            client.buy("upgrade-sku", 1, "upgrade-operation-3",
-                       purchase_inputs={"customer_accounts": ["buyer@example.com"]},
-                       product_type="upgrade_account")
+        for inputs in ({"customer_email": "buyer@example.com"},
+                       {"customer_accounts": ["buyer@example.com"]},
+                       {"customer_email": "buyer@example.com", "password": "secret"}):
+            with self.subTest(inputs=inputs), self.assertRaisesRegex(ValueError, "customer_accounts"):
+                client.buy("upgrade-sku", 1, "upgrade-operation-2",
+                           purchase_inputs=inputs,
+                           product_type="upgrade_account")
         self.opener.open.assert_not_called()
 
-    def test_paid_upgrade_requires_payment_details_and_final_quantity(self):
-        from purchase import PurchaseNeedsReview
-
-        pending = {
-            "success": True,
-            "order": {
-                "orderCode": "ORDER_UPGRADE_PENDING", "status": "paid", "productId": "upgrade-sku",
-                "productType": "upgrade_account", "quantity": 1,
-            },
-        }
+    def test_upgrade_account_without_inputs_is_blocked_before_network(self):
         client = CanBoSoPurchase("fixture", enabled=True, opener=self.opener)
-        for response in (pending,
-                         {**pending, "payment": {"amount": 159000, "currency": "VND"}},
-                         {**pending, "order": {**pending["order"], "finalQuantity": 1}}):
-            self.opener.open.return_value = io.BytesIO(json.dumps(response).encode())
-            with self.subTest(response=response), self.assertRaises(PurchaseNeedsReview):
-                client.buy("upgrade-sku", 1, "upgrade-pending-operation",
-                           purchase_inputs={"customer_email": "buyer@example.com"},
-                           product_type="upgrade_account")
-
-        pending_valid = {
-            **pending,
-            "order": {**pending["order"], "finalQuantity": 1},
-            "payment": {"amount": 159000, "currency": "VND", "balance": 841000},
-        }
-        self.opener.open.return_value = io.BytesIO(json.dumps(pending_valid).encode())
-        result = client.buy("upgrade-sku", 1, "upgrade-pending-operation",
-                            purchase_inputs={"customer_email": "buyer@example.com"},
-                            product_type="upgrade_account")
-        self.assertEqual((result.state, result.fulfillment_status), ("PENDING", "processing"))
+        with self.assertRaisesRegex(ValueError, "customer_accounts"):
+            client.buy("upgrade-sku", 1, "upgrade-operation-3",
+                       product_type="upgrade_account")
+        self.opener.open.assert_not_called()
 
     def test_slot_inputs_and_response_fail_closed_before_or_after_request(self):
         client = CanBoSoPurchase("fixture", enabled=True, opener=self.opener)

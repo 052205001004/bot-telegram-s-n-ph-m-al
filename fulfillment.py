@@ -133,6 +133,13 @@ class Fulfillment:
             if job is None:
                 return None
             order = job["order_id"]
+            if job["product_type"] == "upgrade_account":
+                db.execute("UPDATE stars_jobs SET state='NEEDS_REVIEW' "
+                           "WHERE order_id=? AND state='QUEUED'", (order,))
+                db.execute("UPDATE supplier_jobs SET state='NEEDS_REVIEW',purchasing_at=NULL, "
+                           "review_reason='UNSUPPORTED_SUPPLIER_CONTRACT' "
+                           "WHERE order_id=? AND state='WAITING_PAYMENT'", (order,))
+                return "NEEDS_REVIEW"
             if balance_book is not None and job["quoted_cost"] is not None:
                 assessment = balance_book.assess(job["quoted_cost"] * job["qty"], "VND")
                 if assessment.status == "INSUFFICIENT":

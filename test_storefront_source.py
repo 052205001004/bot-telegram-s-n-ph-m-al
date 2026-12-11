@@ -28,6 +28,11 @@ class StorefrontSourceTests(unittest.TestCase):
         self.assertIn('src="/assets/lhb-shop-logo.png"', self.html)
         self.assertTrue((STOREFRONT / "assets" / "lhb-shop-logo.png").is_file())
 
+    def test_hero_uses_owner_provided_bilingual_slogan(self):
+        self.assertIn('heroTitle: "Mọi ứng dụng Premium – Một nơi duy nhất."', self.js)
+        self.assertIn('heroTitle: "All Your Premium Apps in One Place."', self.js)
+        self.assertIn('data-i18n="heroTitle">Mọi ứng dụng Premium – Một nơi duy nhất.</h1>', self.html)
+
     def test_client_uses_only_declared_api_routes_and_order_payload(self):
         for route in ('"/api/config"', '"/api/products"', '"/api/orders"'):
             self.assertIn(route, self.js)

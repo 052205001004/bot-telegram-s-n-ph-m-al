@@ -30,6 +30,17 @@
 
 ## V10 — rebranding, QA and staging readiness
 
+### Final integration/acceptance closure checkpoint (2026-12-11)
+
+- [x] Re-check `HEAD == origin/main` at `c858ca76f0893440e09599f0e06c62b946739f7f`; preserve `work/` and `UNIVERSAL_CHATGPT_SKILL_BRIDGE/`.
+- [x] Correct the `upgrade_account` contract interpretation: public API requires `customer_accounts`, not email substitution. Automatic eligibility and purchase are blocked; legacy queued work moves to review without a supplier call. Focused regression passed 52/52 and full Python regression 435/435. One full run hit a transient Web Admin socket 10053; isolated test and subsequent full run passed.
+- [x] Update bilingual storefront hero slogan to the requested VI/EN wording; source test passed 6/6.
+- [x] Run final local regression: Python 435/435 (101.986 s), focused supplier/purchase/checkout 52/52, migration contract 9/9, Worker 23/23, PostgreSQL integration 1/1, slogan source 6/6, Worker syntax check. A prior full run had transient Windows socket 10053; isolated test and subsequent full suite passed.
+- [ ] Commit/push checkpoint, verify `origin/main`, then verify latest-SHA GitHub Actions and Pages auto-deployment.
+- [x] Validate `20261211000200_limit_staging_service_role.sql` in isolated PostgreSQL, apply to staging, and verify limited grants, required RPCs, MOCK mode, disabled checkout, and Worker read-only catalog. GitHub CI remains pending for the source checkpoint.
+- [ ] Configure and verify public endpoint rate limits after confirming Cloudflare plan/feature.
+- [ ] Remaining external acceptance: rotate HitMeow and SePay credentials; verify HitMeow wallet relationship read-only; accept a SePay sandbox event; resolve Telegram username ownership; configure private cloud admin; validate cloud backup/restore; configure Cloudflare rate limits; owner-approve terms and confirm provider fees.
+
 ### SePay OCB continuation — source/mock only
 
 - [x] Verify current `main` and `origin/main` at `0dd17b011b5ee40f38cb689df8af4c9d5e946ba3`; preserve every existing worktree and untracked `work/`.
@@ -53,9 +64,9 @@
 
 See the exact gate register in [V10 Final QA](reports/V10_FINAL_QA_REPORT.md) and [deployment checklist](reports/DEPLOYMENT_CHECKLIST.md).
 
-## V9.7 source follow-up — narrow `upgrade_account` email path
+## V9.7 source follow-up — `upgrade_account` contract correction
 
-- Source commits `da159c63cc85347ad76e024ff2eb1f817f1a5857` and `e8bd3c0c6b45fcfefd9ea32924be30bcfe69e2bc` implement only the public singleton case: catalog requirements exactly `{"customerAccounts":true}`, quantity 1 and validated `customer_email`; input is encrypted, `/buy` is idempotent per Telegram message, paid outcomes require payment evidence and exact completed+deliveredAt reconciliation and are never repurchased. Unknown/secret fields and customer account identifiers stay unsupported.
+- The public Buyer API requires `customer_accounts` identifiers for `upgrade_account`; the contract does not document email as a substitute. BWD does not collect those identifiers, so `upgrade_account` automatic catalog eligibility, checkout, and direct purchase are now blocked. Existing queued legacy cases move to `NEEDS_REVIEW` without calling the supplier. This corrects the earlier V9.7 implementation and keeps V91-04.01 partial; no denominator changes.
 - Focused independent suite: **80/80**; final full regression: **405/405 in 104.270 s**. A prior full-suite run had a one-off local socket 10053; the failing test passed alone and the next full suite passed 404/404. Compileall, diff check and Compose config passed. Both source commits are pushed; latest fetched `origin/main` matched `e8bd3c0c6b45fcfefd9ea32924be30bcfe69e2bc`. Fixture/mock only; V91-04.01 stays PARTIAL and parity denominators/ratios remain unchanged. Preserve credentials, live lock, and `work/`.
 
 ## V9.6 — active core reseller comparison
@@ -69,9 +80,9 @@ See the exact gate register in [V10 Final QA](reports/V10_FINAL_QA_REPORT.md) an
 - Slot path: private `/buy <id> 1 <email> [months]` keeps input encrypted and revalidates metadata; worker reconciles exact order history at a bounded cadence, honors persisted 429 `Retry-After`, and queues delivery only for matching completed+deliveredAt. Pending outcomes stay review-only and purchase is not replayed. Terms gate at `f04343d` requires current version acceptance; owner-authored terms must still be configured. HitMeow wallet/key mapping, live behavior, and complete net-profit basis remain P0 gaps.
 - No reference code copied: odhasu and TonThong have no tracked reuse license; Nexora is MIT but is not a suitable direct port. Latest focused purchase/fulfillment/checkout tests 50/50 and full regression 399/399 passed in 75.930 s; compileall, diff check and Compose config passed.
 
-# V9.7 source follow-up — narrow `upgrade_account` email path
+# V9.7 source follow-up — `upgrade_account` contract correction
 
-- Source implements only the published singleton case: `purchaseRequirements` exactly `{"customerAccounts":true}`, quantity 1 and validated `customer_email`; encrypted at rest, no customer identifier/secret fields, unknown result stays in review, and no purchase retry. Fixture/mock and public-schema tests cover checkout, payment gate, purchase response, generic delivery and exact-order recovery. This is PARTIAL V91-04.01, not live verified; overall 37-leaf and V9.6 22-item denominators and recorded percentages remain unchanged.
+- The earlier email-singleton implementation was based on an incorrect reading of the public contract. `upgrade_account` requires `customer_accounts`; email is not a documented substitute. Current source blocks quote and purchase and moves any legacy queued case to review without a supplier call. V91-04.01 remains PARTIAL; 37-leaf and 22-item denominators remain unchanged.
 - Run focused supplier/purchase/checkout/fulfillment/Telegram tests and full regression, then update source SHA and push status here. Preserve live lock, credentials, and `work/`.
 
 ## V9.4 — active priority continuation

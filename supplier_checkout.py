@@ -21,16 +21,7 @@ def validate_purchase_inputs(sku, kind, requirements_json, quantity, purchase_in
             raise ValueError("Sản phẩm này không nhận thông tin slot.")
         return None
     if kind == "upgrade_account":
-        if not automatic_purchase_supported(kind, "[]", requirements_json) or quantity != 1:
-            raise ValueError("Nâng cấp tài khoản chỉ hỗ trợ một email mỗi đơn.")
-        if not isinstance(purchase_inputs, dict) or set(purchase_inputs) != {"customer_email"}:
-            raise ValueError("Cần đúng một email cho đơn nâng cấp tài khoản.")
-        email = purchase_inputs.get("customer_email")
-        if (not isinstance(email, str) or len(email) > 254 or not _EMAIL.fullmatch(email)
-                or email.rsplit("@", 1)[-1].startswith("-")
-                or email.rsplit("@", 1)[-1].endswith("-")):
-            raise ValueError("Email nâng cấp không hợp lệ.")
-        return {"customer_email": email}
+        raise ValueError("Nâng cấp tài khoản cần customer_accounts theo contract; mua tự động đang khóa.")
     if kind != "slot" or not automatic_purchase_supported(kind, "[]", requirements_json):
         raise ValueError("Sản phẩm này chưa hỗ trợ mua tự động.")
     if quantity != 1:
