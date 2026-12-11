@@ -516,3 +516,56 @@ test("scheduled Telegram delivery uses the encrypted-store token and marks uncer
     assert.deepEqual(JSON.parse(finish.options.body), { p_update_id: 101, p_sent: false });
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test("Telegram setup verifies bot identity, preserves an existing webhook, and registers only the fixed HTTPS route", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  let webhook = "";
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url).split("/").at(-1);
+    const body = options.body ? JSON.parse(options.body) : undefined;
+    calls.push({ path, body });
+    if (path === "getMe") return new Response(JSON.stringify({ ok: true, result: { is_bot: true, username: "LHBAppPremiumAI_Bot" } }));
+    if (path === "getWebhookInfo") return new Response(JSON.stringify({ ok: true, result: { url: webhook } }));
+    if (path === "setWebhook") { webhook = body.url; return new Response(JSON.stringify({ ok: true, result: true })); }
+    throw new Error("unexpected Telegram method");
+  };
+  try {
+    const env = telegramEnv({
+      TELEGRAM_BOT_TOKEN: "mock-token-only",
+      TELEGRAM_WEBHOOK_URL: "https://lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev/webhooks/telegram",
+    });
+    assert.equal(await __test.ensureTelegramWebhook(env, Date.now() + 100000000), true);
+    assert.deepEqual(calls.map((call) => call.path), ["getMe", "getWebhookInfo", "setWebhook", "getWebhookInfo"]);
+    assert.deepEqual(calls[2].body, {
+      url: env.TELEGRAM_WEBHOOK_URL,
+      secret_token: telegramSecret,
+      allowed_updates: ["message"],
+      max_connections: 10,
+    });
+    calls.length = 0;
+    assert.equal(await __test.ensureTelegramWebhook(env, Date.now() + 100000001), true);
+    assert.deepEqual(calls, [], "successful webhook setup is cached for six hours per Worker isolate");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Telegram setup does not replace a mismatched existing webhook or accept malformed configuration", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    const path = String(url).split("/").at(-1);
+    calls.push(path);
+    if (path === "getMe") return new Response(JSON.stringify({ ok: true, result: { is_bot: true, username: "LHBAppPremiumAI_Bot" } }));
+    if (path === "getWebhookInfo") return new Response(JSON.stringify({ ok: true, result: { url: "https://other.example/hook" } }));
+    throw new Error("must not overwrite a different webhook");
+  };
+  try {
+    const env = telegramEnv({
+      TELEGRAM_BOT_TOKEN: "mock-token-only",
+      TELEGRAM_WEBHOOK_URL: "https://lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev/webhooks/telegram",
+    });
+    assert.equal(await __test.ensureTelegramWebhook(env, Date.now() + 200000000), false);
+    assert.deepEqual(calls, ["getMe", "getWebhookInfo"]);
+    assert.equal(await __test.ensureTelegramWebhook({ ...env, TELEGRAM_WEBHOOK_SECRET: "secret with spaces" }, Date.now() + 200000001), false);
+  } finally { globalThis.fetch = originalFetch; }
+});

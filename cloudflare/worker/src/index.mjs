@@ -4,6 +4,10 @@ const MAX_JSON_BYTES = 64 * 1024;
 const MAX_API_BYTES = 16 * 1024;
 const MAX_TELEGRAM_BYTES = 32 * 1024;
 const ALLOWED_MODES = new Set(["MOCK", "SANDBOX"]);
+const TELEGRAM_SETUP_RECHECK_MS = 6 * 60 * 60 * 1000;
+let telegramSetupCheckedAt = 0;
+let telegramSetupResult = false;
+let telegramSetupPromise;
 
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
@@ -416,6 +420,62 @@ async function sendTelegramOutboxOne(env) {
   }
 }
 
+async function telegramApi(env, method, payload) {
+  if (!env.TELEGRAM_BOT_TOKEN) return null;
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: payload ? "POST" : "GET",
+    headers: payload ? { "content-type": "application/json" } : undefined,
+    body: payload ? JSON.stringify(payload) : undefined,
+  });
+  if (!response.ok) return null;
+  const result = await response.json();
+  return result?.ok === true ? result.result : null;
+}
+
+async function ensureTelegramWebhook(env, now = Date.now()) {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return false;
+  if (!/^[A-Za-z0-9_-]{1,256}$/.test(env.TELEGRAM_WEBHOOK_SECRET)) return false;
+  let target;
+  try {
+    target = new URL(env.TELEGRAM_WEBHOOK_URL || "");
+    if (target.protocol !== "https:" || target.username || target.password || target.search || target.hash
+        || target.pathname !== "/webhooks/telegram") return false;
+  } catch { return false; }
+
+  if (telegramSetupPromise) return telegramSetupPromise;
+  const cacheWindow = telegramSetupResult ? TELEGRAM_SETUP_RECHECK_MS : 5 * 60 * 1000;
+  if (telegramSetupCheckedAt && now - telegramSetupCheckedAt < cacheWindow) return telegramSetupResult;
+  telegramSetupPromise = (async () => {
+    let configured = false;
+    try {
+      const me = await telegramApi(env, "getMe");
+      const wantedUsername = String(env.TELEGRAM_BOT_USERNAME || "").replace(/^@/, "").toLowerCase();
+      if (!me?.is_bot || !me.username || me.username.toLowerCase() !== wantedUsername) return false;
+
+      const info = await telegramApi(env, "getWebhookInfo");
+      if (!info || (info.url && info.url !== target.href)) return false;
+      const registered = await telegramApi(env, "setWebhook", {
+        url: target.href,
+        secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+        allowed_updates: ["message"],
+        max_connections: 10,
+      });
+      if (registered !== true) return false;
+      const verified = await telegramApi(env, "getWebhookInfo");
+      if (!verified || verified.url !== target.href) return false;
+      configured = true;
+      return true;
+    } catch {
+      return false;
+    } finally {
+      telegramSetupCheckedAt = now;
+      telegramSetupResult = configured;
+      telegramSetupPromise = undefined;
+    }
+  })();
+  return telegramSetupPromise;
+}
+
 async function handleApi(request, env, url) {
   if (request.method === "GET" && url.pathname === "/api/config") {
     try { return json(safeConfig(env, await supabaseSettings(env))); }
@@ -531,9 +591,10 @@ export default {
       rpc(env, "expire_web_store_orders", {}).catch(() => undefined),
       rpc(env, "process_web_store_fulfillment", {}).catch(() => undefined),
       rpc(env, "review_stale_telegram_outbox", {}).catch(() => undefined),
+      ensureTelegramWebhook(env),
       sendTelegramOutboxOne(env),
     ]));
   },
 };
 
-export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr, supabaseApiHeaders, privateTelegramStart };
+export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr, supabaseApiHeaders, privateTelegramStart, ensureTelegramWebhook };
