@@ -238,8 +238,9 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 - [x] Telegram activation: confirmed the new `@LHBAppPremiumAI_Bot` identity and set its VI/EN branding/commands through BotFather before the owner revoked its token. The old token is treated as invalid and is not used.
 - [x] Add token-free Worker source for authenticated private `/start`, bounded updates, durable `update_id` dedupe, server-only greeting outbox, and no automatic retry after uncertain Telegram send.
 - [x] Deploy Worker source through Cloudflare Git integration; verify ready deployment and MOCK/checkout-off status, plus 503 when Telegram webhook secret is absent.
-- [ ] Run the new Supabase migration on staging after action-time confirmation, then verify RPC/RLS access.
-- [ ] Set a fresh BotFather token + independent webhook secret directly in Cloudflare encrypted secrets; do not set Telegram webhook until all gates pass.
+- [x] Verify the Telegram migration on Supabase staging: tables, RLS, constraints, RPC definitions, and least-privilege grants. Do not rerun the non-idempotent migration.
+- [x] Seed the supplier low-balance warning threshold to 200,000 VND without overriding an owner setting; warn only below the threshold. Default boundary and owner alert behavior are covered by regression tests.
+- [ ] Owner creates a replacement BotFather token and enters it in the prepared encrypted Worker secret field; add a separate encrypted `TELEGRAM_WEBHOOK_SECRET`. Do not set Telegram webhook until both secrets and deployed source are verified.
 - [ ] Port and verify catalog/search, product detail, cart, orders, wallet, warranty, support, VI/EN menus, owner/admin, and Telegram Stars XTR flows. The existing Python bot remains separate.
 - [ ] Confirm owner numeric Telegram ID from a verified private update before enabling any admin action; never authorize by username.
-- [x] Regression checkpoint: Python 437/437, Worker 28/28, migration contracts 11/11, syntax and diff checks pass; independent review completed. Local Docker CLI stalled, but hosted CI passed the PostgreSQL 16 migration + Worker harness.
+- [x] Regression checkpoint before this threshold change: Python 437/437, Worker 28/28, migration contracts 11/11; hosted CI passed PostgreSQL 16 migration + Worker harness. Current threshold change: focused balance/alert tests 11/11 and full Python regression 438/438; latest Worker tests unchanged.

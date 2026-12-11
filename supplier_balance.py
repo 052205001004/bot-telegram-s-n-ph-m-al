@@ -50,6 +50,13 @@ class SupplierBalanceBook:
                BEFORE DELETE ON supplier_balance_observations
                BEGIN SELECT RAISE(ABORT,'supplier balance observations are append-only'); END""",
         ),))
+        # Seed the requested low-balance warning once; an owner-set threshold
+        # remains authoritative on later startups.
+        migrate(shop.path, "supplier_balance_threshold_default", ((
+            "INSERT OR IGNORE INTO supplier_balance_threshold "
+            "(singleton,amount,currency,actor,changed_at) "
+            "VALUES (1,'200000','VND',0,strftime('%s','now'))",
+        ),))
 
     @staticmethod
     def _amount(amount):
@@ -123,6 +130,6 @@ class SupplierBalanceBook:
         insufficient = amount < needed
         low = None
         if threshold and threshold["currency"] == row["currency"]:
-            low = amount <= Decimal(threshold["amount"])
+            low = amount < Decimal(threshold["amount"])
         return BalanceAssessment("INSUFFICIENT" if insufficient else "SUFFICIENT",
                                  amount, row["currency"], age, row["source"], low)

@@ -66,7 +66,7 @@ class SupplierBalanceAlert:
                                  self.balance.clock()))
             episode_id = cursor.lastrowid
 
-        text = ("⚠️ Supplier balance is at or below your configured low-balance threshold.\n"
+        text = ("⚠️ Supplier balance is below your configured low-balance threshold.\n"
                 f"Observed balance: {assessment.amount} {assessment.currency}\n"
                 f"Threshold: {threshold['amount']} {threshold['currency']}\n"
                 f"Balance source: {assessment.source}. The link between the configured key and "

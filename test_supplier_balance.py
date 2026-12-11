@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -29,7 +30,17 @@ class SupplierBalanceBookTests(unittest.TestCase):
         self.book.record_manual(Decimal("99"), "VND", 99, "mock provider balance")
         result = self.book.assess(100, "VND")
         self.assertEqual(result.status, "INSUFFICIENT")
-        self.assertEqual(result.low, None)
+        self.assertEqual(result.low, True)
+
+    def test_default_vnd_threshold_warns_below_but_not_at_200000(self):
+        with closing(self.shop.connect()) as db:
+            threshold = db.execute("SELECT amount,currency,actor FROM supplier_balance_threshold WHERE singleton=1").fetchone()
+        self.assertEqual((threshold["amount"], threshold["currency"], threshold["actor"]), ("200000", "VND", 0))
+
+        self.book.record_manual(200000, "VND", 99, "at threshold")
+        self.assertFalse(self.book.assess(0, "VND").low)
+        self.book.record_manual(199999, "VND", 99, "below threshold")
+        self.assertTrue(self.book.assess(0, "VND").low)
 
     def test_owner_threshold_and_balance_currency_are_reported_without_conversion(self):
         self.book.set_threshold(Decimal("10"), "USD", 99)
