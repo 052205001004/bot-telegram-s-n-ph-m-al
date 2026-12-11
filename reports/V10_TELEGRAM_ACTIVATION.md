@@ -1,5 +1,11 @@
 # V10 Telegram activation status
 
+## V10.4 owner variables — 2026-12-11
+
+After the owner authorized the verified private Telegram identity for staging, Cloudflare was updated with `TELEGRAM_ADMIN_IDS` and `TELEGRAM_OWNER_CHAT_ID` as encrypted Secrets on the Production environment of the staging-named Worker. The dashboard showed each value as encrypted. The resulting Worker deployment `e5fa53c5` is Ready and receives 100% of traffic. Public `/api/config` returned HTTP 200 with `mode=MOCK`, `checkout_enabled=false`, and `payments_enabled=false`; `/api/products` returned the single labelled fixture. No numeric identity or secret value is recorded here. No payment, purchase, or sale occurred.
+
+This is configuration verification only. Full admin command functionality and owner notification delivery are not claimed as accepted by this setting change; remaining V10 gaps are listed in `TASKS.md` and `reports/OWNER_ACTION_REQUIRED.md`.
+
 ## V10.4 private owner identity lookup — 2026-12-11 22:47 Asia/Bangkok
 
 The new migration `20261211000800_private_telegram_identity.sql` was applied to the confirmed Supabase staging project `LHBAppPremiumAI-Staging` (`oniqwumjmixxfqxfkylj`). Before execution, read-only preflight confirmed the RPC and redaction column were absent, the `telegram_outbox` table had RLS enabled, and commerce mode was `MOCK:false`. The SQL editor reported success. Read-only verification confirmed the RPC and column exist, `service_role` can execute the RPC, `anon` and `authenticated` cannot, and RLS remains enabled.
