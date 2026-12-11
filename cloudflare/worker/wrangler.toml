@@ -15,5 +15,6 @@ crons = ["* * * * *"]
 PAYMENT_MODE = "MOCK"
 SUPPLIER_MODE = "MOCK"
 CHECKOUT_ENABLED = "0"
+TELEGRAM_BOT_USERNAME = "LHBAppPremiumAI_Bot"
 ALLOWED_ORIGINS = ""
 SUPABASE_URL = "https://oniqwumjmixxfqxfkylj.supabase.co"

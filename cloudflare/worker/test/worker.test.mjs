@@ -384,3 +384,135 @@ test("unknown or incorrect order credential returns not found", async () => {
     assert.deepEqual(await response.json(), { error: "not_found" });
   } finally { globalThis.fetch = originalFetch; }
 });
+
+const telegramSecret = "mock-telegram-webhook-secret-only";
+const telegramEnv = (overrides = {}) => ({
+  SUPABASE_URL: "https://db.example.invalid",
+  SUPABASE_SERVICE_ROLE_KEY: "fixture-service-role-secret",
+  TELEGRAM_WEBHOOK_SECRET: telegramSecret,
+  TELEGRAM_BOT_USERNAME: "LHBAppPremiumAI_Bot",
+  ...overrides,
+});
+
+function telegramStart({ updateId = 101, chatId = 5001, language = "vi", type = "private", text = "/start" } = {}) {
+  return {
+    update_id: updateId,
+    message: { chat: { id: chatId, type }, from: { id: chatId, language_code: language }, text },
+  };
+}
+
+function telegramRequest(update, headers = {}) {
+  return new Request("https://shop.example/webhooks/telegram", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": telegramSecret, ...headers },
+    body: typeof update === "string" ? update : JSON.stringify(update),
+  });
+}
+
+test("Telegram webhook fails closed when disabled or unauthenticated before database access", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; throw new Error("unexpected database call"); };
+  try {
+    const disabled = await worker.fetch(telegramRequest(telegramStart()), {});
+    assert.equal(disabled.status, 503);
+    const unauthorized = await worker.fetch(telegramRequest(telegramStart(), { "x-telegram-bot-api-secret-token": "wrong" }), telegramEnv());
+    assert.equal(unauthorized.status, 401);
+    const wrongType = await worker.fetch(new Request("https://shop.example/webhooks/telegram", {
+      method: "POST", headers: { "x-telegram-bot-api-secret-token": telegramSecret, "content-type": "text/plain" }, body: "{}",
+    }), telegramEnv());
+    assert.equal(wrongType.status, 415);
+    assert.equal(calls, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Telegram webhook bounds and validates updates, ignores group messages, and only queues private /start", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), body: JSON.parse(options.body) });
+    return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+  };
+  try {
+    const oversized = await worker.fetch(telegramRequest("x".repeat(32 * 1024 + 1)), telegramEnv());
+    assert.equal(oversized.status, 413);
+    const malformed = await worker.fetch(telegramRequest("{"), telegramEnv());
+    assert.equal(malformed.status, 400);
+    const invalidId = await worker.fetch(telegramRequest({ update_id: -1 }), telegramEnv());
+    assert.equal(invalidId.status, 400);
+    const group = await worker.fetch(telegramRequest(telegramStart({ type: "group" })), telegramEnv());
+    assert.equal(group.status, 200);
+    assert.deepEqual(await group.json(), { ok: true, ignored: true });
+    const otherCommand = await worker.fetch(telegramRequest(telegramStart({ text: "/admin" })), telegramEnv());
+    assert.equal(otherCommand.status, 503);
+    assert.deepEqual(await otherCommand.json(), { error: "unsupported_update" });
+    const otherBotCommand = await worker.fetch(telegramRequest(telegramStart({ text: "/start@SomeOtherBot" })), telegramEnv());
+    assert.equal(otherBotCommand.status, 503, "a bot-targeted command is accepted only for this bot's username");
+    const paymentUpdate = await worker.fetch(telegramRequest({
+      update_id: 102,
+      message: { chat: { id: 5001, type: "private" }, from: { id: 5001 }, successful_payment: { currency: "XTR", total_amount: 1 } },
+    }), telegramEnv());
+    assert.equal(paymentUpdate.status, 503, "unimplemented Stars payments are not acknowledged as processed");
+    const privateStart = await worker.fetch(telegramRequest(telegramStart({ language: "vi-VN", text: "/start@LHBAppPremiumAI_Bot" })), telegramEnv());
+    assert.equal(privateStart.status, 200);
+    assert.deepEqual(await privateStart.json(), { ok: true, status: "queued" });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /\/rpc\/accept_telegram_start$/);
+    assert.deepEqual(calls[0].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi" });
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Telegram update replay is acknowledged without creating another queued reply", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ status: "duplicate" }), { status: 200 });
+  };
+  try {
+    const response = await worker.fetch(telegramRequest(telegramStart()), telegramEnv());
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, status: "duplicate" });
+    assert.equal(calls, 1);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Telegram webhook asks Telegram to retry when durable update persistence fails", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("database unavailable", { status: 503 });
+  try {
+    const response = await worker.fetch(telegramRequest(telegramStart()), telegramEnv());
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "update_unavailable" });
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("scheduled Telegram delivery uses the encrypted-store token and marks uncertain sends for review", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (String(url).endsWith("/rpc/claim_telegram_outbox")) {
+      return new Response(JSON.stringify({ update_id: 101, chat_id: 5001, locale: "en" }), { status: 200 });
+    }
+    if (String(url).includes("api.telegram.org")) return new Response(JSON.stringify({ ok: false }), { status: 200 });
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const waits = [];
+    await worker.scheduled({}, telegramEnv({ PAYMENT_MODE: "MOCK", SUPPLIER_MODE: "MOCK", TELEGRAM_BOT_TOKEN: "mock-token-not-a-real-credential" }), {
+      waitUntil(promise) { waits.push(promise); },
+    });
+    await Promise.all(waits);
+    const telegramCall = calls.find((call) => call.url.includes("api.telegram.org"));
+    assert.ok(telegramCall);
+    assert.match(telegramCall.url, /mock-token-not-a-real-credential\/sendMessage$/);
+    assert.deepEqual(JSON.parse(telegramCall.options.body), {
+      chat_id: 5001,
+      text: "LHBAppPremiumAI Shop | AI & Premium Apps\nAll Your Premium Apps in One Place.\nThe catalog is being prepared. Support: @Lehoaibao09",
+    });
+    const finish = calls.find((call) => call.url.endsWith("/rpc/finish_telegram_outbox"));
+    assert.ok(finish);
+    assert.deepEqual(JSON.parse(finish.options.body), { p_update_id: 101, p_sent: false });
+  } finally { globalThis.fetch = originalFetch; }
+});

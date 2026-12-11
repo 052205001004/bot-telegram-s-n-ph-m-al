@@ -13,9 +13,32 @@ SQL_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000100_w
 SQL = SQL_PATH.read_text(encoding="utf-8-sig").lower()
 GRANTS_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000200_limit_staging_service_role.sql"
 GRANTS_SQL = GRANTS_PATH.read_text(encoding="utf-8-sig").lower()
+TELEGRAM_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211000300_telegram_webhook_mock.sql"
+TELEGRAM_SQL = TELEGRAM_PATH.read_text(encoding="utf-8-sig").lower()
 
 
 class SupabaseMigrationContractTests(unittest.TestCase):
+    def test_telegram_webhook_is_private_minimal_and_replay_safe(self):
+        self.assertRegex(TELEGRAM_SQL, r"create table public\.telegram_update_receipts\s*\(\s*update_id bigint primary key")
+        self.assertRegex(TELEGRAM_SQL, r"create table public\.telegram_outbox\s*\(\s*update_id bigint primary key references public\.telegram_update_receipts")
+        self.assertIn("on conflict (update_id) do nothing", TELEGRAM_SQL)
+        self.assertIn("if not found then", TELEGRAM_SQL)
+        self.assertIn("'duplicate'", TELEGRAM_SQL)
+        self.assertIn("for update skip locked", TELEGRAM_SQL)
+        self.assertIn("status = 'review'", TELEGRAM_SQL)
+        self.assertIn("chat_id = null", TELEGRAM_SQL)
+        self.assertIn("locale = null", TELEGRAM_SQL)
+        self.assertNotRegex(TELEGRAM_SQL, r"\b(raw_update|message_text|user_id|username)\b")
+
+    def test_telegram_data_has_no_browser_or_direct_service_role_access(self):
+        self.assertIn("alter table public.telegram_update_receipts enable row level security", TELEGRAM_SQL)
+        self.assertIn("alter table public.telegram_outbox enable row level security", TELEGRAM_SQL)
+        self.assertIn("from public, anon, authenticated, service_role", TELEGRAM_SQL)
+        self.assertIn("revoke all on function public.accept_telegram_start", TELEGRAM_SQL)
+        self.assertIn("grant execute on function public.accept_telegram_start", TELEGRAM_SQL)
+        self.assertIn("to service_role", TELEGRAM_SQL)
+        self.assertNotRegex(TELEGRAM_SQL, r"grant\s+(?:select|insert|update|delete|all).*telegram_(?:update_receipts|outbox)")
+
     def test_service_role_followup_is_read_limited_and_keeps_rpc_workflow(self):
         self.assertIn("revoke all privileges on table", GRANTS_SQL)
         self.assertIn("revoke all privileges on sequence", GRANTS_SQL)

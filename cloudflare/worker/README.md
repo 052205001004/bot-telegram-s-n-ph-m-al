@@ -1,6 +1,6 @@
 # LHBAppPremiumAI Shop Worker
 
-This Worker is a separate non-Telegram storefront boundary. Telegram digital goods remain on Telegram Stars. It calls only server-side Supabase RPCs and never calls HitMeow; fulfillment must stay MOCK.
+This Worker serves the web storefront and a deliberately limited Telegram webhook starter. Telegram digital goods remain on Telegram Stars. It calls only server-side Supabase RPCs and never calls HitMeow; fulfillment must stay MOCK.
 
 ## Safety defaults
 
@@ -17,7 +17,12 @@ This Worker is a separate non-Telegram storefront boundary. Telegram digital goo
 - `POST /api/orders` creates an external order using an `Idempotency-Key` header.
 - `GET /api/orders/{id}` and `/payment` require the order access token as a Bearer token.
 - `POST /webhooks/sepay` verifies the timestamped HMAC over the original body, bounds input, encrypts the event payload, then calls the atomic `confirm_sepay_payment` RPC. It returns 5xx when persistence fails so SePay can retry. It does not log request data.
+- `POST /webhooks/telegram` requires the separate `TELEGRAM_WEBHOOK_SECRET`, caps JSON at 32 KiB, and accepts private `/start` only. `update_id` is durably deduplicated and a localized greeting is atomically queued. Group messages are ignored; unsupported private commands, callbacks, and payments receive a retryable error and are not acknowledged as processed. Raw updates and Telegram user IDs are not stored.
+- The scheduled task sends at most one greeting from the durable outbox when `TELEGRAM_BOT_TOKEN` is configured. A failed or uncertain send becomes `review` and is not retried automatically because Telegram `sendMessage` has no idempotency key. Chat IDs are retained in the server-only outbox for delivery.
+- A bot-targeted `/start@Username` is accepted only when the username matches the non-secret `TELEGRAM_BOT_USERNAME` Worker variable. The outbox clears chat ID and locale on sent/review transitions; only the update receipt remains for replay protection.
 - The scheduled handler invokes `process_web_store_fulfillment()` only when the mode is MOCK or SANDBOX and the supplier mode is MOCK.
+
+This is not the complete shop bot. Catalog browsing, search, cart, order history, wallet/credit, warranty, support tickets, VI/EN navigation, owner/admin commands, and Stars XTR checkout remain unported to the Worker. The existing Python/SQLite bot is a separate runtime and does not automatically connect to these webhook tables.
 
 ## Local checks
 

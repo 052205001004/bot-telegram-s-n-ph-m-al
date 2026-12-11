@@ -2,6 +2,7 @@ import { generateQR } from "vietqr";
 
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_API_BYTES = 16 * 1024;
+const MAX_TELEGRAM_BYTES = 32 * 1024;
 const ALLOWED_MODES = new Set(["MOCK", "SANDBOX"]);
 
 function json(data, status = 200, headers = {}) {
@@ -327,6 +328,94 @@ async function handleSePay(request, env) {
   }
 }
 
+function privateTelegramStart(update, botUsername = "") {
+  if (!update || typeof update !== "object" || Array.isArray(update)
+      || !Number.isSafeInteger(update.update_id) || update.update_id < 0) return null;
+  const message = update.message;
+  if (!message || typeof message !== "object" || Array.isArray(message)
+      || message.chat?.type !== "private" || !Number.isSafeInteger(message.chat.id) || message.chat.id < 1
+      || !Number.isSafeInteger(message.from?.id) || message.from.id < 1
+      || message.from.id !== message.chat.id
+      || typeof message.text !== "string" || message.text.length > 4096) return null;
+  const command = /^\/start(?:@([A-Za-z0-9_]{5,32}))?$/.exec(message.text.trim());
+  if (!command || (command[1] && command[1].toLowerCase() !== String(botUsername).replace(/^@/, "").toLowerCase())) return null;
+  const language = typeof message.from.language_code === "string" ? message.from.language_code.toLowerCase() : "";
+  return { updateId: update.update_id, chatId: message.chat.id, locale: language.startsWith("vi") ? "vi" : "en" };
+}
+
+async function handleTelegram(request, env) {
+  if (!env.TELEGRAM_WEBHOOK_SECRET || !env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+    return json({ error: "telegram_webhook_disabled" }, 503);
+  }
+  if (!constantTimeEqual(request.headers.get("x-telegram-bot-api-secret-token") || "", env.TELEGRAM_WEBHOOK_SECRET)) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  const contentType = request.headers.get("content-type") || "";
+  if (!/^application\/json(?:\s*;|$)/i.test(contentType)) return json({ error: "invalid_request" }, 415);
+  const { bytes, oversized } = await readBody(request, MAX_TELEGRAM_BYTES);
+  if (oversized) return json({ error: "invalid_request" }, 413);
+  if (!bytes) return json({ error: "invalid_request" }, 400);
+  let update;
+  try { update = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+  catch { return json({ error: "invalid_update" }, 400); }
+  if (!update || typeof update !== "object" || Array.isArray(update)
+      || !Number.isSafeInteger(update.update_id) || update.update_id < 0) {
+    return json({ error: "invalid_update" }, 400);
+  }
+  const start = privateTelegramStart(update, env.TELEGRAM_BOT_USERNAME || "");
+  // Group traffic is intentionally ignored. All other unsupported updates receive
+  // a retryable response so callbacks, pre-checkout, Stars payments, and private
+  // commands cannot be silently acknowledged as processed.
+  if (!start) {
+    if (update.message?.chat?.type && update.message.chat.type !== "private") return json({ ok: true, ignored: true });
+    return json({ error: "unsupported_update" }, 503);
+  }
+  try {
+    const result = await rpc(env, "accept_telegram_start", {
+      p_update_id: start.updateId,
+      p_chat_id: start.chatId,
+      p_locale: start.locale,
+    });
+    const outcome = Array.isArray(result) ? result[0] : result;
+    if (!outcome || !["queued", "duplicate"].includes(outcome.status)) return json({ error: "update_unavailable" }, 503);
+    return json({ ok: true, status: outcome.status });
+  } catch {
+    // Telegram retries non-2xx responses. The database RPC claims update_id and
+    // enqueues its reply in one transaction, so retries cannot enqueue twice.
+    return json({ error: "update_unavailable" }, 503);
+  }
+}
+
+async function sendTelegramOutboxOne(env) {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+  let claimed;
+  try { claimed = await rpc(env, "claim_telegram_outbox", {}); } catch { return; }
+  const item = Array.isArray(claimed) ? claimed[0] : claimed;
+  if (!item || !Number.isSafeInteger(item.update_id) || !Number.isSafeInteger(item.chat_id)
+      || !["vi", "en"].includes(item.locale)) return;
+  const text = item.locale === "vi"
+    ? "LHBAppPremiumAI Shop | Tài khoản AI & App Premium\nMọi ứng dụng Premium – Một nơi duy nhất.\nDanh mục đang được hoàn thiện. Hỗ trợ: @Lehoaibao09"
+    : "LHBAppPremiumAI Shop | AI & Premium Apps\nAll Your Premium Apps in One Place.\nThe catalog is being prepared. Support: @Lehoaibao09";
+  let sent = false;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: item.chat_id, text }),
+    });
+    const result = response.ok ? await response.json() : null;
+    sent = result?.ok === true;
+  } catch {
+    // A network error may occur after Telegram accepted the message. Never retry
+    // that send automatically; close it as review to avoid duplicate greetings.
+  }
+  try {
+    await rpc(env, "finish_telegram_outbox", { p_update_id: item.update_id, p_sent: sent });
+  } catch {
+    // The row remains in sending and is moved to review by stale-claim recovery.
+  }
+}
+
 async function handleApi(request, env, url) {
   if (request.method === "GET" && url.pathname === "/api/config") {
     try { return json(safeConfig(env, await supabaseSettings(env))); }
@@ -426,6 +515,7 @@ export default {
     let response;
     if (request.method === "OPTIONS") response = new Response(null, { status: 204 });
     else if (url.pathname === "/webhooks/sepay" && request.method === "POST") response = await handleSePay(request, env);
+    else if (url.pathname === "/webhooks/telegram" && request.method === "POST") response = await handleTelegram(request, env);
     else if (url.pathname.startsWith("/api/")) response = await handleApi(request, env, url);
     else if (env.ASSETS) response = await env.ASSETS.fetch(request);
     else response = json({ error: "not_found" }, 404);
@@ -440,8 +530,10 @@ export default {
     ctx.waitUntil(Promise.all([
       rpc(env, "expire_web_store_orders", {}).catch(() => undefined),
       rpc(env, "process_web_store_fulfillment", {}).catch(() => undefined),
+      rpc(env, "review_stale_telegram_outbox", {}).catch(() => undefined),
+      sendTelegramOutboxOne(env),
     ]));
   },
 };
 
-export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr, supabaseApiHeaders };
+export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr, supabaseApiHeaders, privateTelegramStart };

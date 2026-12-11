@@ -101,3 +101,6 @@ Nếu chủ động muốn khởi chạy sau này, dùng `docker compose up --bu
 - [GOAL.md](GOAL.md), [TASKS.md](TASKS.md), [HANDOFF.md](HANDOFF.md), [PROGRESS.md](PROGRESS.md)
 - [Reverse-engineering evidence](docs/reverse-engineering/EVIDENCE.md), [Feature Matrix](docs/reverse-engineering/FEATURE_MATRIX.md)
 - [CanBoSo API contract](docs/reverse-engineering/API_CONTRACT.md), [reseller OpenAPI](docs/reseller-openapi.yaml)
+## Telegram activation — current source checkpoint
+
+`@LHBAppPremiumAI_Bot` was created and branded; the BotFather token has since been revoked by the owner and must not be reused. The Worker source now has only an authenticated, idempotent private `/start` greeting path with a durable mock outbox. See [Telegram Activation](reports/V10_TELEGRAM_ACTIVATION.md). It has not been deployed, the new Supabase migration has not been applied, and no Telegram webhook is registered. The existing shop/catalog/order/admin/Stars flows still run separately in Python/SQLite.

@@ -235,3 +235,9 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 - Đã khảo sát trực tiếp Telegram Web: /start, menu Mua hàng, danh mục và chi tiết trước nhập số lượng. Chưa khảo sát xác nhận thanh toán, ví, lịch sử, bảo hành và đổi ngôn ngữ.
 
 - Đã quan sát thêm các màn khách qua Telegram Web. BWD đã bổ sung phân trang lịch sử 10 đơn và số đơn trong hồ sơ. Chưa xuất Excel, chưa triển khai lựa chọn ngôn ngữ và chưa xác minh bước sau khi nhập số lượng.
+- [x] Telegram activation: confirmed the new `@LHBAppPremiumAI_Bot` identity and set its VI/EN branding/commands through BotFather before the owner revoked its token. The old token is treated as invalid and is not used.
+- [x] Add token-free Worker source for authenticated private `/start`, bounded updates, durable `update_id` dedupe, server-only greeting outbox, and no automatic retry after uncertain Telegram send.
+- [ ] Run the new migration on Supabase staging, deploy the Worker handler, and set a fresh BotFather token + independent webhook secret directly in Cloudflare encrypted secrets; do not set Telegram webhook until all gates pass.
+- [ ] Port and verify catalog/search, product detail, cart, orders, wallet, warranty, support, VI/EN menus, owner/admin, and Telegram Stars XTR flows. The existing Python bot remains separate.
+- [ ] Confirm owner numeric Telegram ID from a verified private update before enabling any admin action; never authorize by username.
+- [x] Local regression checkpoint: Python 437/437, Worker 28/28, migration contracts 11/11, syntax and diff checks pass; independent review completed. PostgreSQL 16 harness is pending hosted CI because the local Docker CLI stalled.
