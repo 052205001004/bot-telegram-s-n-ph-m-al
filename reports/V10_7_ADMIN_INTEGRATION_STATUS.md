@@ -14,7 +14,7 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 | Category management | RLS-protected category table and owner Worker RPCs. | Local integration creates category and reads it back. | Backend mock/database tested; live UI actions remain gated on Admin login setup. |
 | Dashboard/order reads | `admin_dashboard_snapshot`, `admin_list_orders`; bounded projections omit customer credentials, delivery payload and PII. | Local Worker/PostgreSQL assertions. | Mock/database tested. |
 | Manual-service owner queue | `admin_list_manual_service_jobs`, `admin_set_manual_service_state`; state changes transact across manual job/order/mock fulfillment with mutation replay protection. | PostgreSQL 16 fixture exercises queue redaction, owner_processing → completed, safe replay, idempotency conflict, zero refund ledger writes, and anonymous execute denial. | Applied on staging and Worker source deployed; owner login still pending. |
-| Product audit log | `admin_list_product_audit` exposes the latest 200 product lifecycle events through an owner-only Worker route; actor IDs and customer fields are omitted. | PostgreSQL 16 test verifies create/state events, redacted projection, and service_role-only RPC grants. | Source and tests pass; migration `20261212000300_admin_product_audit_read.sql` is pending staging application and corresponding Worker deployment. |
+| Product audit log | `admin_list_product_audit` exposes the latest 200 product lifecycle events through an owner-only Worker route; actor IDs and customer fields are omitted. | PostgreSQL 16 test verifies create/state events, redacted projection, and service_role-only RPC grants. | Migration applied to staging and postflight checked: anon/authenticated denied; service_role allowed. Worker `d6f462e3` at 100%; `/admin` and `/admin.js` return 200, unauthenticated audit returns 401. Owner login remains pending. |
 | Supplier markup | Supplier-mapped products derive retail price from cost and markup (default 13%). Supplier publish remains blocked until contract verification. | PostgreSQL fixture asserts 159,000 VND cost → 179,670 VND at 13%, and rejects publish. | Mock/database tested; no HitMeow request. |
 | Browser/database boundary | No service key in browser, no direct DB grants for category/idempotency storage; same-origin mutations; HttpOnly/Secure/SameSite cookie. | Unit/static and PostgreSQL privilege tests. | Migration applied to staging; live read-only checks saw both tables and RLS enabled, and `anon` cannot execute the dashboard RPC. Full live role audit is pending; local PostgreSQL assertions cover the complete grant set. |
 
@@ -53,6 +53,20 @@ This checkpoint integrates an Admin-only surface on `main`, reusing the V2.4.2 C
 4. `/language` responds safely but selection remains unavailable; implement/enable it only after privacy/terms review and the required migration/flag checks.
 5. SePay test mode, HitMeow read-only and any live supplier behavior remain unverified. No payment, supplier purchase, secret readout or opening was performed.
 6. Inventory, customer directory, warranty, refund/compensation, notifications, financial detail, and expanded Telegram workflows remain unimplemented or gated; audit search is currently limited to 200 product events.
+7. The local read-only inventory projection now shows counts only for `LOCAL_INVENTORY`; stock adjustment and payload handling remain disabled until their ledger/storage controls are designed and tested. Local PostgreSQL integration verifies the labelled fixture count and response redaction. Runtime deployment is pending.
+
+## Product audit rollout — 2026-12-12
+
+- Commit `113820ce2982bae2409a0a569d752fefce26c293` is pushed; `origin/main` matches. GitHub Actions run `48848477265` passed on the exact SHA.
+- Migration `20261212000300_admin_product_audit_read.sql` was applied to verified staging project `LHBAppPremiumAI-Staging` (`oniqwumjmixxfqxfkylj`). Read-only postflight returned `rpc_exists=true`, `anon_execute=false`, `authenticated_execute=false`, `service_role_execute=true`, and `commerce_state=MOCK:false`.
+- Cloudflare deployed the matching source as Worker version `d6f462e3` at 100% traffic. Live probes: `/admin` 200 HTML; `/admin.js` 200 and includes `/api/admin/audit`; logged-out session and audit endpoints return 401; config remains MOCK with checkout/payments false.
+- Local verification: Worker tests 45/45; `npm run check`; Admin JavaScript syntax; `git diff --check`; isolated PostgreSQL 16 integration 1/1. One first harness run failed because the local RPC adapter lacked the new case; after adding it, the end-to-end test passed. No cloud fixtures or transactions were created.
+
+## Read-only inventory projection — source checkpoint in progress
+
+- Added owner-gated `GET /api/admin/inventory`, backed by the existing shared catalog RPC. It returns only LOCAL_INVENTORY SKU/title, on-hand/reserved/available counts, and timestamp; no delivery payload, customer information or supplier mapping.
+- Admin UI replaces the unavailable inventory placeholder with a count-only table. Refresh remains read-only; stock import/adjustment is not exposed until an atomic inventory ledger and payload handling are implemented.
+- Isolated PostgreSQL integration passes a dedicated fixture with 3 on hand, 1 reserved, 2 available. Worker tests, check/syntax, and diff checks pass. No staging schema change is needed. Deployment and live HTTP verification remain pending.
 
 ## Handoff
 

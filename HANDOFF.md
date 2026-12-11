@@ -1,9 +1,11 @@
 
 # Latest V10.7 checkpoint — 2026-12-12
 
-`main` is at `afea15e95a4041f9d1f81dc430f878bacc402e7c` before the current product-audit slice is committed. The approved Admin-only UI shares the Worker and Supabase staging backend; no customer storefront was imported and `website-ban-al-va-premium` was not changed. BotFather confirmed the staging Worker domain. The Telegram Login Widget renders, but owner browser authorization has not been completed, so live authenticated Admin flows remain unverified.
+`main` is at `113820ce2982bae2409a0a569d752fefce26c293`, pushed and matched to `origin/main`; GitHub Actions `48848477265` passed. The approved Admin-only UI shares the Worker and Supabase staging backend; no customer storefront was imported and `website-ban-al-va-premium` was not changed. BotFather confirmed the staging Worker domain. The Telegram Login Widget renders, but owner browser authorization has not been completed, so live authenticated Admin flows remain unverified.
 
-Cloudflare deployment table shows Git version `c3532e8c` at 100% traffic. A separate Wrangler build `6483a235` is Ready and has no allocated traffic. The product-audit follow-up is locally tested (Worker **45/45**, Worker checks/syntax, PostgreSQL 16 integration **1/1**) but migration `20261212000300_admin_product_audit_read.sql` still needs staging application and deployment. Checkout/payment/supplier actions remain disabled. See [V10.7 Admin status](reports/V10_7_ADMIN_INTEGRATION_STATUS.md), [Admin API contract](docs/ADMIN_API_CONTRACT.md), and [TASKS](TASKS.md).
+Cloudflare deployed the matching audit checkpoint as `d6f462e3` at 100% traffic; `/admin` and `/admin.js` return 200, and unauthenticated session/audit routes return 401. The audit migration is applied to staging with only `service_role` execute; commerce remains `MOCK:false`. The separate Wrangler build `6483a235` is Ready without traffic. Local tests: Worker **45/45**, check/syntax, PostgreSQL 16 integration **1/1**. Checkout/payment/supplier actions remain disabled. See [V10.7 Admin status](reports/V10_7_ADMIN_INTEGRATION_STATUS.md), [Admin API contract](docs/ADMIN_API_CONTRACT.md), and [TASKS](TASKS.md).
+
+Current source follow-up adds an owner-only count projection for `LOCAL_INVENTORY` with no delivery payload or supplier mapping. The isolated PostgreSQL fixture verifies 3 on hand, 1 reserved and 2 available; Worker tests 45/45, Worker checks/syntax and PostgreSQL integration 1/1 pass. Stock adjustment/import remains disabled pending an atomic inventory ledger. Source changes are ready for commit.
 
 
 ## V10.7 manual-service Admin checkpoint — 2026-12-12

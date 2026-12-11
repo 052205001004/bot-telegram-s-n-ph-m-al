@@ -671,6 +671,15 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     const adminProductsResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", { headers: adminHeaders }), adminEnv);
     const adminProducts = (await adminProductsResponse.json()).products;
     assert.ok(adminProducts.some((row) => row.id === adminCreated.id && row.publication_state === "published"));
+    psql(`insert into public.web_store_products(sku,title,description,price_vnd,cost_vnd,stock_on_hand,stock_reserved,active,source_mode,source_type)
+      values('ADMIN-INVENTORY-MOCK-1','Admin inventory fixture','Fixture only',1000,100,3,1,false,'MOCK','LOCAL_INVENTORY')`);
+    const adminInventoryResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/inventory", { headers: adminHeaders }), adminEnv);
+    const adminInventory = (await adminInventoryResponse.json()).products;
+    assert.equal(adminInventoryResponse.status, 200);
+    assert.ok(adminInventory.some((row) => row.sku === "ADMIN-INVENTORY-MOCK-1" && row.stock_on_hand === 3 && row.stock_reserved === 1 && row.available_stock === 2),
+      "inventory projection includes a dedicated local fixture with correct available count");
+    assert.ok(adminInventory.every((row) => !Object.keys(row).some((key) => /delivery|payload|token|email/i.test(key))));
+    assert.equal(adminInventory.some((row) => row.source_type), false, "inventory response exposes only count projection, not supplier mapping");
     const adminAuditResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/audit", { headers: adminHeaders }), adminEnv);
     const adminAudit = (await adminAuditResponse.json()).entries;
     assert.equal(adminAuditResponse.status, 200);

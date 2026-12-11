@@ -530,6 +530,15 @@ async function handleAdminApi(request, env, url) {
     try { return json({ products: await rpc(env, "admin_list_hybrid_products", {}) }); }
     catch { return json({ error: "admin_data_unavailable" }, 503); }
   }
+  if (request.method === "GET" && url.pathname === "/api/admin/inventory") {
+    try {
+      const products = await rpc(env, "admin_list_hybrid_products", {});
+      return json({ products: (Array.isArray(products) ? products : []).filter((product) => product.source_type === "LOCAL_INVENTORY")
+        .map(({ id, sku, title, stock_on_hand, stock_reserved, updated_at }) => ({
+          id, sku, title, stock_on_hand, stock_reserved, available_stock: Math.max(0, Number(stock_on_hand || 0) - Number(stock_reserved || 0)), updated_at,
+        })) });
+    } catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
   if (request.method === "GET" && url.pathname === "/api/admin/categories") {
     try { return json({ categories: await rpc(env, "admin_list_categories", {}) }); }
     catch { return json({ error: "admin_data_unavailable" }, 503); }

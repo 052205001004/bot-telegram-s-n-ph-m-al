@@ -1,7 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 const money = (value) => new Intl.NumberFormat("vi-VN").format(Number(value || 0)) + " ₫";
-const state = { view: "overview", products: [], categories: [], orders: [], manualJobs: [], audit: [], overview: null };
+const state = { view: "overview", products: [], categories: [], orders: [], manualJobs: [], inventory: [], audit: [], overview: null };
 const labels = { overview: "Tổng quan", products: "Sản phẩm", categories: "Danh mục", orders: "Đơn hàng", manual: "Dịch vụ xử lý thủ công", inventory: "Kho riêng", supplier: "Nguồn hàng", finance: "Báo cáo tài chính", audit: "Audit log" };
 const status = (message, bad = false) => { const el = $("#status"); el.textContent = message || ""; el.className = `status-line${bad ? " error" : ""}`; };
 
@@ -37,6 +37,7 @@ async function load(view) {
   if (view === "categories") state.categories = (await api("/api/admin/categories")).categories || [];
   if (view === "orders") state.orders = (await api("/api/admin/orders")).orders || [];
   if (view === "manual") state.manualJobs = (await api("/api/admin/manual-services")).jobs || [];
+  if (view === "inventory") state.inventory = (await api("/api/admin/inventory")).products || [];
   if (view === "audit") state.audit = (await api("/api/admin/audit")).entries || [];
 }
 
@@ -107,8 +108,13 @@ function manualServicesView() {
 }
 
 function placeholderView(view) {
-  const statusMap={inventory:"Nhập kho và phân bổ tồn kho cần RPC ledger an toàn; màn hình sẽ được bật sau bước kiểm chứng. Không ghi trực tiếp bảng tồn kho.",supplier:"HitMeow API chưa được xác minh. Không có balance, sync hoặc purchase live; mọi thao tác mua nhà cung cấp đều khóa.",finance:"Báo cáo đang hiển thị snapshot read-only từ ledger trên trang tổng quan. Refund và compensation chỉ owner-approve sau khi API nghiệp vụ được bổ sung."};
+  const statusMap={supplier:"HitMeow API chưa được xác minh. Không có balance, sync hoặc purchase live; mọi thao tác mua nhà cung cấp đều khóa.",finance:"Báo cáo đang hiển thị snapshot read-only từ ledger trên trang tổng quan. Refund và compensation chỉ owner-approve sau khi API nghiệp vụ được bổ sung."};
   return `<section class="panel muted-block"><div class="panel-head"><h2>${labels[view]}</h2><span class="pill gold">Chưa bật · fail closed</span></div><p>${statusMap[view]}</p></section>`;
+}
+
+function inventoryView() {
+  const rows=state.inventory.map(p=>`<tr><td><code>${esc(p.sku)}</code></td><td>${esc(p.title)}</td><td>${Number(p.stock_on_hand||0)}</td><td>${Number(p.stock_reserved||0)}</td><td><b>${Number(p.available_stock||0)}</b></td><td>${new Date(p.updated_at).toLocaleString("vi-VN")}</td></tr>`).join("");
+  return `<section class="panel"><div class="panel-head"><div><h2>Tồn kho riêng · chỉ đọc</h2><p>Số lượng lấy từ catalog chung. Payload giao hàng không được đọc hoặc hiển thị; nhập kho sẽ chỉ mở sau RPC ledger an toàn.</p></div><button class="btn secondary" id="inventory-refresh">Làm mới</button></div><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Sản phẩm</th><th>Trong kho</th><th>Đã giữ</th><th>Khả dụng</th><th>Cập nhật</th></tr></thead><tbody>${rows||"<tr><td colspan='6'>Chưa có sản phẩm kho riêng.</td></tr>"}</tbody></table></div></section>`;
 }
 
 function auditView() {
@@ -120,7 +126,7 @@ async function render() {
   $("#page-title").textContent = labels[state.view];
   document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("active",b.dataset.view===state.view));
   status("Đang tải dữ liệu từ backend…");
-  try { await load(state.view); $("#view").innerHTML = state.view==="overview"?overviewView():state.view==="products"?productsView():state.view==="categories"?categoriesView():state.view==="orders"?ordersView():state.view==="manual"?manualServicesView():state.view==="audit"?auditView():placeholderView(state.view); status(""); bind(); }
+  try { await load(state.view); $("#view").innerHTML = state.view==="overview"?overviewView():state.view==="products"?productsView():state.view==="categories"?categoriesView():state.view==="orders"?ordersView():state.view==="manual"?manualServicesView():state.view==="audit"?auditView():state.view==="inventory"?inventoryView():placeholderView(state.view); status(""); bind(); }
   catch (error) { $("#view").innerHTML = `<section class="panel"><h2>Dữ liệu chưa khả dụng</h2><p>${esc(error.message)}</p><p>Worker/API hoặc migration Admin chưa sẵn sàng. Không dùng dữ liệu mock trong trình duyệt.</p></section>`; status("Không tải được dữ liệu Admin.",true); }
 }
 function bind() {
@@ -131,6 +137,7 @@ function bind() {
   $("#category-form")?.addEventListener("submit",async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.currentTarget));d.sort_order=Number(d.sort_order);d.active=true;try{await api("/api/admin/categories",{method:"PUT",body:JSON.stringify(d)});await refresh()}catch(error){status(`Không lưu được danh mục: ${error.message}`,true)}});
   document.querySelectorAll("[data-category-edit]").forEach(button=>button.addEventListener("click",()=>{const c=state.categories.find(item=>item.category_key===button.dataset.categoryEdit);if(!c)return;const form=$("#category-form");for(const key of ["category_key","title_vi","title_en","sort_order"])form.elements[key].value=c[key];form.scrollIntoView({behavior:"smooth",block:"center"})}));
   $("#manual-refresh")?.addEventListener("click",refresh);
+  $("#inventory-refresh")?.addEventListener("click",refresh);
   document.querySelectorAll("[data-manual-state]").forEach(button=>button.addEventListener("click",async()=>{try{await api(`/api/admin/manual-services/${button.dataset.manualState}/state`,{method:"POST",headers:{"idempotency-key":crypto.randomUUID()},body:JSON.stringify({state:button.dataset.next})});status("Đã cập nhật trạng thái owner.");await refresh()}catch(error){status(`Không cập nhật được: ${error.message}`,true)}}));
 }
 async function refresh(){await render()}
