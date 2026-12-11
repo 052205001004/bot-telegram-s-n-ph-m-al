@@ -15,10 +15,10 @@
 
 - [x] Created separate Supabase Free staging project `oniqwumjmixxfqxfkylj`; applied `20261211000100_web_store_mock_sandbox.sql` successfully.
 - [x] Read-only staging SQL verified `MOCK:false`, one mock product and inventory fixture, RLS on all 10 `web_store_*` tables, browser-role SELECT revoked, and `service_role` SELECT/RPC grants present.
-- [ ] Cloudflare Worker/Pages build is not deployed; no public URL. Wrangler dry-run packages 5 assets, but `wrangler whoami` reports expired authentication.
-- [ ] Cloudflare GitHub integration is paused at owner GitHub sign-in/OAuth review; no repository permission was granted.
-- [ ] No SePay sandbox account/VA, reference prefix, webhook secret, or Test Mode callback configured.
-- [ ] No Telegram bot token or verified numeric owner ID.
+- [ ] Cloudflare GitHub integration is connected and scoped to `052205001004/bot-telegram-s-n-ph-m-al`; Worker setup is ready, but deployment is paused because Cloudflare's default token would grant persistent account-wide writes across multiple services and all zone routes. No token or deployment was created.
+- [x] SePay Test Mode enabled; fake OCB sandbox account created; Test Mode payment-code prefix `LHB` and 16-character suffix saved; QR preview generated for a mock 159,000 VND order.
+- [ ] No SePay Test Mode webhook or simulated transaction/event yet; no public Worker callback exists.
+- [ ] Telegram BotFather did not list the requested `@LHBAppPremiumAI_Bot`; no bot/token was created and no web-app connection granted.
 - [ ] No owner-approved VI/EN Terms or privacy/retention notice yet.
 - [x] Created a bilingual VI/EN Terms and Privacy draft for owner/legal review at `docs/V10_TERMS_PRIVACY_DRAFT.md`; not approved, published, or wired into consent.
 
