@@ -28,7 +28,7 @@ The harness uses `POSTGRES_TEST_IMAGE` when set, otherwise `postgres:16-alpine`.
 
 The same commands are now included in `.github/workflows/tests.yml` in a standard `ubuntu-latest` job, alongside Worker unit tests and Node syntax checks. The workflow triggers on pushes and pull requests, has only `contents: read`, defines no secrets, and does not deploy. GitHub CLI confirmed this repository is public; GitHub documents standard hosted runners as free for public repositories. The final hosted run for the workflow commit is pending until that commit is pushed.
 
-The first hosted run at workflow commit `e5c976ed6e706f1111265d55ac2eb442351936bf` passed the Worker unit and syntax steps, but the PostgreSQL harness hit a startup race: `pg_isready` can observe the Postgres image's short-lived initialization server. The harness now requires three consecutive successful SQL probes before migration setup. Local PostgreSQL E2E plus backup/restore passed again after this change; hosted verification is pending the readiness fix commit.
+The first hosted run at workflow commit `e5c976ed6e706f1111265d55ac2eb442351936bf` passed the Worker unit and syntax steps, but the PostgreSQL harness hit a startup race: `pg_isready` can observe the Postgres image's short-lived initialization server. The harness now requires three consecutive successful SQL probes before migration setup. Local PostgreSQL E2E plus backup/restore passed again after this change. The corrected workflow run for `6937ce3d367c14edee0d6869a6cc9f2e46095579` succeeded: both the Worker/PostgreSQL job and the retained Python job passed (GitHub Actions run [48683842417](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48683842417)).
 
 ## Limits
 
