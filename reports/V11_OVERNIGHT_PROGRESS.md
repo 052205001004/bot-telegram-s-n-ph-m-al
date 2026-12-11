@@ -33,6 +33,7 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 | Work item | Status | Evidence |
 |---|---|---|
 | Main baseline and worktree | VERIFIED | Branch `main`; local HEAD and `origin/main` both `5035c24f9d3beffed8630f6cb7c7f69b551efa5b`. Pre-existing untracked `work/` and `UNIVERSAL_CHATGPT_SKILL_BRIDGE/` are preserved. |
+| V11 documentation checkpoint | VERIFIED | Commit `70fa8d8544ebe23c808b0519829c447a4a764c71` pushed to `main`; fetched `origin/main` matched. Exact-SHA GitHub Actions run [48884877755](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48884877755) completed successfully. |
 | Approved Telegram inline menu migration | VERIFIED | Supabase MCP migration history contains the already-applied `telegram_inline_store_menu`; it was not rerun. |
 | MOCK cart migration `20261212000500` | VERIFIED | Applied to `LHBAppPremiumAI-Staging` through the connected staging MCP. Postflight: cart table exists, RLS enabled, table grants are false for inspected roles, cart RPC execute denied to `anon`/`authenticated` and granted to `service_role`. |
 | Admin ledger migration `20261212000600` | VERIFIED | Applied to staging. Postflight: RPC exists, execute denied to `anon`/`authenticated`, granted to `service_role`. |
@@ -41,6 +42,7 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 | Protected route smoke checks | TESTED | Unauthenticated `/api/admin/ledger` and POST `/webhooks/telegram` both returned HTTP 401. The latter used a dummy update with no secret; no bot token or webhook secret was sent. |
 | Cloudflare Worker active version and traffic split | BLOCKED | Public probes do not expose version/traffic allocation. Wrangler, Cloudflare token, dashboard connector, and browser bridge are unavailable in this session. Matching static assets do not prove which Worker version has traffic. |
 | Fresh Telegram `/start`, menu, category, search, product and cart replies | BLOCKED | No live Telegram reply was observed in this run. Native Telegram Chrome window is minimized, and browser bridge access is unavailable. Do not mark live bot acceptance passed. |
+| Customer order history/account/warranty ownership | BLOCKED | Supabase `web_store_orders` has no customer or Telegram principal column; the inspected schema cannot safely scope orders/warranties to a Telegram chat. Do not expose a cross-customer listing. A supported identity/order-linking design is needed before these journeys can be enabled. |
 | SePay Test Mode API authentication/HMAC | BLOCKED | Existing owner-action report and SePay MCP scope remain read-only; no key/HMAC was read. No SePay sandbox authentication or webhook verification was attempted. |
 | Local source tests | TESTED (prior checkpoint) | V10.9 feature SHA `56ae9d41a6b4ea42c2138c93139acf014c611545`: Worker 48/48 and PostgreSQL integration 1/1, plus syntax/diff checks; GitHub Actions run 48882657360 passed. No source code changed in this V11 checkpoint, so those tests were not repeated. |
 
