@@ -937,3 +937,56 @@ test("Telegram setup reconciles a mismatched webhook without dropping pending up
     console.warn = originalWarn;
   }
 });
+
+async function telegramLoginHash(token, data) {
+  const check = Object.keys(data).sort().map((key) => `${key}=${data[key]}`).join("\n");
+  const secretKey = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
+  const key = await crypto.subtle.importKey("raw", secretKey, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(check)));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+test("Telegram Login Widget verifies owner allowlist, signature and freshness", async () => {
+  const token = "123456:telegram-admin-fixture-token";
+  const env = { TELEGRAM_BOT_TOKEN: token, TELEGRAM_ADMIN_IDS: "88001, 88002" };
+  const data = { id: "88001", auth_date: String(now), first_name: "Owner", username: "owner_fixture" };
+  const payload = { ...data, hash: await telegramLoginHash(token, data) };
+  assert.equal(await __test.verifyTelegramLoginPayload(payload, env, now), true);
+  assert.equal(await __test.verifyTelegramLoginPayload({ ...payload, id: "88003" }, env, now), false);
+  assert.equal(await __test.verifyTelegramLoginPayload({ ...payload, auth_date: String(now - 301) }, env, now), false);
+  assert.equal(await __test.verifyTelegramLoginPayload({ ...payload, first_name: "forged" }, env, now), false);
+  assert.equal(await __test.verifyTelegramLoginPayload({ ...payload, unexpected: "field" }, env, now), false);
+});
+
+test("owner Admin cookie is signed, short-lived, and rechecks current allowlist", async () => {
+  const env = { TELEGRAM_BOT_TOKEN: "123456:telegram-admin-fixture-token", TELEGRAM_ADMIN_IDS: "88001" };
+  const session = await __test.createAdminSession("88001", env, now);
+  assert.ok(session);
+  const request = new Request("https://shop.example/admin", { headers: { cookie: `${__test.ADMIN_SESSION_COOKIE}=${session.value}` } });
+  assert.equal(await __test.verifyAdminSession(request, env, now), "88001");
+  const parts = session.value.split(".");
+  parts[1] = `${parts[1].slice(0, -1)}${parts[1].endsWith("0") ? "1" : "0"}`;
+  const forged = new Request("https://shop.example/admin", { headers: { cookie: `${__test.ADMIN_SESSION_COOKIE}=${parts.join(".")}` } });
+  assert.equal(await __test.verifyAdminSession(forged, env, now), false);
+  assert.equal(await __test.verifyAdminSession(request, { ...env, TELEGRAM_ADMIN_IDS: "88002" }, now), false);
+  assert.equal(await __test.verifyAdminSession(request, env, now + 901), false);
+});
+
+test("Admin APIs fail closed before authentication and login requires same origin", async () => {
+  const denied = await worker.fetch(new Request("https://shop.example/api/admin/overview"), {});
+  assert.equal(denied.status, 401);
+  const response = await worker.fetch(new Request("https://shop.example/api/admin/session", {
+    method: "POST", headers: { origin: "https://attacker.example", "content-type": "application/json" }, body: "{}",
+  }), {});
+  assert.equal(response.status, 403);
+});
+
+test("Admin route is a separate asset and permits only Telegram Login Widget origins", async () => {
+  let assetPath = "";
+  const result = await worker.fetch(new Request("https://shop.example/admin"), {
+    ASSETS: { fetch: async (request) => { assetPath = new URL(request.url).pathname; return new Response("admin"); } },
+  });
+  assert.equal(assetPath, "/admin.html");
+  assert.match(result.headers.get("content-security-policy"), /https:\/\/telegram\.org/);
+  assert.match(result.headers.get("content-security-policy"), /frame-src https:\/\/oauth\.telegram\.org/);
+});

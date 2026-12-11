@@ -46,6 +46,12 @@ Proposed reservation rule: a pending order reserves capacity until payment expir
 
 The current SQL reserves generic stock at order creation and, after verified payment, the manual fulfillment branch decrements both `stock_on_hand` and `stock_reserved` when it queues `waiting_owner`. That consumes stock permanently and does not model concurrent active capacity or later release. Do not use the current manual-service quantity as a published capacity promise until this gap is resolved.
 
+## V10.7 Admin-only source update
+
+The V10.7 Admin source now adds owner-only `/api/admin/*` endpoints and an isolated `/admin` asset. See [ADMIN_API_CONTRACT.md](ADMIN_API_CONTRACT.md). Admin product create/edit/state and category upsert share `web_store_products`/category RPCs with Telegram/public catalog and use idempotency, server-side validation and product audit. Product and order reads are bounded; order projection omits access tokens, customer identifiers and delivery payload. The Admin UI does not use browser localStorage or direct Supabase access.
+
+Migration `20261212000100_admin_dashboard_core.sql` and these Worker changes pass local mock/PostgreSQL integration, but are not yet applied to staging or deployed in this source checkpoint. Telegram live `/start` is reopened as unverified because the owner reported a current no-response incident; earlier success evidence is stale. Admin inventory, customer, warranty, support decisions, supplier balance/sync, refund/compensation and audit search remain absent from this Worker surface.
+
 ## Order and workflow state mapping
 
 Current database order states include `pending_payment`, `paid`, `fulfilling`, `fulfilled`, `expired`, `review`, `waiting_owner`, `owner_processing`, `awaiting_customer`, `manual_completed`, and `manual_rejected`. Manual service currently transitions only into `waiting_owner` automatically after a verified mock payment; `web_store_manual_service_jobs` records `waiting_owner`. The owner notification has a deduplicated `(order_id, kind)` key and a one-attempt state machine.

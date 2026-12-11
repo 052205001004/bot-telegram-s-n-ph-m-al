@@ -308,3 +308,17 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 - [ ] Port and verify catalog/search, product detail, cart, orders, wallet, warranty, support, VI/EN menus, owner/admin, and Telegram Stars XTR flows. The existing Python bot remains separate.
 - [ ] Confirm owner numeric Telegram ID from a verified private update before enabling any admin action; never authorize by username.
 - [x] Regression checkpoint: Python 438/438; Worker 30/30, syntax checks, PostgreSQL 16 E2E/backup/admin harness 1/1, migration contracts previously 11/11. CI run [48760734773](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48760734773) passed for source commit `c33d5f2926bf37063427fac79bf035141e604fe7`; Cloudflare deployed the same commit as Ready version `0b02ae56`.
+
+## V10.7 — Admin-only phase one continuation (2026-12-12)
+
+- [x] Keep work on `main`; preserve the separate website branch and avoid importing customer storefront bundle into this checkpoint.
+- [x] Add isolated `/admin` assets based on the approved V2.4.2 Command Center styling/navigation; use only same-origin Worker APIs; no browser localStorage auth/data or client secrets.
+- [x] Add Telegram Login Widget verification, owner allowlist enforcement, short-lived signed HttpOnly cookie, same-origin mutation guard, restrictive CSP and fail-closed API routing.
+- [x] Add shared catalog/category/dashboard/order RPC source plus create/edit/publish/hide operations, 13% supplier markup default and idempotent mutation records.
+- [x] Add PostgreSQL 16 fixture integration for Admin category/product APIs, replay safety, lifecycle, ledger summary and shared catalog visibility.
+- [ ] Apply reviewed V10.7 migration on authorized staging; verify schema, RLS and grants; deploy exact Worker SHA and verify `/admin` over HTTPS.
+- [ ] Register staging Worker domain with BotFather `/setdomain`, then verify real owner Login Widget login.
+- [ ] Reopen and pass `TELEGRAM_START_VERIFIED` only after a fresh owner-sent `/start` yields a bot-authored message. Current owner report says no reply; older success is not current evidence.
+- [ ] Implement remaining Admin flows: inventory, manual service, customer, warranty, notifications, owner refund/compensation, financial/audit detail, HitMeow read-only sync/balance.
+- [ ] Continue V10 Telegram functions (catalog/search/details, history, warranty/support, VI/EN preferences/admin and safe purchase/delivery mock acceptance) after runtime gate.
+- [ ] Preserve P2/parity denominator and record cloud/live blockers without claiming mock tests as live verification.

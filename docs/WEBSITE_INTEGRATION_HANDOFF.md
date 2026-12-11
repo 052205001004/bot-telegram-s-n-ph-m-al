@@ -1,0 +1,24 @@
+# Website integration handoff — Phase One backend
+
+Phase Two website work belongs in the separate Codex session and branch `website-ban-al-va-premium`. This document describes the main-branch backend contract only. Do not copy the Admin shell as the customer website and do not deploy the customer website as part of V10.7.
+
+## Shared service
+
+- Cloudflare Worker owns HTTP routes and server-only Supabase access.
+- Supabase PostgreSQL owns catalog, orders, payment intents, fulfillment, ledger and Admin catalog state.
+- Telegram and storefront catalog share `web_store_products`; Admin writes once and `/api/products` returns only published/channel-visible records.
+- New Admin migration source: `supabase/migrations/20261212000100_admin_dashboard_core.sql`.
+- Worker source entry: `cloudflare/worker/src/index.mjs`.
+- Worker and storefront UI APIs are documented in [HYBRID_API_CONTRACT.md](HYBRID_API_CONTRACT.md) and [ADMIN_API_CONTRACT.md](ADMIN_API_CONTRACT.md).
+
+## Website integration points
+
+1. `GET /api/config`: safe public environment flags. Staging must remain MOCK and checkout/payments false until a separately approved acceptance gate.
+2. `GET /api/products`: published shared catalog. Public projection excludes supplier cost, owner markup and private mappings; `channels.website` identifies website visibility.
+3. `POST /api/orders`: currently gated off by configuration. When later enabled in an authorized sandbox, include idempotency key, order lines, locale, terms version/acceptance and a high-entropy access token. Do not call the supplier from the browser.
+4. `GET /api/orders/{uuid}` and `/payment`: require the order's bearer access token; otherwise respond not-found. Never store or log it in analytics.
+5. `GET /admin`: owner-only Admin shell and `/api/admin/*` routes are for management; do not use Admin cookie for customer login.
+
+## Not a live integration claim
+
+The Admin source migration has local PostgreSQL 16 coverage but is not yet applied to staging or deployed at this checkpoint. Telegram live response remains separately gated because the owner most recently reported no reply; the earlier greeting evidence is stale and does not prove current traffic. HitMeow credentials/wallet association, SePay Test Mode and real deliveries are not verified. The website session must independently confirm current main SHA and cloud deployment before consuming Admin APIs.

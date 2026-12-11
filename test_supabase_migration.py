@@ -25,9 +25,24 @@ TELEGRAM_ADMIN_HELP_PATH = Path(__file__).parent / "supabase" / "migrations" / "
 TELEGRAM_ADMIN_HELP_SQL = TELEGRAM_ADMIN_HELP_PATH.read_text(encoding="utf-8-sig").lower()
 TELEGRAM_LANGUAGE_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261211001000_telegram_language_preferences.sql"
 TELEGRAM_LANGUAGE_SQL = TELEGRAM_LANGUAGE_PATH.read_text(encoding="utf-8-sig").lower()
+ADMIN_CORE_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261212000100_admin_dashboard_core.sql"
+ADMIN_CORE_SQL = ADMIN_CORE_PATH.read_text(encoding="utf-8-sig").lower()
 
 
 class SupabaseMigrationContractTests(unittest.TestCase):
+    def test_admin_core_is_owner_rpc_only_and_mock_safe(self):
+        self.assertIn("alter table public.web_store_categories enable row level security", ADMIN_CORE_SQL)
+        self.assertIn("revoke all on public.web_store_categories from public, anon, authenticated, service_role", ADMIN_CORE_SQL)
+        self.assertIn("revoke all on public.web_store_admin_mutations from public, anon, authenticated, service_role", ADMIN_CORE_SQL)
+        self.assertIn("admin_dashboard_snapshot()", ADMIN_CORE_SQL)
+        self.assertIn("admin_save_product(uuid,bigint,jsonb)", ADMIN_CORE_SQL)
+        self.assertIn("admin_set_product_state(uuid,bigint,uuid,text)", ADMIN_CORE_SQL)
+        self.assertIn("grant execute on function", ADMIN_CORE_SQL)
+        self.assertIn("to service_role", ADMIN_CORE_SQL)
+        self.assertIn("'supplier_unverified'", ADMIN_CORE_SQL)
+        self.assertIn("'mock_supplier_cost'", ADMIN_CORE_SQL)
+        self.assertNotIn("grant select", ADMIN_CORE_SQL)
+
     def test_telegram_webhook_is_private_minimal_and_replay_safe(self):
         self.assertRegex(TELEGRAM_SQL, r"create table public\.telegram_update_receipts\s*\(\s*update_id bigint primary key")
         self.assertRegex(TELEGRAM_SQL, r"create table public\.telegram_outbox\s*\(\s*update_id bigint primary key references public\.telegram_update_receipts")

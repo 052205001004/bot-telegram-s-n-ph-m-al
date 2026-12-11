@@ -14,6 +14,19 @@ class StorefrontSourceTests(unittest.TestCase):
         cls.css = (STOREFRONT / "styles.css").read_text(encoding="utf-8")
         cls.js = (STOREFRONT / "app.js").read_text(encoding="utf-8")
 
+    def test_admin_is_separate_owner_only_worker_backed_surface(self):
+        admin_html = (STOREFRONT / "admin.html").read_text(encoding="utf-8")
+        admin_js = (STOREFRONT / "admin.js").read_text(encoding="utf-8")
+        self.assertIn('data-telegram-login="LHBAppPremiumAI_Bot"', admin_html)
+        self.assertIn('href="/admin.css"', admin_html)
+        self.assertIn('src="/admin.js"', admin_html)
+        self.assertNotIn("/app.js", admin_html)
+        self.assertNotIn("localStorage", admin_js)
+        self.assertIn('"/api/admin/session"', admin_js)
+        self.assertIn('"/api/admin/products"', admin_js)
+        self.assertIn('"same-origin"', admin_js)
+        self.assertNotRegex(admin_js + admin_html, r"(?:service_role|TELEGRAM_BOT_TOKEN|sb_secret_|tgb_)")
+
     def test_shell_has_expected_customer_sections_and_locales(self):
         for section in ("home", "products", "cart", "orders", "support", "terms"):
             self.assertIn(f'id="{section}"', self.html)

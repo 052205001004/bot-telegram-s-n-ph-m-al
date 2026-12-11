@@ -20,6 +20,7 @@ const telegramIdentityMigration = resolve(root, "supabase/migrations/20261211000
 const telegramAdminHelpMigration = resolve(root, "supabase/migrations/20261211000900_telegram_admin_help.sql");
 const telegramAdminHelpRollback = resolve(root, "supabase/rollback/20261211000900_telegram_admin_help.sql");
 const telegramLanguageMigration = resolve(root, "supabase/migrations/20261211001000_telegram_language_preferences.sql");
+const adminCoreMigration = resolve(root, "supabase/migrations/20261212000100_admin_dashboard_core.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
@@ -120,6 +121,19 @@ function rpc(name, params) {
       break;
     case "set_hybrid_product_state":
       sql = `select public.set_hybrid_product_state(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_product_id")}::uuid,${sqlLiteral("p_state")})::text`;
+      break;
+    case "admin_dashboard_snapshot": sql = "select public.admin_dashboard_snapshot()::text"; break;
+    case "admin_list_hybrid_products": sql = "select public.admin_list_hybrid_products()::text"; break;
+    case "admin_list_categories": sql = "select public.admin_list_categories()::text"; break;
+    case "admin_list_orders": sql = "select public.admin_list_orders()::text"; break;
+    case "admin_save_category":
+      sql = `select public.admin_save_category(${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_category")}::jsonb)::text`;
+      break;
+    case "admin_save_product":
+      sql = `select public.admin_save_product(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_product")}::jsonb)::text`;
+      break;
+    case "admin_set_product_state":
+      sql = `select public.admin_set_product_state(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_product_id")}::uuid,${sqlLiteral("p_state")})::text`;
       break;
     case "claim_telegram_outbox":
       sql = "select coalesce(public.claim_telegram_outbox(),'null'::jsonb)::text";
@@ -252,6 +266,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-admin-help.sql"]);
     docker(["cp", telegramLanguageMigration, `${container}:/tmp/telegram-language-preferences.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-language-preferences.sql"]);
+    docker(["cp", adminCoreMigration, `${container}:/tmp/admin-dashboard-core.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/admin-dashboard-core.sql"]);
     assert.equal(psql(`select case when
       has_column_privilege('service_role','public.web_store_products','sku','select')
       and has_column_privilege('service_role','public.web_store_products','price_vnd','select')
@@ -601,6 +617,63 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       && row.title.vi === "Dịch vụ hỗ trợ thử nghiệm" && row.title.en === "Mock support service"
       && row.channels.website && row.channels.telegram));
     assert.equal(sharedRows.some((row) => row.customer_fields.includes("password")), false);
+
+    const adminEnv = { ...env, TELEGRAM_BOT_TOKEN: "123456:admin-local-integration-fixture",
+      TELEGRAM_ADMIN_IDS: "88001", CHECKOUT_ENABLED: "0", PAYMENT_MODE: "MOCK" };
+    const adminSession = await __test.createAdminSession("88001", adminEnv);
+    const adminHeaders = { cookie: `${__test.ADMIN_SESSION_COOKIE}=${adminSession.value}` };
+    const adminCategory = await worker.fetch(new Request("https://shop.example.invalid/api/admin/categories", {
+      method: "PUT", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json" },
+      body: JSON.stringify({ category_key: "admin-fixture", title_vi: "Dịch vụ test", title_en: "Test service", sort_order: 1, active: true }),
+    }), adminEnv);
+    assert.equal(adminCategory.status, 200, await adminCategory.text());
+    const adminCreate = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "6e5e3cd4-e10f-48aa-8310-7d2cfa7d83ef" },
+      body: JSON.stringify({ sku: "ADMIN-CORE-MOCK-1", title: "Sản phẩm từ Admin", title_en: "Admin-created mock product",
+        description: "Fixture only", description_en: "Fixture only", source_type: "MANUAL_SERVICE", category_key: "admin-fixture",
+        price_vnd: 10000, cost_vnd: 1000, markup_percent: 13, show_website: true, show_telegram: true, featured: false }),
+    }), adminEnv);
+    const adminCreated = await adminCreate.json();
+    assert.equal(adminCreate.status, 201, JSON.stringify(adminCreated));
+    assert.equal(adminCreated.status, "created");
+    const adminReplay = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "6e5e3cd4-e10f-48aa-8310-7d2cfa7d83ef" },
+      body: JSON.stringify({ sku: "ADMIN-CORE-MOCK-1", title: "Sản phẩm từ Admin", title_en: "Admin-created mock product",
+        description: "Fixture only", description_en: "Fixture only", source_type: "MANUAL_SERVICE", category_key: "admin-fixture",
+        price_vnd: 10000, cost_vnd: 1000, markup_percent: 13, show_website: true, show_telegram: true, featured: false }),
+    }), adminEnv);
+    assert.equal((await adminReplay.json()).status, "replayed", "replay returns original admin mutation without duplicate product");
+    assert.equal(psql("select count(*)::text from public.web_store_products where sku='ADMIN-CORE-MOCK-1'"), "1");
+    const adminPublish = await worker.fetch(new Request(`https://shop.example.invalid/api/admin/products/${adminCreated.id}/state`, {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "040d35c8-1a92-4c0e-a090-2a18352f87a1" },
+      body: JSON.stringify({ state: "published" }),
+    }), adminEnv);
+    assert.equal((await adminPublish.json()).status, "updated");
+    const adminOverview = await worker.fetch(new Request("https://shop.example.invalid/api/admin/overview", { headers: adminHeaders }), adminEnv);
+    assert.equal(adminOverview.status, 200);
+    assert.equal((await adminOverview.json()).checkout_enabled, false);
+    const adminProductsResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", { headers: adminHeaders }), adminEnv);
+    const adminProducts = (await adminProductsResponse.json()).products;
+    assert.ok(adminProducts.some((row) => row.id === adminCreated.id && row.publication_state === "published"));
+    const sharedAdminCatalog = await worker.fetch(new Request("https://shop.example.invalid/api/products"), adminEnv);
+    assert.ok((await sharedAdminCatalog.json()).products.some((row) => row.id === adminCreated.id), "Admin-created product is shared with public/Telegram catalog contract");
+    assert.equal(psql("select count(*)::text from public.web_store_product_audit where product_id=(select id from public.web_store_products where sku='ADMIN-CORE-MOCK-1') and action in ('admin_create','admin_state')"), "2");
+    assert.equal(psql("select has_table_privilege('service_role','public.web_store_admin_mutations','select')::text || ':' || has_function_privilege('anon','public.admin_save_product(uuid,bigint,jsonb)','execute')::text"), "false:false");
+    const adminSupplierCreate = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "86b3a30c-8a1b-4e99-81c4-3f411e3c101a" },
+      body: JSON.stringify({ sku: "ADMIN-SUPPLIER-MOCK-1", title: "Supplier mapping fixture", title_en: "Supplier mapping fixture",
+        source_type: "SUPPLIER_API", source_product_key: "fixture-supplier-product-1", category_key: "admin-fixture",
+        cost_vnd: 159000, markup_percent: 13, price_vnd: 1, show_website: true, show_telegram: true }),
+    }), adminEnv);
+    const supplierMapping = await adminSupplierCreate.json();
+    assert.equal(adminSupplierCreate.status, 201, JSON.stringify(supplierMapping));
+    assert.equal(psql(`select price_vnd::text || ':' || publication_state from public.web_store_products where id='${supplierMapping.id}'::uuid`), "179670:draft");
+    const supplierPublish = await worker.fetch(new Request(`https://shop.example.invalid/api/admin/products/${supplierMapping.id}/state`, {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "9e6cc7d0-6273-45de-92e5-932e13b77f16" },
+      body: JSON.stringify({ state: "published" }),
+    }), adminEnv);
+    assert.equal(supplierPublish.status, 409);
+    assert.deepEqual(await supplierPublish.json(), { error: "supplier_unverified" });
     assert.equal(rpc("accept_telegram_catalog", { p_update_id: 77101, p_chat_id: 88001, p_locale: "vi" }).status, "queued");
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77101"), /Dịch vụ hỗ trợ thử nghiệm/);
 

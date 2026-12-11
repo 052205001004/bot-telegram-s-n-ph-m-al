@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark"><meta name="theme-color" content="#11101b">
+  <title>Admin Command Center · LHBAppPremiumAI</title>
+  <link rel="stylesheet" href="/admin.css"><script src="/admin.js" defer></script>
+</head>
+<body class="admin-shell">
+  <section id="sign-in" class="login-wrap" hidden>
+    <div class="login-card"><span class="brand-mark">LHB</span><p class="eyebrow">ADMIN COMMAND CENTER · V2.4.2</p>
+      <h1>Owner sign in</h1><p>Đăng nhập bằng tài khoản Telegram đã được cấp quyền owner. Worker sẽ kiểm tra chữ ký và danh sách admin.</p>
+      <div id="telegram-login"><script async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="LHBAppPremiumAI_Bot" data-size="large" data-onauth="onTelegramAuth(user)" data-request-access="write"></script></div>
+      <p id="login-status" class="muted" role="status">Phiên quản trị được lưu bằng cookie bảo mật ngắn hạn.</p>
+    </div>
+  </section>
+  <div id="app" class="app-frame" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="/admin"><span class="brand-mark">LHB</span><span><b>LHBAppPremiumAI</b><small>COMMAND CENTER</small></span></a>
+      <div class="environment"><i></i> STAGING · MOCK ONLY</div>
+      <nav id="nav" aria-label="Admin navigation">
+        <button class="nav-item active" data-view="overview"><span>◈</span>Tổng quan</button>
+        <button class="nav-item" data-view="products"><span>▦</span>Sản phẩm</button>
+        <button class="nav-item" data-view="categories"><span>▤</span>Danh mục</button>
+        <button class="nav-item" data-view="orders"><span>▣</span>Đơn hàng</button>
+        <button class="nav-item" data-view="inventory"><span>◫</span>Kho riêng</button>
+        <button class="nav-item" data-view="supplier"><span>⇄</span>Nguồn hàng</button>
+        <button class="nav-item" data-view="finance"><span>◉</span>Báo cáo tài chính</button>
+        <button class="nav-item" data-view="audit"><span>≡</span>Audit log</button>
+      </nav>
+      <div class="sidebar-bottom"><a href="/" class="back-link">↗ Storefront preview</a><button id="logout" class="logout">Đăng xuất</button></div>
+    </aside>
+    <main class="main-panel">
+      <header class="topbar"><div><span class="eyebrow">OWNER WORKSPACE</span><h1 id="page-title">Tổng quan</h1></div><div class="owner-chip"><span class="owner-avatar">O</span><span><b>Owner</b><small>Telegram verified</small></span><span class="status-dot"></span></div></header>
+      <div class="safety-banner"><span>◇</span><div><b>Chế độ an toàn đang bật</b><small>Checkout, thanh toán và giao dịch nhà cung cấp thật đang tắt. Dữ liệu Admin đọc từ Supabase staging.</small></div></div>
+      <p id="status" role="status" class="status-line"></p>
+      <section id="view" class="view" aria-live="polite"></section>
+    </main>
+  </div>
+</body>
+</html>

@@ -406,6 +406,185 @@ function telegramAdminAllowed(actorId, value) {
   return ids.length > 0 && ids.some((id) => /^[1-9][0-9]{0,18}$/.test(id) && id === String(actorId));
 }
 
+const ADMIN_SESSION_COOKIE = "__Host-lhb_admin";
+const ADMIN_SESSION_TTL_SECONDS = 15 * 60;
+const TELEGRAM_LOGIN_MAX_AGE_SECONDS = 5 * 60;
+const TELEGRAM_LOGIN_FIELDS = new Set(["auth_date", "first_name", "id", "last_name", "photo_url", "username"]);
+
+function base64UrlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+function base64UrlDecode(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  try {
+    const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4);
+    return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
+  } catch { return null; }
+}
+
+async function adminSigningKey(botToken) {
+  if (typeof botToken !== "string" || botToken.length < 20 || botToken.length > 256) return null;
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(botToken)));
+}
+
+async function hmacHex(keyBytes, value) {
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value)));
+  return Array.from(signature, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function verifyTelegramLoginPayload(payload, env, nowSeconds = Math.floor(Date.now() / 1000)) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) || !env?.TELEGRAM_BOT_TOKEN) return false;
+  if (Object.keys(payload).some((key) => key !== "hash" && !TELEGRAM_LOGIN_FIELDS.has(key))) return false;
+  if (typeof payload.hash !== "string" || !/^[a-f0-9]{64}$/i.test(payload.hash)) return false;
+  const actorId = parseInteger(payload.id, { min: 1, max: Number.MAX_SAFE_INTEGER });
+  const authDate = parseInteger(payload.auth_date, { min: 1, max: nowSeconds + 30 });
+  if (actorId === null || authDate === null || nowSeconds - authDate > TELEGRAM_LOGIN_MAX_AGE_SECONDS
+      || !telegramAdminAllowed(actorId, env.TELEGRAM_ADMIN_IDS)) return false;
+  for (const [key, value] of Object.entries(payload)) {
+    if (key === "hash") continue;
+    if (!(typeof value === "string" || typeof value === "number") || String(value).length > 2048) return false;
+  }
+  const dataCheckString = Object.keys(payload).filter((key) => key !== "hash").sort()
+    .map((key) => `${key}=${String(payload[key])}`).join("\n");
+  const keyBytes = await adminSigningKey(env.TELEGRAM_BOT_TOKEN);
+  if (!keyBytes) return false;
+  const expected = await hmacHex(keyBytes, dataCheckString);
+  return constantTimeEqual(expected, payload.hash.toLowerCase());
+}
+
+async function createAdminSession(actorId, env, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const keyBytes = await adminSigningKey(env?.TELEGRAM_BOT_TOKEN);
+  if (!keyBytes || !telegramAdminAllowed(actorId, env.TELEGRAM_ADMIN_IDS)) return null;
+  const expiresAt = nowSeconds + ADMIN_SESSION_TTL_SECONDS;
+  const subject = await hmacHex(keyBytes, `LHBAdminSubjectV1\n${actorId}`);
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const claims = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ sub: subject, actor_id: String(actorId), exp: expiresAt, nonce })));
+  const signature = await hmacHex(keyBytes, `LHBAdminSessionV1\n${claims}`);
+  return { value: `${claims}.${signature}`, expiresAt };
+}
+
+async function verifyAdminSession(request, env, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const cookieHeader = request.headers.get("cookie") || "";
+  const encoded = cookieHeader.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${ADMIN_SESSION_COOKIE}=`))?.slice(ADMIN_SESSION_COOKIE.length + 1);
+  if (!encoded || encoded.length > 2048 || !env?.TELEGRAM_BOT_TOKEN) return false;
+  const parts = encoded.split(".");
+  if (parts.length !== 2 || !/^[a-f0-9]{64}$/.test(parts[1])) return false;
+  const keyBytes = await adminSigningKey(env.TELEGRAM_BOT_TOKEN);
+  if (!keyBytes) return false;
+  const expected = await hmacHex(keyBytes, `LHBAdminSessionV1\n${parts[0]}`);
+  if (!constantTimeEqual(expected, parts[1])) return false;
+  const decoded = base64UrlDecode(parts[0]);
+  if (!decoded) return false;
+  let claims;
+  try { claims = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(decoded)); } catch { return false; }
+  if (!claims || typeof claims !== "object" || !/^[a-f0-9]{64}$/.test(claims.sub || "")
+      || !Number.isSafeInteger(claims.exp) || claims.exp <= nowSeconds
+      || claims.exp > nowSeconds + ADMIN_SESSION_TTL_SECONDS
+      || typeof claims.nonce !== "string" || !/^[a-f0-9]{32}$/.test(claims.nonce)) return false;
+  if (!/^[1-9][0-9]{0,18}$/.test(claims.actor_id || "")
+      || !telegramAdminAllowed(claims.actor_id, env.TELEGRAM_ADMIN_IDS)) return false;
+  return constantTimeEqual(claims.sub, await hmacHex(keyBytes, `LHBAdminSubjectV1\n${claims.actor_id}`))
+    ? claims.actor_id : false;
+}
+
+function sameOriginRequest(request, url) {
+  const origin = request.headers.get("origin");
+  const site = request.headers.get("sec-fetch-site");
+  return origin === url.origin && (!site || site === "same-origin");
+}
+
+async function handleAdminApi(request, env, url) {
+  if (url.pathname === "/api/admin/session" && request.method === "POST") {
+    if (!sameOriginRequest(request, url)) return json({ error: "unauthorized" }, 403);
+    const payload = await readJson(request, 4 * 1024);
+    if (!await verifyTelegramLoginPayload(payload, env)) return json({ error: "unauthorized" }, 401);
+    const session = await createAdminSession(payload.id, env);
+    if (!session) return json({ error: "unauthorized" }, 401);
+    return json({ authenticated: true, expires_at: new Date(session.expiresAt * 1000).toISOString() }, 200, {
+      "set-cookie": `${ADMIN_SESSION_COOKIE}=${session.value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${ADMIN_SESSION_TTL_SECONDS}`,
+    });
+  }
+  if (url.pathname === "/api/admin/session" && request.method === "GET") {
+    return await verifyAdminSession(request, env) ? json({ authenticated: true }) : json({ error: "unauthorized" }, 401);
+  }
+  if (url.pathname === "/api/admin/session" && request.method === "DELETE") {
+    if (!sameOriginRequest(request, url) || !await verifyAdminSession(request, env)) return json({ error: "unauthorized" }, 401);
+    return json({ authenticated: false }, 200, {
+      "set-cookie": `${ADMIN_SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`,
+    });
+  }
+  const actorId = await verifyAdminSession(request, env);
+  if (!actorId) return json({ error: "unauthorized" }, 401);
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && !sameOriginRequest(request, url)) {
+    return json({ error: "unauthorized" }, 403);
+  }
+  if (request.method === "GET" && url.pathname === "/api/admin/overview") {
+    try { return json(await rpc(env, "admin_dashboard_snapshot", {})); }
+    catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  if (request.method === "GET" && url.pathname === "/api/admin/products") {
+    try { return json({ products: await rpc(env, "admin_list_hybrid_products", {}) }); }
+    catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  if (request.method === "GET" && url.pathname === "/api/admin/categories") {
+    try { return json({ categories: await rpc(env, "admin_list_categories", {}) }); }
+    catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  if (request.method === "PUT" && url.pathname === "/api/admin/categories") {
+    const category = await readJson(request, 2 * 1024);
+    if (!category || typeof category !== "object" || Array.isArray(category)) return json({ error: "invalid_request" }, 400);
+    try {
+      const result = await rpc(env, "admin_save_category", { p_actor_telegram_id: actorId, p_category: category });
+      const item = Array.isArray(result) ? result[0] : result;
+      if (item?.status === "invalid_request") return json({ error: "invalid_request" }, 400);
+      if (item?.status !== "saved") return json({ error: "admin_data_unavailable" }, 503);
+      return json(item);
+    } catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  if (request.method === "GET" && url.pathname === "/api/admin/orders") {
+    try { return json({ orders: await rpc(env, "admin_list_orders", {}) }); }
+    catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  if (request.method === "POST" && url.pathname === "/api/admin/products") {
+    const requestKey = request.headers.get("idempotency-key") || "";
+    if (!/^[0-9a-f-]{36}$/i.test(requestKey)) return json({ error: "invalid_request" }, 400);
+    const product = await readJson(request, 16 * 1024);
+    if (!product || typeof product !== "object" || Array.isArray(product)) return json({ error: "invalid_request" }, 400);
+    try {
+      const result = await rpc(env, "admin_save_product", {
+        p_request_key: requestKey, p_actor_telegram_id: actorId, p_product: product,
+      });
+      const item = Array.isArray(result) ? result[0] : result;
+      if (["invalid_request", "supplier_unverified", "idempotency_conflict"].includes(item?.status)) {
+        return json({ error: item.status }, item.status === "invalid_request" ? 400 : 409);
+      }
+      if (!["created", "updated", "replayed"].includes(item?.status)) return json({ error: "admin_data_unavailable" }, 503);
+      return json(item, item.status === "created" ? 201 : 200);
+    } catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  const stateMatch = /^\/api\/admin\/products\/([0-9a-f-]{36})\/state$/i.exec(url.pathname);
+  if (request.method === "POST" && stateMatch) {
+    const requestKey = request.headers.get("idempotency-key") || "";
+    if (!/^[0-9a-f-]{36}$/i.test(requestKey)) return json({ error: "invalid_request" }, 400);
+    const body = await readJson(request, 1024);
+    if (!body || !["draft", "published", "hidden", "archived"].includes(body.state)) return json({ error: "invalid_request" }, 400);
+    try {
+      const result = await rpc(env, "admin_set_product_state", {
+        p_request_key: requestKey, p_actor_telegram_id: actorId, p_product_id: stateMatch[1], p_state: body.state,
+      });
+      const item = Array.isArray(result) ? result[0] : result;
+      if (["invalid_request", "supplier_unverified", "not_found", "idempotency_conflict"].includes(item?.status)) return json({ error: item.status }, 409);
+      if (!["updated", "unchanged", "replayed"].includes(item?.status)) return json({ error: "admin_data_unavailable" }, 503);
+      return json(item);
+    } catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  return json({ error: "not_found" }, 404);
+}
+
 async function handleTelegram(request, env, ctx) {
   if (!env.TELEGRAM_WEBHOOK_SECRET || !env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
     return json({ error: "telegram_webhook_disabled" }, 503);
@@ -713,6 +892,7 @@ async function ensureTelegramWebhook(env, now = Date.now()) {
 }
 
 async function handleApi(request, env, url) {
+  if (url.pathname.startsWith("/api/admin/")) return handleAdminApi(request, env, url);
   if (request.method === "GET" && url.pathname === "/api/config") {
     try { return json(safeConfig(env, await supabaseSettings(env))); }
     catch { return json(safeConfig(env)); }
@@ -786,11 +966,15 @@ async function handleApi(request, env, url) {
 }
 
 function headersFor(request, env) {
+  const path = new URL(request.url).pathname;
+  const adminDocument = path === "/admin" || path === "/admin/" || path === "/admin.html";
   const headers = new Headers({
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
     "permissions-policy": "camera=(), microphone=(), geolocation=()",
-    "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    "content-security-policy": adminDocument
+      ? "default-src 'self'; img-src 'self' data: https://telegram.org https://t.me; style-src 'self'; script-src 'self' https://telegram.org; connect-src 'self'; frame-src https://oauth.telegram.org; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+      : "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     "strict-transport-security": "max-age=31536000; includeSubDomains",
   });
   const origin = request.headers.get("origin");
@@ -813,6 +997,11 @@ export default {
     else if (url.pathname === "/webhooks/sepay" && request.method === "POST") response = await handleSePay(request, env);
     else if (url.pathname === "/webhooks/telegram" && request.method === "POST") response = await handleTelegram(request, env, ctx);
     else if (url.pathname.startsWith("/api/")) response = await handleApi(request, env, url);
+    else if (env.ASSETS && ["/admin", "/admin/"].includes(url.pathname)) {
+      const assetUrl = new URL(request.url);
+      assetUrl.pathname = "/admin.html";
+      response = await env.ASSETS.fetch(new Request(assetUrl, request));
+    }
     else if (env.ASSETS) response = await env.ASSETS.fetch(request);
     else response = json({ error: "not_found" }, 404);
     const securedHeaders = headersFor(request, env);
@@ -847,4 +1036,4 @@ export default {
   },
 };
 
-export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr, supabaseApiHeaders, privateTelegramStart, privateTelegramCommand, telegramAdminAllowed, ensureTelegramWebhook, sendOwnerNotificationOne };
+export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr, supabaseApiHeaders, privateTelegramStart, privateTelegramCommand, telegramAdminAllowed, ensureTelegramWebhook, sendOwnerNotificationOne, verifyTelegramLoginPayload, createAdminSession, verifyAdminSession, ADMIN_SESSION_COOKIE };
