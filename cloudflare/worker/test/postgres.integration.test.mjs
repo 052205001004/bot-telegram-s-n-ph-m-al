@@ -428,7 +428,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       duration_label: "", warranty_policy: "Liên hệ owner", customer_fields: ["email", "order_note"],
       show_website: true, show_telegram: true, sort_order: 2, featured: true,
     };
-    const manualProduct = { ...productBase, source_type: "MANUAL_SERVICE", sku: "MOCK-SERVICE-1" };
+    const manualProduct = { ...productBase, source_type: "MANUAL_SERVICE", sku: "MOCK-SERVICE-1", active: true };
     const createdManual = rpc("create_hybrid_product", {
       p_update_id: 77100, p_chat_id: 88001, p_actor_telegram_id: 88001, p_product: manualProduct,
     });
@@ -447,6 +447,14 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(rpc("accept_telegram_catalog", { p_update_id: 77101, p_chat_id: 88001, p_locale: "vi" }).status, "queued");
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77101"), /Dịch vụ hỗ trợ thử nghiệm/);
 
+    const draftProduct = { ...productBase, source_type: "MANUAL_SERVICE", sku: "MOCK-DRAFT-SERVICE" };
+    const createdDraft = rpc("create_hybrid_product", {
+      p_update_id: 77104, p_chat_id: 88001, p_actor_telegram_id: 88001, p_product: draftProduct,
+    });
+    assert.equal(createdDraft.status, "created");
+    assert.equal(createdDraft.active, false, "owner-created products stay draft until explicitly activated");
+    assert.equal(psql(`select active::text from public.web_store_products where id='${createdDraft.product_id}'::uuid`), "false");
+
     const supplierProduct = { ...productBase, source_type: "SUPPLIER_API", sku: "MOCK-SUPPLIER-MAP-1",
       source_product_key: "supplier-fixture-1", active: true };
     const createdSupplier = rpc("create_hybrid_product", {
@@ -457,7 +465,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       "supplier mappings stay hidden until the supplier catalog is verified");
 
     const localProduct = { ...productBase, source_type: "LOCAL_INVENTORY", sku: "MOCK-LOCAL-1",
-      stock_on_hand: 1, cost_vnd: 1200, price_vnd: 12000, quantity_limit: 2, featured: false };
+      stock_on_hand: 1, cost_vnd: 1200, price_vnd: 12000, quantity_limit: 2, featured: false, active: true };
     const createdLocal = rpc("create_hybrid_product", {
       p_update_id: 77103, p_chat_id: 88001, p_actor_telegram_id: 88001, p_product: localProduct,
     });

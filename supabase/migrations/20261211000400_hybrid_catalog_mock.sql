@@ -257,7 +257,7 @@ begin
   visible_web := coalesce((p_product->>'show_website')::boolean, true);
   visible_tg := coalesce((p_product->>'show_telegram')::boolean, true);
   featured_value := coalesce((p_product->>'featured')::boolean, false);
-  active_value := coalesce((p_product->>'active')::boolean, true);
+  active_value := coalesce((p_product->>'active')::boolean, false);
   if source = 'SUPPLIER_API' then active_value := false; end if;
 
   insert into public.web_store_products(
