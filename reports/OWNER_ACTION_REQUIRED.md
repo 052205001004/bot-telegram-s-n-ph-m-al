@@ -1,6 +1,6 @@
 # Owner actions required — V10 staging gates
 
-Updated 2026-12-11. `main` is at `7f75850760715535a44059c69f031edd4cb4f06b`. Owner authorized use of the already verified private Telegram identity for staging administration and notifications. Cloudflare shows `TELEGRAM_ADMIN_IDS` and `TELEGRAM_OWNER_CHAT_ID` as encrypted Secrets on the Production environment of the staging-named Worker. Deployment `e5fa53c5` is Ready at 100% traffic. Public config remains MOCK with checkout and payments disabled. The numeric value is intentionally not recorded here or in source. A live owner fixture create/archive and `/admin` help reply were verified; service/order workflows and notification delivery still need implementation or a safe trigger. No real payment, supplier purchase, refund, or sale was performed.
+Updated 2026-12-11. `main` is at `bcf0d3f0963ea6dcabd2963b5117d51ec44241ce`. Owner authorized use of the already verified private Telegram identity for staging administration and notifications. Cloudflare shows `TELEGRAM_ADMIN_IDS` and `TELEGRAM_OWNER_CHAT_ID` as encrypted Secrets on the Production environment of the staging-named Worker. The latest source is deployed as Ready version `44f448c6`; canonical `/api/config` remains MOCK with checkout and payments disabled. The active-deployment telemetry snapshot showed 0% observed traffic and 0 requests/sec, so traffic share is not newly verified. The numeric value is intentionally not recorded here or in source. A live owner fixture create/archive and `/admin` help reply were verified in the earlier `e5fa53c5` checkpoint; service/order workflows and notification delivery still need implementation or a safe trigger. No real payment, supplier purchase, refund, or sale was performed.
 
 ## Credential and permission inventory
 
@@ -21,7 +21,7 @@ Updated 2026-12-11. `main` is at `7f75850760715535a44059c69f031edd4cb4f06b`. Own
 
 ## Consolidated owner handoff — only when each implementation is ready
 
-1. **Owner Telegram identity:** `/myid` is deployed and live-verified in the private session whose profile username is `@Lehoaibao09`; outbox redaction was confirmed. Only the action-time confirmation to use it for staging admin and/or notification settings is outstanding. Until then `/admin` intentionally reports that tools are disabled.
+1. **Owner Telegram identity:** `/myid` is deployed and live-verified in the private session whose profile username is `@Lehoaibao09`; outbox redaction was confirmed. The owner authorized the identity for staging admin and notifications, and both encrypted Worker settings are configured. Broader service/order admin actions and a live owner-notification event remain open.
 2. **HitMeow credential:** revoke/rotate the previously disclosed key at HitMeow. Do not enter a replacement until the official read-only adapter and its exact Cloudflare secret field are reviewed. Then enter it directly in that encrypted field, not in chat.
 3. **SePay Test Mode:** provide a new matching HMAC value directly in the SePay Test Mode and Cloudflare encrypted staging secret fields when the sandbox integration is ready. The observed 503 was the expected MOCK guard; keep `PAYMENT_MODE=MOCK` until preflight.
 4. **Terms and privacy:** review `docs/V10_TERMS_PRIVACY_DRAFT.md`, fill owner fields, and approve a version before any public sale.

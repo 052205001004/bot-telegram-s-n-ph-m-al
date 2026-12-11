@@ -1,5 +1,9 @@
 # V10 Cloud staging and OCB status
 
+## Latest continuation — 2026-12-11
+
+GitHub Actions passed for source commit `bcf0d3f0963ea6dcabd2963b5117d51ec44241ce` (run `48827962236`). Cloudflare has a Ready staging Worker version `44f448c6` from that exact commit. Read-only HTTPS checks against the canonical Worker URL returned HTTP 200: `/api/config` reports `MOCK`, `checkout_enabled=false`, and `payments_enabled=false`; `/api/products` returns only the labelled `V10-MOCK-159K` fixture. The rollout history records the version at 100%, while the active-deployment telemetry snapshot displayed 0% observed traffic and 0 requests/sec; this confirms build, deployment record, and endpoint behavior, but does not independently claim live traffic share. Persistent language preference remains disabled: migration `20261211001000_telegram_language_preferences.sql` was tested locally only and has not been applied to Supabase. The `TELEGRAM_LANGUAGE_PREFERENCES_ENABLED` flag is unset. Privacy/terms review is required before storing language preferences. No payment, order, fulfillment, or supplier call occurred.
+
 ## Telegram activation overlay — 2026-12-11
 
 The earlier BotFather observation below is superseded: `@LHBAppPremiumAI_Bot` was subsequently created and branded. The owner then confirmed its BotFather token was revoked. The token-free webhook source is in [V10 Telegram Activation](V10_TELEGRAM_ACTIVATION.md); the Worker source is now deployed, while its Supabase migration has not been run. No webhook is registered, and the revoked token is not used.
@@ -26,7 +30,7 @@ The local serial performance baseline ran on disposable fixtures only. Catalog a
 
 ## Acceptance gates
 
-**Latest V10.4 staging delta (2026-12-11 22:52 Asia/Bangkok):** migration `20261211000800_private_telegram_identity.sql` is applied and permission-checked on `LHBAppPremiumAI-Staging` (`oniqwumjmixxfqxfkylj`). Only `service_role` can execute the self-only RPC; `anon`/`authenticated` cannot, RLS remains enabled, and commerce remains `MOCK:false`. Worker `7e895dec` for source `b2e7dc1ef09028c193270a2de853e37c51f80be1` is Ready at 100%. A private `/myid` reply and fresh `/start` reply were visibly received from the bot. A read-only aggregate confirmed redaction after send without exposing the numeric ID. Identity is verified; its staging admin/notification configuration awaits action-time access confirmation.
+**V10.4 staging delta (2026-12-11 22:52 Asia/Bangkok):** migration `20261211000800_private_telegram_identity.sql` is applied and permission-checked on `LHBAppPremiumAI-Staging` (`oniqwumjmixxfqxfkylj`). Only `service_role` can execute the self-only RPC; `anon`/`authenticated` cannot, RLS remains enabled, and commerce remains `MOCK:false`. Worker `7e895dec` for source `b2e7dc1ef09028c193270a2de853e37c51f80be1` was Ready at 100%. A private `/myid` reply and fresh `/start` reply were visibly received from the bot. A read-only aggregate confirmed redaction after send without exposing the numeric ID. Identity verification is complete; its encrypted staging admin/notification variables were subsequently set with owner authorization, as detailed in the V10.4 owner-settings section below.
 
 | Gate | State | Evidence / limit |
 |---|---|---|

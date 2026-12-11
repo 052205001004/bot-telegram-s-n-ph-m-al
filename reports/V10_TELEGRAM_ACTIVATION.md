@@ -1,5 +1,9 @@
 # V10 Telegram activation status
 
+## Latest source/deployment continuation — 2026-12-11
+
+Source commit `bcf0d3f0963ea6dcabd2963b5117d51ec44241ce` passed GitHub Actions run `48827962236`; Cloudflare lists Ready Worker version `44f448c6` for that commit. Canonical HTTPS `/api/config` and `/api/products` returned HTTP 200 and the expected MOCK configuration and labelled fixture. The language preference migration and flag are not active in Supabase/Worker, so this does not verify live `/language vi|en` behavior. Rollout history lists 100%; the active-deployment telemetry snapshot showed 0% observed traffic and 0 requests/sec, so this continuation does not claim a new Telegram reply or prove traffic delivery. Existing live command acceptance below remains tied to its explicitly recorded earlier checkpoints.
+
 ## V10.4 owner variables — 2026-12-11
 
 After the owner authorized the verified private Telegram identity for staging, Cloudflare was updated with `TELEGRAM_ADMIN_IDS` and `TELEGRAM_OWNER_CHAT_ID` as encrypted Secrets on the Production environment of the staging-named Worker. The dashboard showed each value as encrypted. The resulting Worker deployment `e5fa53c5` is Ready and receives 100% of traffic. Public `/api/config` returned HTTP 200 with `mode=MOCK`, `checkout_enabled=false`, and `payments_enabled=false`; `/api/products` returned the single labelled fixture. No numeric identity or secret value is recorded here. No payment, purchase, or sale occurred.
