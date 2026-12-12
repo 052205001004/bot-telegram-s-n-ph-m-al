@@ -390,7 +390,9 @@ def payments_page(shop, page=1, *, page_size=50, filters=None, csrf=""):
             '<form method="post" action="/financial-events/expense">'
             f'<input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
             f'<input type="hidden" name="request_id" value="{secrets.token_urlsafe(24)}">'
-            '<label>Mã đơn BWD <input name="order_id" maxlength="128" required></label>'
+            '<label>Mã đơn BWD (để trống cho chi phí vận hành toàn cửa hàng) '
+            '<input name="order_id" maxlength="128"></label>'
+            '<p>Chi phí cấp cửa hàng chỉ được ghi với loại Chi phí vận hành; các khoản khác cần mã đơn.</p>'
             '<label>Loại khoản chi <select name="event_type">'
             '<option value="SUPPLIER_EXPENSE">Chi phí nhập nhà cung cấp</option>'
             '<option value="PAYMENT_FEE">Phí thanh toán</option>'
@@ -2891,7 +2893,7 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                     self.respond(303, headers=(("Location", "/"),))
                     return
                 elif self.path == "/refunds/request":
-                    order_id, = form["order_id"]
+                    order_id = form.get("order_id", [""])[0].strip()
                     reason, = form["reason"]
                     idempotency_key, = form["idempotency_key"]
                     if (not order_id or len(order_id) > 100 or not 1 <= len(reason.strip()) <= 1000
@@ -3296,7 +3298,7 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                                         f"{decision}:{result}")
                 elif self.path == "/financial-events/expense":
                     request_id, = form["request_id"]
-                    order_id, = form["order_id"]
+                    order_id = form.get("order_id", [""])[0].strip()
                     event_type, = form.get("event_type", ["SUPPLIER_EXPENSE"])
                     raw_amount, = form["amount"]
                     currency, = form["currency"]
@@ -3306,25 +3308,27 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                             or any(not (character.isascii() and (character.isalnum() or character in "_-"))
                                    for character in request_id)
                             or event_type not in shop.financial_ledger.EXPENSE_TYPES
-                            or not 1 <= len(order_id) <= 128
+                            or len(order_id) > 128
+                            or (not order_id and event_type != "OPERATING_EXPENSE")
                             or not raw_amount.isascii() or not raw_amount.isdigit() or len(raw_amount) > 13
                             or not 1 <= int(raw_amount) <= 1_000_000_000_000
                             or currency not in shop.financial_ledger.CURRENCIES or len(reference) > 200
                             or not 1 <= len(evidence.strip()) <= 500):
                         raise ValueError("Thông tin chi phí hoặc bằng chứng không hợp lệ.")
-                    with closing(shop.connect()) as db:
-                        if db.execute("SELECT 1 FROM orders WHERE id=?", (order_id,)).fetchone() is None:
-                            raise ValueError("Không tìm thấy đơn BWD được tham chiếu.")
+                    if order_id:
+                        with closing(shop.connect()) as db:
+                            if db.execute("SELECT 1 FROM orders WHERE id=?", (order_id,)).fetchone() is None:
+                                raise ValueError("Không tìm thấy đơn BWD được tham chiếu.")
                     values = shop.financial_ledger.event_values(
                         idempotency_key="admin-expense:" + request_id,
                         event_type=event_type, amount=-int(raw_amount), currency=currency,
-                        source="ADMIN_WEB", order_id=order_id, reference=reference.strip() or None,
+                        source="ADMIN_WEB", order_id=order_id or None, reference=reference.strip() or None,
                         actor=0, evidence=evidence.strip(),
                     )
                     with closing(shop.connect()) as db, db:
                         db.execute("BEGIN IMMEDIATE")
                         shop.financial_ledger.record_in(db, values)
-                    record_admin_change(shop, "order_expense", order_id,
+                    record_admin_change(shop, "order_expense" if order_id else "shop_expense", order_id or "STORE",
                                         f"{event_type} {currency} {-int(raw_amount)} · {evidence.strip()[:120]}")
                     self.respond(200, payments_page(shop, csrf=csrf))
                     return

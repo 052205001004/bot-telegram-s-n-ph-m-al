@@ -28,8 +28,8 @@ The original Task 07 checkpoint left Telegram cart/order pricing on the base pri
 | Staging migrations | PASS — MOCK ONLY | Existing history confirmed `20261212031000` had not run, then Supabase recorded it as `20261212042749:telegram_promotional_price_consistency`. Postflight confirms MOCK mode, `checkout_enabled=false`, products RLS enabled, promo constraint intact, and exposed Telegram RPCs remain service_role-only (browser roles denied). |
 | Cloudflare staging deployment | BLOCKED | `npx wrangler whoami` returned `Not logged in`: the saved authentication token expired and the environment is non-interactive. No credential was read/changed. |
 | Live Telegram response | NOT VERIFIED | A local outbox/Telegram catalog RPC test is not a real Telegram reply and does not prove active Worker traffic. |
-| Commit/push | PASS | Source commit `39fa5523dc418daa1d4f89d33be5344ee56886ce` is on `main`; `origin/main` matched. |
-| GitHub Actions | PASS | Exact-SHA run [48906671577](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48906671577) passed Python and Worker/PostgreSQL jobs. |
+| Commit/push | PASS | Promotion follow-up commit `f84719806b44ca4de761f55ca9a5f14e82397565` is on `main`; `origin/main` matched. |
+| GitHub Actions | PASS | Exact-SHA run [48931015317](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48931015317) passed Python and Worker/PostgreSQL jobs. |
 
 ## Limits
 

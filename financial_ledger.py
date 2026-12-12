@@ -110,7 +110,7 @@ class FinancialLedger:
             raise ValueError("Financial event amount has the wrong sign.")
         if currency not in cls.CURRENCIES:
             raise ValueError("Unsupported financial event currency.")
-        if event_type != "BALANCE_ADJUSTMENT" and not order_id:
+        if event_type not in {"BALANCE_ADJUSTMENT", "OPERATING_EXPENSE"} and not order_id:
             raise ValueError("Order reference is required for this financial event.")
         if not isinstance(source, str) or not 1 <= len(source.strip()) <= 80:
             raise ValueError("A bounded financial event source is required.")

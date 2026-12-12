@@ -21,10 +21,12 @@ Added owner-authenticated CSV and XLSX export for the existing append-only finan
 - Added `GET /payments/export.csv` and `GET /payments/export.xlsx` to the loopback Admin. Both remain behind the existing Admin authentication. The UI links preserve filters from `/payments`.
 - Spreadsheet output escapes formula-like values. Stars charge references remain redacted. Exports fail with a filter suggestion when the bounded row limit is exceeded.
 - This export reads the existing local SQLite Admin ledger. It does not create a second ledger and does not claim that the Worker/Supabase Admin is connected to these SQLite records.
+- Added owner-authenticated recording of store-level `OPERATING_EXPENSE` events without a fabricated order ID. Other order-scoped expense types still require a real order. The entry requires actor/evidence, uses an idempotency key, writes an append-only ledger row, and records a `shop_expense` audit event targeting `STORE`.
 
 ## Verification
 
-- `.venv\Scripts\python.exe -m unittest test_admin_web test_financial_ledger test_refund_approval test_care test_customer_credit test_warranty_telegram test_support_contact` — **94 passed**.
+- `.venv\Scripts\python.exe -m unittest test_admin_web test_financial_ledger` — **50 passed** after the operating-expense change.
+- Previous focused Task 12 suites: `.venv\Scripts\python.exe -m unittest test_admin_web test_financial_ledger test_refund_approval test_care test_customer_credit test_warranty_telegram test_support_contact` — **94 passed** before this latest change.
 - `.venv\Scripts\python.exe -m py_compile admin_web.py test_admin_web.py` — passed.
 - `git diff --check` — passed.
 - Feature commit `af58e0eb0a7b5a0e261888a25bb3415f914d6c43` is pushed to `main`; GitHub Actions run [48923877517](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48923877517) passed Python, Worker, syntax and isolated PostgreSQL jobs for that exact SHA.
@@ -37,4 +39,4 @@ Added owner-authenticated CSV and XLSX export for the existing append-only finan
 - Local warranty/support/finance features and their tests are not evidence of cloud Admin integration, staging migration, deployment, or live Telegram interaction.
 - No database schema change was needed for this local export slice. Cloudflare credentials are unavailable in this checkpoint; no Worker deployment is claimed.
 
-The Task 12 acceptance is therefore **not complete**. Continue with Task 13 after reviewing the supplied criteria; preserve these cloud integration gaps in the queue.
+The Task 12 acceptance is therefore **not complete**. The new store-level expense path is local Python/Admin mock functionality, not the shared Worker/Supabase ledger. Preserve the cloud integration gaps in the queue.

@@ -73,6 +73,21 @@ class FinancialLedgerTests(unittest.TestCase):
             "OPERATING_EXPENSE": -25, "PAYMENT_FEE": -25, "WARRANTY_EXPENSE": -25,
         })
 
+    def test_shop_level_operating_expense_can_be_recorded_without_allocating_to_an_order(self):
+        event = dict(idempotency_key="shop-rent-dec-2026", event_type="OPERATING_EXPENSE",
+                     amount=-250000, currency="VND", source="ADMIN_WEB", actor=0,
+                     evidence="Verified rent invoice fixture")
+        first = self.ledger.record(**event)
+        self.assertEqual(self.ledger.record(**event), first)
+        with closing(self.shop.connect()) as db:
+            row = db.execute("SELECT order_id,event_type,amount,evidence FROM financial_events WHERE id=?", (first,)).fetchone()
+        self.assertEqual(tuple(row), (None, "OPERATING_EXPENSE", -250000, "Verified rent invoice fixture"))
+        self.assertEqual(self.ledger.totals("VND"), {"OPERATING_EXPENSE": -250000})
+        with self.assertRaisesRegex(ValueError, "Order reference"):
+            self.ledger.record(idempotency_key="shop-fee-not-allowed", event_type="PAYMENT_FEE",
+                               amount=-25, currency="VND", source="ADMIN_WEB", actor=0,
+                               evidence="A fee still belongs to a specific order")
+
     def test_v2_migration_preserves_rows_and_enables_typed_expenses(self):
         path = Path(self.temp.name) / "v2.sqlite"
         with closing(sqlite3.connect(path)) as db, db:

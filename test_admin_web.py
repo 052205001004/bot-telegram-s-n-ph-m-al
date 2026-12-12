@@ -1091,6 +1091,8 @@ class AdminTests(unittest.TestCase):
                         response = conn.getresponse()
                         html = response.read().decode()
                         self.assertEqual(response.status, 200)
+                        self.assertIn("chi phí vận hành toàn cửa hàng", html.lower())
+                        self.assertRegex(html, r'name="order_id" maxlength="128"(?! required)')
                         csrf = re.search(r'name="csrf" value="([^"]+)"', html)[1]
                         request_id = re.search(r'name="request_id" value="([^"]+)"', html)[1]
                         fields = {
@@ -1135,6 +1137,35 @@ class AdminTests(unittest.TestCase):
                             self.assertEqual(len(typed), 1)
                             self.assertEqual(tuple(typed[0]), (event_type, -500 * index, "XTR", 0,
                                                                f"verified {event_type.lower()} fixture"))
+                        shop_fields = {
+                            **fields, "request_id": "shop-level-rent-fixture", "order_id": "",
+                            "event_type": "OPERATING_EXPENSE", "amount": "250000", "currency": "VND",
+                            "reference": "rent-invoice-fixture", "evidence": "Verified shop rent invoice fixture",
+                        }
+                        for _ in range(2):
+                            conn.request("POST", "/financial-events/expense", urlencode(shop_fields), headers=auth)
+                            response = conn.getresponse()
+                            self.assertEqual(response.status, 200)
+                            response.read()
+                        with closing(shop.connect()) as db:
+                            shop_event = db.execute(
+                                "SELECT order_id,event_type,amount,currency,actor,evidence FROM financial_events "
+                                "WHERE idempotency_key=?", ("admin-expense:shop-level-rent-fixture",),
+                            ).fetchone()
+                            audit = db.execute(
+                                "SELECT action,target FROM admin_actions WHERE action='shop_expense' ORDER BY id DESC LIMIT 1"
+                            ).fetchone()
+                        self.assertEqual(tuple(shop_event), (None, "OPERATING_EXPENSE", -250000, "VND", 0,
+                                                             "Verified shop rent invoice fixture"))
+                        self.assertEqual(tuple(audit), ("shop_expense", "STORE"))
+                        invalid_shop_fee = {
+                            **shop_fields, "request_id": "shop-level-fee-rejected", "event_type": "PAYMENT_FEE",
+                        }
+                        conn.request("POST", "/financial-events/expense", urlencode(invalid_shop_fee), headers=auth)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 400,
+                                         "orderless fees cannot be detached from the order they belong to")
+                        response.read()
                     finally:
                         conn.close()
                 finally:

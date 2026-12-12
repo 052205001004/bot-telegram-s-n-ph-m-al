@@ -154,6 +154,17 @@ No direct Stripe/SePay/QR/credit path was introduced. The existing Python implem
 | Real Telegram UI proof | BLOCKED | Local DB outbox proves the shared Telegram RPC catalog sees the published product; it does not prove the active Cloudflare version or a real Telegram message. |
 | Promotion calculation | SOURCE + STAGING VERIFIED | Effective `coalesce(promo_price_vnd,price_vnd)` drives Telegram list/detail/search/cart/coupon/order snapshots. Local PostgreSQL E2E verifies promotion, discount, and stored amounts. Deployed Worker and actual Telegram presentation remain unverified. |
 
-Previous source commit `39fa5523dc418daa1d4f89d33be5344ee56886ce` is pushed and remote-matched. Exact-SHA GitHub Actions run [48906671577](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48906671577) passed all jobs. Promotion source changes are pending a new commit and CI run. Staging migrations: `20261212003108` and `20261212042749`.
+Promotion follow-up commit `f84719806b44ca4de761f55ca9a5f14e82397565` is pushed and remote-matched. Exact-SHA GitHub Actions run [48931015317](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48931015317) passed Python and Worker/PostgreSQL jobs. Staging migrations: `20261212003108` and `20261212042749`.
 
 See [Task 07 hybrid product report](V11_TASK07_HYBRID_PRODUCTS.md).
+
+## Task 12 — Financial ledger, warranty, and customer support (continued 2026-12-12)
+
+| Slice | Status | Evidence / limit |
+|---|---|---|
+| Store-level operating expense | TESTED — LOCAL MOCK | Owner-authenticated Admin entry accepts an empty order reference only for `OPERATING_EXPENSE`; actor, evidence, idempotency, append-only ledger and `STORE` audit target are verified. Order-scoped fees without an order remain rejected. |
+| Python/Admin regression | PASS | `test_financial_ledger` + `test_admin_web`: 50/50 passed after this change. |
+| Shared Worker/Supabase ledger | PARTIAL | This patch changes only the local SQLite Admin ledger; cloud ledger integration, cloud export, and unified net profit remain open. |
+| Deployment | NOT DEPLOYED | Wrangler authorization remains unavailable; no Cloudflare deploy was attempted. |
+
+Task 12 continuation is source-tested only. It does not change the previously pushed Task 07 checkpoint; Task 12 changes and report corrections are pending the next commit.
