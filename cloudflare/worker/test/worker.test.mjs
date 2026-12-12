@@ -137,7 +137,7 @@ test("product listing queries and maps the migration's stock columns", async () 
     requested = new URL(String(url));
     return new Response(JSON.stringify([{
       id: "11111111-1111-4111-8111-111111111111", sku: "MOCK-1", title: "Fixture",
-      price_vnd: 159000, stock_on_hand: 4, stock_reserved: 1, active: true, source_mode: "MOCK",
+      price_vnd: 159000, promo_price_vnd: 149000, stock_on_hand: 4, stock_reserved: 1, active: true, source_mode: "MOCK",
       title_en: "Fixture EN", description: "Mô tả", description_en: "Description", source_type: "LOCAL_INVENTORY",
       category_key: "apps", image_url: "https://example.invalid/product.png", processing_window: "Instant",
       duration_label: "30 days", warranty_policy: "7 days", quantity_limit: 2,
@@ -148,14 +148,14 @@ test("product listing queries and maps the migration's stock columns", async () 
     const response = await worker.fetch(new Request("https://shop.example/api/products"), sandboxEnv());
     assert.equal(response.status, 200);
     assert.deepEqual(requested.searchParams.get("select").split(","), [
-      "id", "sku", "title", "title_en", "description", "description_en", "price_vnd", "stock_on_hand", "stock_reserved", "active", "source_mode", "source_type", "category_key", "image_url", "processing_window", "duration_label", "warranty_policy", "quantity_limit", "customer_fields", "show_website", "show_telegram", "sort_order", "featured",
+      "id", "sku", "title", "title_en", "description", "description_en", "price_vnd", "promo_price_vnd", "stock_on_hand", "stock_reserved", "active", "source_mode", "source_type", "category_key", "image_url", "processing_window", "duration_label", "warranty_policy", "quantity_limit", "customer_fields", "show_website", "show_telegram", "sort_order", "featured",
     ]);
     assert.equal(requested.searchParams.get("show_website"), "eq.true");
     assert.equal(requested.searchParams.get("order"), "featured.desc,sort_order.asc,sku.asc");
     assert.deepEqual(await response.json(), { products: [{
       id: "11111111-1111-4111-8111-111111111111", sku: "MOCK-1", name: "Fixture",
       name_vi: "Fixture", name_en: "Fixture EN", source_type: "LOCAL_INVENTORY", title: { vi: "Fixture", en: "Fixture EN" },
-      description: { vi: "Mô tả", en: "Description" }, price_vnd: 159000, stock_count: 3,
+      description: { vi: "Mô tả", en: "Description" }, price_vnd: 159000, promo_price_vnd: 149000, stock_count: 3,
       description_vi: "Mô tả", description_en: "Description",
       category_key: "apps", image_url: "https://example.invalid/product.png", processing_window: "Instant",
       duration_label: "30 days", warranty_policy: "7 days", quantity_limit: 2,
@@ -228,7 +228,7 @@ test("product listing falls back safely when staging has only the base MOCK sche
       title: { vi: "Fixture MOCK", en: "Fixture MOCK" },
       description: { vi: "", en: "" },
       description_vi: "", description_en: "", price_vnd: 180000,
-      stock_count: 1, category_key: null, image_url: null, processing_window: "", duration_label: "",
+      promo_price_vnd: null, stock_count: 1, category_key: null, image_url: null, processing_window: "", duration_label: "",
       warranty_policy: "", quantity_limit: 1, customer_fields: [],
       channels: { website: true, telegram: false }, sort_order: 0, featured: false,
     });

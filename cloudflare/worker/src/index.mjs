@@ -177,7 +177,7 @@ async function supabaseProducts(env) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return [];
   const base = String(env.SUPABASE_URL).replace(/\/+$/, "");
   const url = new URL(`${base}/rest/v1/web_store_products`);
-  url.searchParams.set("select", "id,sku,title,title_en,description,description_en,price_vnd,stock_on_hand,stock_reserved,active,source_mode,source_type,category_key,image_url,processing_window,duration_label,warranty_policy,quantity_limit,customer_fields,show_website,show_telegram,sort_order,featured");
+  url.searchParams.set("select", "id,sku,title,title_en,description,description_en,price_vnd,promo_price_vnd,stock_on_hand,stock_reserved,active,source_mode,source_type,category_key,image_url,processing_window,duration_label,warranty_policy,quantity_limit,customer_fields,show_website,show_telegram,sort_order,featured");
   url.searchParams.set("active", "eq.true");
   url.searchParams.set("source_mode", "eq.MOCK");
   url.searchParams.set("show_website", "eq.true");
@@ -217,6 +217,7 @@ async function supabaseProducts(env) {
     description_vi: String(row.description || "").slice(0, 4000),
     description_en: String(row.description_en || "").slice(0, 4000),
     price_vnd: parseInteger(row.price_vnd, { min: 1 }),
+    promo_price_vnd: parseInteger(row.promo_price_vnd, { min: 1 }) || null,
     stock_count: Math.max(0, (parseInteger(row.stock_on_hand, { min: 0 }) ?? 0) - (parseInteger(row.stock_reserved, { min: 0 }) ?? 0)),
     category_key: row.category_key ? String(row.category_key).slice(0, 80) : null,
     image_url: row.image_url ? String(row.image_url).slice(0, 2048) : null,

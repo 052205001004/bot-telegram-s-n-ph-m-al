@@ -28,6 +28,7 @@ const adminLedgerMigration = resolve(root, "supabase/migrations/20261212000600_a
 const telegramMockCartMigration = resolve(root, "supabase/migrations/20261212000500_telegram_mock_cart.sql");
 const telegramCustomerUiMigration = resolve(root, "supabase/migrations/20261212000700_telegram_customer_store_navigation.sql");
 const telegramCustomerOrdersMigration = resolve(root, "supabase/migrations/20261212000800_telegram_customer_orders.sql");
+const hybridProductManagementMigration = resolve(root, "supabase/migrations/20261212000900_hybrid_product_management_v2.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
@@ -207,7 +208,7 @@ function dbFetch(input, options = {}) {
       return Promise.resolve(new Response(`[${row}]`, { status: 200, headers: { "content-type": "application/json" } }));
     }
     if (url.pathname === "/rest/v1/web_store_products" && (options.method || "GET") === "GET") {
-      const rows = psql("select coalesce(json_agg(row_to_json(p)),'[]'::json)::text from (select id,sku,title,title_en,description,description_en,price_vnd,stock_on_hand,stock_reserved,active,source_mode,source_type,category_key,image_url,processing_window,duration_label,warranty_policy,quantity_limit,customer_fields,show_website,show_telegram,sort_order,featured from public.web_store_products where active and source_mode='MOCK' and show_website order by featured desc,sort_order,sku) p");
+      const rows = psql("select coalesce(json_agg(row_to_json(p)),'[]'::json)::text from (select id,sku,title,title_en,description,description_en,price_vnd,promo_price_vnd,stock_on_hand,stock_reserved,active,source_mode,source_type,category_key,image_url,processing_window,duration_label,warranty_policy,quantity_limit,customer_fields,show_website,show_telegram,sort_order,featured from public.web_store_products where active and source_mode='MOCK' and show_website order by featured desc,sort_order,sku) p");
       return Promise.resolve(new Response(rows, { status: 200, headers: { "content-type": "application/json" } }));
     }
     const match = /^\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url.pathname);
@@ -316,6 +317,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-customer-ui.sql"]);
     docker(["cp", telegramCustomerOrdersMigration, `${container}:/tmp/telegram-customer-orders.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-customer-orders.sql"]);
+    docker(["cp", hybridProductManagementMigration, `${container}:/tmp/hybrid-product-management.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/hybrid-product-management.sql"]);
     assert.equal(psql(`select case when
       has_function_privilege('service_role','public.admin_list_product_audit()','execute')
       and not has_function_privilege('anon','public.admin_list_product_audit()','execute')
@@ -915,16 +918,18 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "6e5e3cd4-e10f-48aa-8310-7d2cfa7d83ef" },
       body: JSON.stringify({ sku: "ADMIN-CORE-MOCK-1", title: "Sản phẩm từ Admin", title_en: "Admin-created mock product",
         description: "Fixture only", description_en: "Fixture only", source_type: "MANUAL_SERVICE", category_key: "admin-fixture",
-        price_vnd: 10000, cost_vnd: 1000, markup_percent: 13, show_website: true, show_telegram: true, featured: false }),
+        price_vnd: 10000, promo_price_vnd: 9000, cost_vnd: 1000, direct_cost_vnd: 500, markup_percent: 13, show_website: true, show_telegram: true, featured: false }),
     }), adminEnv);
     const adminCreated = await adminCreate.json();
     assert.equal(adminCreate.status, 201, JSON.stringify(adminCreated));
     assert.equal(adminCreated.status, "created");
+    assert.equal(psql(`select publication_state || ':' || direct_cost_vnd::text || ':' || promo_price_vnd::text from public.web_store_products where id='${adminCreated.id}'::uuid`), "draft:500:9000",
+      "new products remain draft and persist direct cost/promotion server-side");
     const adminReplay = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", {
       method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "6e5e3cd4-e10f-48aa-8310-7d2cfa7d83ef" },
       body: JSON.stringify({ sku: "ADMIN-CORE-MOCK-1", title: "Sản phẩm từ Admin", title_en: "Admin-created mock product",
         description: "Fixture only", description_en: "Fixture only", source_type: "MANUAL_SERVICE", category_key: "admin-fixture",
-        price_vnd: 10000, cost_vnd: 1000, markup_percent: 13, show_website: true, show_telegram: true, featured: false }),
+        price_vnd: 10000, promo_price_vnd: 9000, cost_vnd: 1000, direct_cost_vnd: 500, markup_percent: 13, show_website: true, show_telegram: true, featured: false }),
     }), adminEnv);
     assert.equal((await adminReplay.json()).status, "replayed", "replay returns original admin mutation without duplicate product");
     assert.equal(psql("select count(*)::text from public.web_store_products where sku='ADMIN-CORE-MOCK-1'"), "1");
@@ -933,12 +938,42 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       body: JSON.stringify({ state: "published" }),
     }), adminEnv);
     assert.equal((await adminPublish.json()).status, "updated");
+    const publishedCatalogResponse = await worker.fetch(new Request("https://shop.example.invalid/api/products"), adminEnv);
+    const publishedCatalog = (await publishedCatalogResponse.json()).products;
+    const publishedAdminProduct = publishedCatalog.find((row) => row.id === adminCreated.id);
+    assert.ok(publishedAdminProduct, "Admin-published product appears in the shared public catalog");
+    assert.equal(publishedAdminProduct.promo_price_vnd, 9000);
+    assert.equal(Object.keys(publishedAdminProduct).some((key) => /cost/i.test(key)), false, "public catalog never exposes supplier or direct costs");
+    assert.equal(rpc("accept_telegram_catalog", { p_update_id: 77120, p_chat_id: 88001, p_locale: "vi" }).status, "queued");
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77120"), /Sản phẩm từ Admin/,
+      "Admin-published Telegram product is emitted through the Telegram customer catalog RPC");
     const adminOverview = await worker.fetch(new Request("https://shop.example.invalid/api/admin/overview", { headers: adminHeaders }), adminEnv);
     assert.equal(adminOverview.status, 200);
     assert.equal((await adminOverview.json()).checkout_enabled, false);
     const adminProductsResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", { headers: adminHeaders }), adminEnv);
     const adminProducts = (await adminProductsResponse.json()).products;
     assert.ok(adminProducts.some((row) => row.id === adminCreated.id && row.publication_state === "published"));
+    assert.ok(adminProducts.some((row) => row.id === adminCreated.id && row.direct_cost_vnd === 500 && row.promo_price_vnd === 9000));
+    const adminUpdate = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "6042e2c4-3ccd-4f09-9d58-a8662b98dd30" },
+      body: JSON.stringify({ id: adminCreated.id, sku: "ADMIN-CORE-MOCK-1", title: "Sản phẩm cập nhật", title_en: "Updated mock product",
+        description: "Fixture only", description_en: "Fixture only", source_type: "MANUAL_SERVICE", category_key: "admin-fixture",
+        price_vnd: 12000, promo_price_vnd: null, cost_vnd: 1000, direct_cost_vnd: 700, markup_percent: 13,
+        show_website: false, show_telegram: true, featured: false }),
+    }), adminEnv);
+    assert.equal((await adminUpdate.json()).status, "updated");
+    assert.equal(rpc("accept_telegram_catalog", { p_update_id: 77121, p_chat_id: 88001, p_locale: "vi" }).status, "queued");
+    const editedTelegramCatalog = psql("select message_text from public.telegram_outbox where update_id=77121");
+    assert.match(editedTelegramCatalog, /Sản phẩm cập nhật/);
+    assert.match(editedTelegramCatalog, /12000/);
+    const adminHide = await worker.fetch(new Request(`https://shop.example.invalid/api/admin/products/${adminCreated.id}/state`, {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "734179bf-ea06-46a4-a5de-8917c2d535c1" },
+      body: JSON.stringify({ state: "hidden" }),
+    }), adminEnv);
+    assert.equal((await adminHide.json()).status, "updated");
+    assert.equal(rpc("accept_telegram_catalog", { p_update_id: 77122, p_chat_id: 88001, p_locale: "vi" }).status, "queued");
+    const hiddenTelegramCatalog = psql("select message_text from public.telegram_outbox where update_id=77122");
+    assert.equal(hiddenTelegramCatalog.includes("Sản phẩm cập nhật"), false, "hidden products disappear from the Telegram customer catalog");
     psql(`insert into public.web_store_products(sku,title,description,price_vnd,cost_vnd,stock_on_hand,stock_reserved,active,source_mode,source_type)
       values('ADMIN-INVENTORY-MOCK-1','Admin inventory fixture','Fixture only',1000,100,3,1,false,'MOCK','LOCAL_INVENTORY')`);
     const adminInventoryResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/inventory", { headers: adminHeaders }), adminEnv);
@@ -966,8 +1001,9 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(Object.keys(adminLedger[0]).sort().join(","), "amount_vnd,created_at,currency,entry_type,id,order_id");
     assert.equal(JSON.stringify(adminLedger).includes("never-return"), false, "ledger projection never returns metadata or private fixture markers");
     const sharedAdminCatalog = await worker.fetch(new Request("https://shop.example.invalid/api/products"), adminEnv);
-    assert.ok((await sharedAdminCatalog.json()).products.some((row) => row.id === adminCreated.id), "Admin-created product is shared with public/Telegram catalog contract");
-    assert.equal(psql("select count(*)::text from public.web_store_product_audit where product_id=(select id from public.web_store_products where sku='ADMIN-CORE-MOCK-1') and action in ('admin_create','admin_state')"), "2");
+    const publicAdminProducts = (await sharedAdminCatalog.json()).products;
+    assert.equal(publicAdminProducts.some((row) => row.id === adminCreated.id), false, "hidden Admin products are absent from public catalog");
+    assert.equal(psql("select count(*)::text from public.web_store_product_audit where product_id=(select id from public.web_store_products where sku='ADMIN-CORE-MOCK-1') and action in ('admin_create','admin_state')"), "3");
     assert.equal(psql("select has_table_privilege('service_role','public.web_store_admin_mutations','select')::text || ':' || has_function_privilege('anon','public.admin_save_product(uuid,bigint,jsonb)','execute')::text"), "false:false");
     const adminSupplierCreate = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", {
       method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "86b3a30c-8a1b-4e99-81c4-3f411e3c101a" },

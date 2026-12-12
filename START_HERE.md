@@ -1,6 +1,10 @@
 
 
-Current project status is summarized in the [V11 Task 06 report](reports/V11_TASK06_TELEGRAM_STARS.md), the [V11 overnight progress register](reports/V11_OVERNIGHT_PROGRESS.md), and TASKS.md. Older V10 activation notes later in this file are historical checkpoints; use the current Task register for open gates.
+Current project status is summarized in the [V11 Task 07 report](reports/V11_TASK07_HYBRID_PRODUCTS.md), the [V11 overnight progress register](reports/V11_OVERNIGHT_PROGRESS.md), and TASKS.md. Older V10 activation notes later in this file are historical checkpoints; use the current Task register for open gates.
+
+## V11 Task 07 — Hybrid product management (2026-12-12)
+
+The canonical catalog and Admin V2.4.2 UI now support direct cost, a validated promo field, WEBSITE/TELEGRAM/BOTH visibility and archive restore. Worker tests passed 49/49 and PostgreSQL 16 Worker integration 1/1. Staging migration `20261212003108` is applied with RLS and owner RPC protections verified. Cloudflare Worker rollout and real Telegram visibility remain blocked because Wrangler authentication expired. Promo pricing still needs to flow consistently through Telegram cart/order before checkout may be enabled. See [Task 07 report](reports/V11_TASK07_HYBRID_PRODUCTS.md).
 
 ## V11 Task 06 — Telegram Stars (2026-12-12)
 

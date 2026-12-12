@@ -6,7 +6,7 @@ Latest documentation checkpoint: `4861fa862972107f9f8c1cfba3ce15c8734aeb78`, pus
 
 ## Run contract
 
-This run continues V10.1–V10.9 on `main` without changing the customer-website branch. The V11 request defines autonomous orchestration and says to execute Tasks 01–15, but only Task 01 is specified in the material available in this workspace. Tasks 02–15 remain placeholders until their acceptance criteria are supplied; no requirements or pass states are inferred.
+This run continues V10.1–V10.9 on `main` without changing the customer-website branch. The user has supplied acceptance criteria through Task 07; Tasks 08–15 remain placeholders until their criteria are supplied. No requirements or pass states are inferred.
 
 Exit predicate for each numbered task: its actual requested behavior is implemented or verified at the requested environment, the relevant checks pass, evidence is linked here, and any commit/deploy is identified. For live bot or cloud claims, a local test or static asset response alone is not sufficient.
 
@@ -20,7 +20,7 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 | 04 — HitMeow reseller core | BLOCKED | Existing supplier/mock adapters, contract, balance/13%/idempotency gates audited; official public CanBoSo 2.3.0 contract fetched without credentials. Added owner pricing modes (percentage/additive/fixed) with migration and fixtures. HitMeow identity/wallet link still unverified; no safe key or authenticated read. Supplier cost-change owner alert remains open. See [Task 04 audit](V11_TASK04_HITMEOW_RESELLER.md). |
 | 05 | TESTED / DEPLOYED | Cart, private customer ownership, mock order creation, coupon and expiry controls shipped in `482b74d6`; CI passed. Public checkout remains disabled. See Task 05 section below. |
 | 06 | IN_PROGRESS / BLOCKED | Python Stars mock flow reused and verified; Worker now promptly rejects pre-checkout while checkout is disabled. Worker/Supabase paid Stars pipeline is not implemented, so invoices remain disabled and `successful_payment` is retryable 503. See [Task 06 report](V11_TASK06_TELEGRAM_STARS.md). |
-| 07 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 07 — Hybrid product management | SOURCE TESTED / STAGING APPLIED; CLOUD DEPLOY BLOCKED | Extended canonical catalog/Admin with private direct cost, validated promotional price, explicit channel selection and archive restore. Worker 49/49, syntax checks, PostgreSQL 16 E2E 1/1. Migration `20261212003108` applied and postflight verified. Wrangler auth expired, so active Worker version and live Telegram UI are not verified. Details below. |
 | 08 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 | 09 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 | 10 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
@@ -135,3 +135,23 @@ Task 05 feature checkpoint `482b74d6eaa76feceeb97a575025bec7043dbce0` was pushed
 | Checkout/live acceptance | BLOCKED | `CHECKOUT_ENABLED=0` remains unchanged. No invoice, Stars expenditure, real payment, refund, supplier call, staging migration, or deployment occurred. |
 
 No direct Stripe/SePay/QR/credit path was introduced. The existing Python implementation is mock-tested but does not prove the Worker staging bot accepts Stars. Task 06 remains open until the shared Worker/Supabase contract is implemented and tested; an actual Stars test environment is still needed for live acceptance.
+
+## Task 07 — Hybrid product management (2026-12-12)
+
+| Gate | Status | Evidence / remaining action |
+|---|---|---|
+| Canonical schema reuse | IMPLEMENTED | Extends the existing `web_store_products` with private `direct_cost_vnd` and optional validated `promo_price_vnd`; no parallel product table. |
+| Admin product CRUD and lifecycle | IMPLEMENTED | Existing owner-session APIs/RPCs reused for create/update/copy, draft default, publish, hide, archive, category, featured, ordering, multilingual content, image, duration, warranty and quantity limit. |
+| Channel selector | IMPLEMENTED | Admin explicitly selects WEBSITE, TELEGRAM or BOTH; persists through canonical `show_website` / `show_telegram` flags. |
+| Three source modes | IMPLEMENTED | SUPPLIER_API mappings remain draft and cannot publish until verified; MANUAL_SERVICE and LOCAL_INVENTORY retain their independent routing. |
+| Prices and privacy | IMPLEMENTED | Owner Admin RPC returns cost and direct cost; public Worker catalog adds only `promo_price_vnd`; it never selects or returns either cost field. |
+| Telegram catalog acceptance | TESTED | Local PostgreSQL Worker integration creates and publishes an Admin product, reads it through Telegram catalog RPC, updates price/channel and confirms hidden products disappear. |
+| Validation, idempotency, audit | TESTED | Owner-only SECURITY DEFINER RPC, request-key replay, product audit, draft default and supplier publish rejection covered by fixture checks. |
+| Worker unit/syntax checks | TESTED | 49/49 Worker tests, `npm run check`, Admin JS syntax and `git diff --check` passed. |
+| Local PostgreSQL 16 integration | TESTED | Full isolated Worker→PostgreSQL integration 1/1 passed. |
+| Staging migration | VERIFIED | Applied once as `20261212003108:hybrid_product_management_v2`. Postflight confirms both columns and price constraint, RLS on, Admin mutation RPC service_role-only, promo read-only, costs not selectable, and no Worker table DML. |
+| Cloudflare Worker deploy / traffic | BLOCKED | `npx wrangler whoami` reports the saved auth token is expired and the shell is non-interactive. Need owner to reauthenticate Wrangler or provide an authorized staging deploy session. No secret was read or changed. |
+| Real Telegram UI proof | BLOCKED | Local DB outbox proves the shared Telegram RPC catalog sees the published product; it does not prove the active Cloudflare version or a real Telegram message. |
+| Promotion calculation | TODO | Promo is stored and exposed as a public catalog field; Telegram cart/order calculations still use `price_vnd`. Keep checkout disabled until promo pricing is made consistent through checkout. |
+
+See [Task 07 hybrid product report](V11_TASK07_HYBRID_PRODUCTS.md).

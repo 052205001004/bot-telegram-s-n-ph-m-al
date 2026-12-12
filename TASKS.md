@@ -15,9 +15,20 @@
 - [x] Worker now answers a valid pre-checkout query promptly with a clear disabled-checkout rejection instead of leaving it to retry until Telegram times out; the authenticated webhook remains required. Worker tests 49/49, `npm run check`, and `git diff --check` pass.
 - [ ] BLOCKED: the shared Worker/Supabase commerce path still has no Stars invoice-intent, `successful_payment` verification, or XTR ledger RPC. Paid updates remain HTTP 503 for retry; do not enable invoice dispatch. Existing website checkout remains disabled.
 - [ ] NOT LIVE VERIFIED: no Telegram Stars dedicated test environment/session was available in this run. No Stars were spent, invoice sent, payment/refund made, or bot purchase executed. No staging migration or deployment was performed.
-- [ ] Continue Task 06 Worker/Supabase integration before Task 07; keep checkout disabled and report the dedicated Stars test bot/access requirement as an owner blocker if live test acceptance is requested.
+- [ ] Task 06 shared Worker/Supabase Stars integration remains open independently; keep checkout disabled and report the dedicated Stars test bot/access requirement as an owner blocker if live test acceptance is requested.
 
 See [Task 06 report](reports/V11_TASK06_TELEGRAM_STARS.md).
+
+## V11.0 Task 07 — Hybrid product management — 2026-12-12
+
+- [x] Reused the canonical `web_store_products` table and approved Admin V2.4.2 UI. Added owner-only direct cost and validated promotional price; Admin supports explicit WEBSITE / TELEGRAM / BOTH channel selection and archive restore.
+- [x] Kept create/edit/copy, categories, VI/EN, images, sorting, featured, duration, warranty, quantity limits and lifecycle on existing shared Admin/Worker/RPC paths. New items remain drafts; unverified supplier items cannot be published.
+- [x] Local verification: Worker 49/49, Worker/Admin syntax and PostgreSQL 16 Worker integration 1/1. The fixture tests Admin create/publish/update/hide through the same catalog and Telegram RPC and asserts public catalog contains no cost fields.
+- [x] Applied staging migration once as `20261212003108:hybrid_product_management_v2`; postflight verified columns/constraint, RLS, service_role-only Admin RPC and no direct Worker table writes.
+- [ ] Cloudflare Worker deployment/live Telegram UI remains blocked by expired Wrangler authentication; do not mark live Telegram channel acceptance verified.
+- [ ] Promo price is not yet used in Telegram cart/order calculation; keep checkout disabled until the price rule is consistent end-to-end.
+
+See [Task 07 report](reports/V11_TASK07_HYBRID_PRODUCTS.md) and [overnight progress register](reports/V11_OVERNIGHT_PROGRESS.md).
 
 ## V10.7 Telegram visible menu checkpoint — 2026-12-12
 
