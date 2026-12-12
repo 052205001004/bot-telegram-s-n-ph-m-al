@@ -1,5 +1,32 @@
 const API_ORIGIN = "https://canboso.com";
 const rateLimitedUntil = new Map();
+let probeCache;
+let probeInFlight;
+
+export async function probeSupplierConnectivity() {
+  if (probeCache?.expires > Date.now()) return probeCache.results;
+  if (probeInFlight) return probeInFlight;
+  probeInFlight = (async () => {
+    const results = await Promise.all(["products", "balance"].map(async resource => {
+      const signal = AbortSignal.timeout(8000);
+      const start = Date.now();
+      try {
+        const response = await fetch(new URL(PATHS[resource], API_ORIGIN), {
+          method: "GET", redirect: "manual", signal,
+          headers: { accept: "application/json" },
+        });
+        await response.body?.cancel().catch(() => {});
+        return { resource, http_status: response.status, elapsed_ms: Date.now() - start };
+      } catch {
+        return { resource, error: signal.aborted ? "timeout" : "transport_error", elapsed_ms: Date.now() - start };
+      }
+    }));
+    probeCache = { results, expires: Date.now() + 300_000 };
+    return results;
+  })();
+  try { return await probeInFlight; }
+  finally { probeInFlight = undefined; }
+}
 const PATHS = Object.freeze({
   products: "/api/v2/telegram-buyer/products",
   balance: "/api/v2/telegram-buyer/balance",

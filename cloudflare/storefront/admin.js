@@ -187,7 +187,22 @@ function manualServicesView() {
 }
 
 function supplierView() {
-  return '<section class="panel"><h2>HitMeow · CanBoSo Buyer API</h2><p>Chỉ GET catalog và balance sau khi đã xác minh độc lập đúng ví đại lý. Purchase luôn bị khóa; sản phẩm mới vào bản nháp.</p><button class="btn" id="supplier-refresh">Kiểm tra và đồng bộ catalog read-only</button><div id="supplier-result" aria-live="polite"></div></section>';
+  return '<section class="panel"><h2>HitMeow · CanBoSo Buyer API</h2><p>Chỉ GET catalog và balance sau khi đã xác minh độc lập đúng ví đại lý. Purchase luôn bị khóa; sản phẩm mới vào bản nháp.</p><button class="btn" id="supplier-refresh">Kiểm tra và đồng bộ catalog read-only</button> <button class="btn secondary" id="supplier-connectivity">Kiểm tra kết nối Worker</button><p id="supplier-connectivity-result" role="status"></p><div id="supplier-result" aria-live="polite"></div></section>';
+}
+
+async function checkSupplierConnectivity(event) {
+  const button = event.currentTarget;
+  const result = $("#supplier-connectivity-result");
+  button.disabled = true;
+  result.textContent = "Đang kiểm tra kết nối không kèm API key…";
+  try {
+    const { probes } = await api("/api/admin/supplier/connectivity", { method: "POST" });
+    result.textContent = probes.map(probe =>
+      `${probe.resource}: ${probe.http_status ? "HTTP " + probe.http_status : probe.error} (${probe.elapsed_ms} ms)`)
+      .join(" · ");
+  } catch (error) {
+    result.textContent = `Không kiểm tra được kết nối: ${error.message}`;
+  } finally { button.disabled = false; }
 }
 
 async function refreshSupplier(event) {
@@ -292,6 +307,7 @@ function bind() {
       filter.addEventListener("change", update);
     }
   $("#supplier-refresh")?.addEventListener("click", refreshSupplier);
+  $("#supplier-connectivity")?.addEventListener("click", checkSupplierConnectivity);
   $("#overview-orders")?.addEventListener("click", () => openView("orders"));
   $("#new-product")?.addEventListener("click",()=>productForm());
   document.querySelectorAll("[data-edit]").forEach(b=>b.addEventListener("click",()=>productForm(state.products.find(p=>p.id===b.dataset.edit))));

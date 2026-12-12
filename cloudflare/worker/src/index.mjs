@@ -1,5 +1,5 @@
 import { generateQR } from "vietqr";
-import { createSupplierAdapter, supplierContract } from "./supplier.mjs";
+import { createSupplierAdapter, probeSupplierConnectivity, supplierContract } from "./supplier.mjs";
 import { openInventoryPayload, parseInventoryUpload, sealInventoryPayload } from "./inventory.mjs";
 
 const MAX_JSON_BYTES = 64 * 1024;
@@ -643,6 +643,12 @@ async function handleAdminApi(request, env, url, ctx) {
   if (request.method === "GET" && url.pathname === "/api/admin/supplier/status") {
     const supplier = createSupplierAdapter({ env });
     return json({ contract: supplierContract, ...supplier.status() });
+  }
+  if (request.method === "POST" && url.pathname === "/api/admin/supplier/connectivity") {
+    if (env.SUPPLIER_MODE !== "MOCK" || env.CHECKOUT_ENABLED !== "0") {
+      return json({ error: "diagnostic_disabled" }, 409);
+    }
+    return json({ probes: await probeSupplierConnectivity() });
   }
   if (request.method === "GET" && url.pathname === "/api/admin/supplier/sync-history") {
     try { return json({ runs: await rpc(env, "admin_list_supplier_sync_runs", {}) }); }
