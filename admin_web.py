@@ -1,5 +1,6 @@
 """Loopback-only administration for the local BWD database."""
 import base64
+import csv
 import hmac
 import ipaddress
 import io
@@ -79,7 +80,7 @@ def parse_inventory_upload(content_type, body):
             if upload is not None:
                 raise ValueError("Chỉ tải lên một tệp mỗi lần.")
             upload = (part.get_filename() or "", part.get_content_type(), payload)
-        elif name in ("csrf", "product", "codes", "expires_at", "ticket", "evidence") and name not in fields:
+        elif name in ("csrf", "product", "codes", "expires_at", "cost_vnd", "item_ids", "reason", "state", "ticket", "evidence") and name not in fields:
             if name == "codes":
                 fields[name] = [payload.decode("utf-8")]
             else:
@@ -2113,7 +2114,7 @@ def internal_inventory_page(shop, csrf):
             mapped = {row["product"]: row["available"] for row in db.execute(
                 "SELECT m.product,COUNT(i.id) AS available FROM internal_inventory_products m "
                 "LEFT JOIN internal_inventory_items i ON i.product=m.product AND i.state='AVAILABLE' "
-                "GROUP BY m.product")}
+                "AND (i.expires_at IS NULL OR i.expires_at>CURRENT_TIMESTAMP) GROUP BY m.product")}
     options = "".join(
         f'<option value="{row["id"]}">{escape(row["name"][:100])} · #{row["id"]} · tồn {row["stock"]}</option>'
         for row in products if row["id"] in mapped or row["stock"] == 0
@@ -2132,6 +2133,7 @@ def internal_inventory_contents(shop, csrf, options=None, rows=None):
             mapped = {row["product"]: row["available"] for row in db.execute(
                 "SELECT m.product,COUNT(i.id) AS available FROM internal_inventory_products m "
                 "LEFT JOIN internal_inventory_items i ON i.product=m.product AND i.state='AVAILABLE' "
+                "AND (i.expires_at IS NULL OR i.expires_at>CURRENT_TIMESTAMP) "
                 "GROUP BY m.product")}
         options = "".join(
             f'<option value="{row["id"]}">{escape(row["name"][:100])} · #{row["id"]} · tồn {row["stock"]}</option>'
@@ -2141,29 +2143,58 @@ def internal_inventory_contents(shop, csrf, options=None, rows=None):
             f'<tr><td>#{row["id"]} · {escape(row["name"])}</td><td>{mapped[row["id"]]}</td></tr>'
             for row in products if row["id"] in mapped
         ) or "<tr><td colspan='2'>Chưa gán sản phẩm nào vào kho mã.</td></tr>"
+    else:
+        with closing(shop.connect()) as db:
+            mapped = {row["product"]: row["available"] for row in db.execute(
+                "SELECT m.product,COUNT(i.id) AS available FROM internal_inventory_products m "
+                "LEFT JOIN internal_inventory_items i ON i.product=m.product AND i.state='AVAILABLE' "
+                "AND (i.expires_at IS NULL OR i.expires_at>CURRENT_TIMESTAMP) GROUP BY m.product")}
     items = shop.internal_inventory.admin_items()
     item_rows = "".join(
         f'<tr><td>#{row["product"]} · {escape(row["name"])}</td><td>{row["id"]}</td>'
         f'<td>{row["batch_id"] or "—"}</td><td>{escape(row["state"])}</td>'
+        f'<td>{row["cost_vnd"] if row["cost_vnd"] is not None else 0:,} đ</td>'
+        f'<td>{escape(row["received_at"] or "—")}</td>'
         f'<td>{escape(row["expires_at"] or "Không hết hạn")}</td></tr>' for row in items
     ) or "<tr><td colspan='5'>Chưa có mã trong kho.</td></tr>"
+    batches = shop.internal_inventory.batch_report()
+    batch_rows = "".join(
+        f'<tr><td>{row["id"]}</td><td>#{row["product"]} · {escape(row["name"])}</td>'
+        f'<td>{row["source"]}</td><td>{row["item_count"]}</td><td>{row["cost_vnd"]:,} đ</td>'
+        f'<td>{row["available"] or 0}</td><td>{row["reserved"] or 0}</td><td>{row["delivered"] or 0}</td>'
+        f'<td>{row["defective"] or 0}</td><td>{row["quarantined"] or 0}</td><td>{row["expired"] or 0}</td>'
+        f'<td>{escape(row["received_at"])}</td><td>{escape(row["expires_at"] or "—")}</td></tr>' for row in batches
+    ) or "<tr><td colspan='13'>Chưa có lô nhập.</td></tr>"
+    low_stock = sum(1 for product in mapped.values() if product <= 3)
     return f"""<p>Chỉ dành cho catalog MOCK. Mã được mã hóa trong SQLite; trang không đọc lại hoặc hiển thị mã đã nhập.</p>
 <h2>Gán sản phẩm</h2><form method="post" action="/internal-inventory/enable">
 <input type="hidden" name="csrf" value="{csrf}"><label>Sản phẩm <select name="product">{options}</select></label>
 <button>Gán vào kho mã</button></form>
 <h2>Nhập mã</h2><form method="post" action="/internal-inventory/import" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{csrf}"><label>Sản phẩm <select name="product">{options}</select></label>
+<label>Giá vốn mỗi mã (VND) <input name="cost_vnd" type="number" min="0" max="1000000000000" value="0" required></label>
 <label>Tệp TXT, CSV hoặc XLSX <input type="file" name="file" accept=".txt,.csv,.xlsx"></label>
 <label>Hết hạn (ISO-8601 kèm múi giờ) <input name="expires_at" maxlength="40" placeholder="2026-12-31T23:59:59+07:00"></label>
 <label>Hoặc nhập mỗi mã một dòng <textarea name="codes" maxlength="200000" rows="10"></textarea></label>
-<button>Nhập mã đã mã hóa</button></form>
+<p id="inventory-preview" role="status"></p><button type="button" id="inventory-preview-button">Xem trước lô nhập</button>
+<button type="submit" id="inventory-import-button" disabled>Nhập mã đã mã hóa</button></form>
+<p>Preview chỉ trả số lượng, lỗi và mẫu đã che. Mã không được lưu ở trình duyệt sau khi đóng trang, đưa vào log hoặc hiển thị trong bảng.</p>
 <h2>Tồn kho mã khả dụng</h2><table><thead><tr><th>Sản phẩm</th><th>Số mã</th></tr></thead><tbody>{rows}</tbody></table>
-<h2>Lô và trạng thái</h2><p>Hiển thị ID nội bộ, không hiển thị giá trị mã. Tối đa 500 dòng gần nhất.</p>
-<table><thead><tr><th>Sản phẩm</th><th>ID mã</th><th>Lô</th><th>Trạng thái</th><th>Hết hạn</th></tr></thead><tbody>{item_rows}</tbody></table>
+<p>Cảnh báo tồn kho thấp: {low_stock} sản phẩm đang có tối đa 3 mã khả dụng. <a href="/internal-inventory/export.csv">Tải báo cáo CSV tổng hợp</a></p>
+<h2>Quản lý lô</h2><p>Chi phí là giá vốn từng mã theo batch; ngày hết hạn được ưu tiên khi phân bổ.</p>
+<div style="overflow:auto"><table><thead><tr><th>Lô</th><th>Sản phẩm</th><th>Nguồn</th><th>Nhập</th><th>Giá vốn/mã</th><th>Khả dụng</th><th>Đã giữ</th><th>Đã giao</th><th>Lỗi</th><th>Cách ly</th><th>Hết hạn</th><th>Ngày nhập</th><th>Hạn dùng</th></tr></thead><tbody>{batch_rows}</tbody></table></div>
+<h2>Điều chỉnh trạng thái</h2><form method="post" action="/internal-inventory/quarantine">
+<input type="hidden" name="csrf" value="{csrf}"><label>Sản phẩm <select name="product">{options}</select></label>
+<label>ID mã khả dụng, phân tách bằng dấu phẩy <input name="item_ids" maxlength="2000" required></label>
+<label>Trạng thái <select name="state"><option value="QUARANTINED">Cách ly</option><option value="DEFECTIVE">Lỗi</option></select></label>
+<label>Lý do <input name="reason" maxlength="200" required></label><button>Cập nhật an toàn</button></form>
+<h2>Lịch sử mã gần nhất</h2><p>Chỉ hiển thị ID nội bộ, không hiển thị mã hàng.</p>
+<div style="overflow:auto"><table><thead><tr><th>Sản phẩm</th><th>ID mã</th><th>Lô</th><th>Trạng thái</th><th>Giá vốn</th><th>Ngày nhập</th><th>Hết hạn</th></tr></thead><tbody>{item_rows}</tbody></table></div>
 <h2>Thu hồi mã khả dụng</h2><form method="post" action="/internal-inventory/expire">
 <input type="hidden" name="csrf" value="{csrf}"><label>Sản phẩm <select name="product">{options}</select></label>
 <label>ID mã, phân tách bằng dấu phẩy <input name="item_ids" maxlength="2000" required></label>
-<label>Lý do <input name="reason" maxlength="200" required></label><button>Thu hồi khỏi tồn kho</button></form>"""
+<label>Lý do <input name="reason" maxlength="200" required></label><button>Thu hồi khỏi tồn kho</button></form>
+<script>(()=>{{const form=document.querySelector('form[action="/internal-inventory/import"]');const preview=document.getElementById('inventory-preview');const go=document.getElementById('inventory-preview-button');const submit=document.getElementById('inventory-import-button');if(!form||!go||!submit)return;go.addEventListener('click',async()=>{{submit.disabled=true;preview.textContent='Đang kiểm tra tệp…';try{{const result=await fetch('/internal-inventory/preview',{{method:'POST',body:new FormData(form),credentials:'same-origin'}});const data=await result.json();if(!result.ok)throw new Error(data.error||'Không thể xem trước');preview.textContent=`Số mã: ${{data.count}} · Trùng: ${{data.duplicate_count}} · Mẫu đã che: ${{(data.sample||[]).join(', ')}}`;submit.disabled=!data.ready;}}catch(error){{preview.textContent=error.message;}}}});form.addEventListener('submit',event=>{{if(submit.disabled)event.preventDefault();}});}})();</script>"""
 
 
 def dashboard(shop, csrf, *, mock_products=False, mode="MOCK", inventory_query="", inventory_page=1,
@@ -2458,6 +2489,22 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                         self.respond(403)
                         return
                     self.respond(200, internal_inventory_page(shop, csrf))
+                elif parsed.path == "/internal-inventory/export.csv":
+                    if mode != "MOCK" or shop.internal_inventory is None:
+                        self.respond(403)
+                        return
+                    output = io.StringIO(newline="")
+                    writer = csv.writer(output)
+                    writer.writerow(("batch_id", "product_id", "product", "source", "received", "expires",
+                                     "unit_cost_vnd", "imported", "available", "reserved", "delivered",
+                                     "defective", "quarantined", "expired"))
+                    for row in shop.internal_inventory.batch_report():
+                        writer.writerow(tuple(row[key] for key in (
+                            "id", "product", "name", "source", "received_at", "expires_at", "cost_vnd",
+                            "item_count", "available", "reserved", "delivered", "defective", "quarantined", "expired")))
+                    data = "\ufeff" + output.getvalue()
+                    self.respond(200, data, (("Content-Disposition", 'attachment; filename="mock-inventory-report.csv"'),),
+                                 content_type="text/csv; charset=utf-8")
                 elif parsed.path == "/storefront-reconciliation":
                     try:
                         loopback = ipaddress.ip_address(self.client_address[0]).is_loopback
@@ -2618,7 +2665,8 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                             "/warranty/state", "/warranty/assign", "/warranty/expiry",
                             "/warranty/supplier-reference", "/warranty/notification-review")
             inventory_paths = ("/internal-inventory/enable", "/internal-inventory/import",
-                               "/internal-inventory/expire")
+                               "/internal-inventory/expire", "/internal-inventory/preview",
+                               "/internal-inventory/quarantine")
             if self.path not in ("/tickets/close", "/tickets/reply", "/pricing", "/products", "/product-details",
                                  "/supplier-balance/manual", "/supplier-balance/threshold",
                                  "/supplier-balance/refresh", "/supplier-balance/resume",
@@ -2633,7 +2681,7 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                size_limit = (2_500_000 if self.path == "/internal-inventory/import" else
+                size_limit = (2_500_000 if self.path in ("/internal-inventory/import", "/internal-inventory/preview") else
                               5_500_000 if self.path == "/warranty/attachment" else
                               45_000 if self.path == "/settings/terms" else 8192)
                 if not 0 < size <= size_limit:
@@ -2642,7 +2690,7 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                 content_type = self.headers.get("Content-Type", "")
                 upload = None
                 if content_type.lower().startswith("multipart/form-data"):
-                    if self.path not in ("/internal-inventory/import", "/warranty/attachment"):
+                    if self.path not in ("/internal-inventory/import", "/internal-inventory/preview", "/warranty/attachment"):
                         raise ValueError
                     form, upload = parse_inventory_upload(content_type, body)
                 else:
@@ -2963,6 +3011,30 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                     product = int(raw_product)
                     if not 0 < product < 2**63:
                         raise ValueError
+                    if self.path.endswith("/preview"):
+                        try:
+                            cost_raw, = form.get("cost_vnd", ["0"])
+                            expiry_raw, = form.get("expires_at", [""])
+                            if (not cost_raw.isascii() or not cost_raw.isdigit() or len(cost_raw) > 13
+                                    or int(cost_raw) > 10**12):
+                                raise ValueError("Giá vốn mỗi mã không hợp lệ.")
+                            shop.internal_inventory._expiry_timestamp(expiry_raw)
+                            if upload and upload[2]:
+                                filename, _mime_type, data = upload
+                                extension = filename.rsplit(".", 1)[-1].casefold() if "." in filename else ""
+                                source = {"csv": "CSV", "xlsx": "XLSX", "txt": "TXT"}.get(extension)
+                                if source is None:
+                                    raise ValueError("Chỉ chấp nhận tệp TXT, CSV hoặc XLSX.")
+                                preview = shop.internal_inventory.preview_import(product, source, data)
+                            else:
+                                codes, = form.get("codes", [""])
+                                preview = shop.internal_inventory.preview_import(product, "TEXT", codes)
+                        except ValueError as error:
+                            self.respond(400, json.dumps({"error": str(error)}, ensure_ascii=False),
+                                         content_type="application/json; charset=utf-8")
+                            return
+                        self.respond(200, json.dumps(preview, ensure_ascii=False), content_type="application/json; charset=utf-8")
+                        return
                     if self.path.endswith("/enable"):
                         shop.internal_inventory.enable(product)
                         record_admin_change(shop, "enable_internal_inventory", product)
@@ -2975,25 +3047,38 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                         record_admin_change(shop, "expire_internal_inventory", product,
                                             f"{changed} mã: {reason.strip()[:160]}")
                         message = f"Đã thu hồi {changed} mã đang khả dụng."
+                    elif self.path.endswith("/quarantine"):
+                        raw_ids, = form["item_ids"]
+                        item_ids = [int(value) for value in raw_ids.split(",") if value]
+                        reason, = form["reason"]
+                        state, = form["state"]
+                        changed = shop.internal_inventory.quarantine_items(product, item_ids, reason, state=state)
+                        record_admin_change(shop, "quarantine_internal_inventory", product,
+                                            f"{changed} mã · {state}: {reason.strip()[:140]}")
+                        message = f"Đã chuyển {changed} mã sang trạng thái {state}."
                     else:
                         expires_at, = form.get("expires_at", [""])
+                        cost_raw, = form.get("cost_vnd", ["0"])
+                        if not cost_raw.isascii() or not cost_raw.isdigit() or len(cost_raw) > 13:
+                            raise ValueError("Giá vốn mỗi mã không hợp lệ.")
+                        cost_vnd = int(cost_raw)
                         if upload and upload[2]:
                             filename, _mime_type, data = upload
                             extension = filename.rsplit(".", 1)[-1].casefold() if "." in filename else ""
                             if extension == "csv":
-                                count = shop.internal_inventory.import_csv(product, data, expires_at=expires_at)
+                                count = shop.internal_inventory.import_csv(product, data, expires_at=expires_at, cost_vnd=cost_vnd)
                             elif extension == "xlsx":
-                                count = shop.internal_inventory.import_xlsx(product, data, expires_at=expires_at)
+                                count = shop.internal_inventory.import_xlsx(product, data, expires_at=expires_at, cost_vnd=cost_vnd)
                             elif extension == "txt":
                                 count = shop.internal_inventory.add(
-                                    product, data.decode("utf-8-sig"), source="TXT", expires_at=expires_at,
+                                    product, data.decode("utf-8-sig"), source="TXT", expires_at=expires_at, cost_vnd=cost_vnd,
                                 )
                             else:
                                 raise ValueError("Chỉ chấp nhận tệp TXT, CSV hoặc XLSX.")
                         else:
                             codes, = form["codes"]
                             count = shop.internal_inventory.add(
-                                product, codes, source="TEXT", expires_at=expires_at,
+                                product, codes, source="TEXT", expires_at=expires_at, cost_vnd=cost_vnd,
                             )
                         record_admin_change(shop, "import_internal_inventory", product, str(count))
                         message = f"Đã nhập {count} mã; nội dung mã không được ghi vào audit."

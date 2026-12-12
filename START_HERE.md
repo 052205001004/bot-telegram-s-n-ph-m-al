@@ -1,6 +1,10 @@
 
 
-Current project status is summarized in the [V11 Task 07 report](reports/V11_TASK07_HYBRID_PRODUCTS.md), the [V11 overnight progress register](reports/V11_OVERNIGHT_PROGRESS.md), and TASKS.md. Older V10 activation notes later in this file are historical checkpoints; use the current Task register for open gates.
+## V11 Task 08 — Local inventory — 2026-12-12
+
+The existing encrypted SQLite inventory module now supports per-batch cost/received date, expiry-first allocation, quarantine/defective states, CSV/XLSX/manual import preview, low-stock warnings, aggregate CSV export and mock delivery cost ledger entries. Local checks passed: inventory 15/15 and Admin Web 41/41. This completes the existing Python/local inventory module only; the separate Cloud Admin V2.4.2 Worker inventory route remains read-only, so shared cloud inventory is not verified. See [Task 08 report](reports/V11_TASK08_LOCAL_INVENTORY.md) and [V11 progress](reports/V11_OVERNIGHT_PROGRESS.md).
+
+Current project status is summarized in the [V11 Task 08 report](reports/V11_TASK08_LOCAL_INVENTORY.md), the [V11 overnight progress register](reports/V11_OVERNIGHT_PROGRESS.md), and TASKS.md. Older V10 activation notes later in this file are historical checkpoints; use the current Task register for open gates.
 
 ## V11 Task 07 — Hybrid product management (2026-12-12)
 

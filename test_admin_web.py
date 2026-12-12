@@ -1,4 +1,5 @@
 import base64
+import json
 import re
 import tempfile
 import unittest
@@ -321,13 +322,27 @@ class AdminTests(unittest.TestCase):
                 self.assertEqual(request("POST", "/internal-inventory/enable", {
                     "csrf": csrf, "product": str(product),
                 })[0], 200)
-                status, page = request("POST", "/internal-inventory/import", {
+                preview_status, preview_bytes = request("POST", "/internal-inventory/preview", {
                     "csrf": csrf, "product": str(product), "codes": "private-code-1\nprivate-code-2",
+                })
+                self.assertEqual(preview_status, 200)
+                preview = json.loads(preview_bytes)
+                self.assertEqual((preview["count"], preview["duplicate_count"], preview["ready"]), (2, 0, True))
+                self.assertNotIn("private-code-1", preview_bytes.decode())
+                status, page = request("POST", "/internal-inventory/import", {
+                    "csrf": csrf, "product": str(product), "cost_vnd": "2300",
+                    "codes": "private-code-1\nprivate-code-2",
                 })
                 self.assertEqual(status, 200)
                 self.assertIn("Đã nhập 2 mã", page)
                 self.assertNotIn("private-code-1", page)
                 self.assertNotIn("private-code-2", page)
+                status, report = request("GET", "/internal-inventory/export.csv")
+                self.assertEqual(status, 200)
+                self.assertIn("mock-inventory-report.csv", request.last_headers["content-disposition"])
+                self.assertIn("2300", report)
+                self.assertNotIn("private-code-1", report)
+                self.assertIn("Xem trước lô nhập", request("GET", "/internal-inventory")[1])
                 self.assertEqual(request("GET", "/internal-inventory", authenticated=False)[0], 401)
             order, _ = shop.checkout(41, product, 1)
             shop.pay_mock(41, order)
@@ -360,7 +375,14 @@ class AdminTests(unittest.TestCase):
                     f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"keys.xlsx\"\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n".encode(),
                     stream.getvalue(), f"\r\n--{boundary}--\r\n".encode(),
                 ]
-                status, page = request("POST", "/internal-inventory/import", raw_body=b"".join(parts),
+                form_body = b"".join(parts)
+                preview_status, preview_bytes = request("POST", "/internal-inventory/preview", raw_body=form_body,
+                                       content_type=f"multipart/form-data; boundary={boundary}")
+                self.assertEqual(preview_status, 200)
+                preview = json.loads(preview_bytes)
+                self.assertEqual((preview["count"], preview["ready"]), (1, True))
+                self.assertNotIn("xlsx-license-1", preview_bytes.decode())
+                status, page = request("POST", "/internal-inventory/import", raw_body=form_body,
                                        content_type=f"multipart/form-data; boundary={boundary}")
                 self.assertEqual(status, 200)
                 self.assertIn("Đã nhập 1 mã", page)

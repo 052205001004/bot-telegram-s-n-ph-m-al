@@ -24,7 +24,7 @@ class InternalInventoryTests(unittest.TestCase):
         self.inventory.enable(self.product)
 
     def test_import_encrypts_and_delivery_is_one_time_across_retries(self):
-        self.assertEqual(self.inventory.add(self.product, "alpha:secret\nbeta:secret"), 2)
+        self.assertEqual(self.inventory.add(self.product, "alpha:secret\nbeta:secret", cost_vnd=159000), 2)
         order, _ = self.shop.checkout(31, self.product, 2)
         self.shop.confirm_mock(31, order)
         first = self.shop.fulfill_mock(order)
@@ -45,6 +45,10 @@ class InternalInventoryTests(unittest.TestCase):
         self.assertNotIn("alpha:secret".encode(), bytes(delivery))
         self.assertEqual(saved_delivery, "INTERNAL_INVENTORY")
         self.assertEqual({row["state"] for row in items}, {"DELIVERED"})
+        cost_event = self.shop.financial_ledger.events_for_order(order)
+        self.assertEqual([(row["event_type"], row["amount"], row["source"]) for row in cost_event
+                          if row["event_type"] == "SUPPLIER_EXPENSE"],
+                         [("SUPPLIER_EXPENSE", -318000, "MOCK_INTERNAL_INVENTORY")])
         restarted_without_key = Shop(self.shop.path)
         self.assertIsNone(restarted_without_key.fulfill_mock(order))
 
@@ -152,7 +156,7 @@ class InternalInventoryTests(unittest.TestCase):
         self.assertEqual(inventory._open_item(item["id"], item["product"], item["ciphertext"]), value)
         self.assertIsNone(item["batch_id"])
         self.assertIsNone(item["expires_at"])
-        self.assertEqual(version, 2)
+        self.assertEqual(version, 3)
         self.assertEqual(violations, [])
 
     def test_insufficient_inventory_does_not_partially_allocate(self):
@@ -260,6 +264,46 @@ class InternalInventoryTests(unittest.TestCase):
         self.assertIsNone(wrong.fulfill_mock(order))
         self.assertTrue(self.shop.retry_mock_delivery(order, "Corrected key loaded"))
         self.assertEqual(self.shop.fulfill_mock(order), "Mã sản phẩm:\nreviewed-license")
+
+
+    def test_preview_masks_codes_batch_cost_quarantine_and_aggregate_export(self):
+        preview = self.inventory.preview_import(self.product, "CSV", b"Code\nprivate-mock-code\nother-mock-code\n")
+        self.assertEqual((preview["count"], preview["duplicate_count"], preview["ready"]), (2, 0, True))
+        self.assertNotIn("private-mock-code", str(preview))
+        short_preview = self.inventory.preview_import(self.product, "TEXT", "xy")
+        self.assertEqual(short_preview["sample"], ["••"])
+        self.assertEqual(self.inventory.import_csv(
+            self.product, b"Code\nprivate-mock-code\nother-mock-code\n", cost_vnd=4200,
+        ), 2)
+        duplicate = self.inventory.preview_import(self.product, "CSV", b"private-mock-code\n")
+        self.assertEqual((duplicate["duplicate_count"], duplicate["ready"]), (1, False))
+        item = self.inventory.admin_items()[0]
+        self.assertEqual(item["cost_vnd"], 4200)
+        self.assertEqual(self.inventory.quarantine_items(self.product, [item["id"]], "Mock recall"), 1)
+        summary = self.inventory.summary(self.product)
+        self.assertEqual((summary["available"], summary["quarantined"], summary["low_stock"]), (1, 1, True))
+        batch = self.inventory.batch_report()[0]
+        self.assertEqual((batch["cost_vnd"], batch["quarantined"], batch["available"]), (4200, 1, 1))
+        self.assertNotIn("ciphertext", batch.keys())
+
+    def test_reservation_prefers_nearest_expiry(self):
+        self.inventory.add(self.product, "expires-later", expires_at="2099-01-01T00:00:00+00:00")
+        self.inventory.add(self.product, "expires-sooner", expires_at="2098-01-01T00:00:00+00:00")
+        order, _ = self.shop.checkout(51, self.product, 1)
+        self.shop.confirm_mock(51, order)
+        self.assertEqual(self.shop.fulfill_mock(order), "Mã sản phẩm:\nexpires-sooner")
+
+    def test_expired_inventory_is_committed_before_payment_reservation_attempt(self):
+        self.inventory.add(self.product, "already-expired", expires_at="2020-01-01T00:00:00+00:00")
+        order, _ = self.shop.checkout(52, self.product, 1)
+        with self.assertRaisesRegex(ValueError, "Kho mã không đủ"):
+            self.shop.confirm_mock(52, order)
+        with closing(self.shop.connect()) as db:
+            item = db.execute("SELECT state FROM internal_inventory_items").fetchone()[0]
+            stock = db.execute("SELECT stock FROM products WHERE id=?", (self.product,)).fetchone()[0]
+            paid = db.execute("SELECT COUNT(*) FROM mock_payments WHERE order_id=?", (order,)).fetchone()[0]
+            reserved = db.execute("SELECT COUNT(*) FROM internal_inventory_items WHERE state='RESERVED'").fetchone()[0]
+        self.assertEqual((item, stock, paid, reserved), ("EXPIRED", 0, 0, 0))
 
 
 if __name__ == "__main__":

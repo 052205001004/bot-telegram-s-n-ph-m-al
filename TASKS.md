@@ -1,4 +1,14 @@
 
+## V11 Task 08 — complete local inventory — 2026-12-12
+
+- [x] Extend existing encrypted inventory schema to version 3 with per-batch cost and received time, preserving legacy encrypted rows.
+- [x] Add server-side preview for manual/CSV/XLSX import with duplicate validation and masked samples; XLSX formulas remain rejected. The owner must confirm import after preview.
+- [x] Add expiry-first allocation, non-sellable QUARANTINED/DEFECTIVE states, per-batch status/cost/date projections, low-stock alert at 3, and aggregate CSV export with no item payloads.
+- [x] Record mock local inventory cost in the existing append-only financial ledger as part of the one-time transactional delivery.
+- [x] `test_internal_inventory` 15/15; `test_admin_web` 41/41; `py_compile` and `git diff --check` pass. All data is temporary MOCK fixture data.
+- [ ] Cloud Admin V2.4.2/Worker/Supabase inventory remains read-only and separate; no shared-cloud write/import path or staging deployment is claimed. Reservations occur only after mock payment; expiry cleanup commits before a reservation/payment attempt, and paid reservations remain attached to their order.
+- Report: [reports/V11_TASK08_LOCAL_INVENTORY.md](reports/V11_TASK08_LOCAL_INVENTORY.md).
+
 ## V11 Task 04 — HitMeow reseller core — 2026-12-12
 
 - [x] Reconciled existing supplier adapter, mock provider, catalog snapshot, balance alerts, purchase/reconciliation safety and contract notes on `main`.

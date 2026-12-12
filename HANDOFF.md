@@ -1,4 +1,12 @@
 
+## V11 Task 08 checkpoint — 2026-12-12
+
+The existing Python/local `InternalInventory` module is extended with schema v3 batch cost/received date, expiry-first allocation, quarantine/defective states, masked preview before CSV/XLSX/manual import, low-stock warnings, aggregate CSV export and mock inventory cost ledger recording. Test evidence: `test_internal_inventory` 15/15 and `test_admin_web` 41/41. Only isolated SQLite MOCK fixtures were used; no real stock was imported.
+
+Limit: Admin V2.4.2 on the shared Worker/Supabase backend still exposes inventory as read-only. This task closes the existing local module scope, not shared cloud inventory. Local reservations occur after mock payment confirmation, so no pending-payment inventory hold exists to expire; expiry is committed before attempting reservation/payment. Paid stock stays bound to its order for delivery or owner review. Checkout/live supplier operations remain disabled.
+
+See [Task 08 report](reports/V11_TASK08_LOCAL_INVENTORY.md), [V11 progress](reports/V11_OVERNIGHT_PROGRESS.md), and [Task list](TASKS.md). Commit/push and exact-SHA CI status are in the progress report.
+
 # Latest V10.7 checkpoint — 2026-12-12
 
 Telegram menu checkpoint `76114e5773a0455f0b1f02925aebbe2f3bca0b8c` is included in pushed `main` SHA `0c06a32b04ab3befdcfab2a2b012fbe23fd4c911`, which matches `origin/main`: branded `/start` has inline buttons for products, categories, search, language, and support; the shared Worker routes private callbacks through Supabase RPC/outbox. Migration `20261212000400_telegram_inline_store_menu.sql` is applied to `LHBAppPremiumAI-Staging`; migration history records `20261211211202`. Postflight confirms 12 security-definer RPCs, RLS on new tables, no `anon`/`authenticated` execute grants, and checkout remains disabled in MOCK. Tests after migration: Worker **46/46**, syntax check passes, isolated PostgreSQL E2E **1/1**. No exact-SHA Actions run is visible yet. Wrangler and dashboard browser access are unavailable in this chat; public `/api/config` returns HTTP 200 with MOCK/checkout-off but does not establish deployment version or traffic. No post-migration live Telegram menu reply is verified. Cart, customer order history/account and warranty remain open. Keep checkout/payment MOCK and disabled.

@@ -299,6 +299,8 @@ class Shop:
 
     def confirm_mock_group(self, owner, group_id, amount=None):
         """Atomically validate and pay every child; no partial mock stock deduction."""
+        if self.internal_inventory is not None:
+            self.internal_inventory.expire_due()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             group = db.execute("SELECT * FROM order_groups WHERE id=? AND owner=?",
@@ -414,6 +416,8 @@ class Shop:
         return deliveries
 
     def confirm_mock(self, owner, order, amount=None):
+        if self.internal_inventory is not None:
+            self.internal_inventory.expire_due()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
