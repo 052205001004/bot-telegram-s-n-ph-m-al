@@ -200,7 +200,7 @@ function supplierProfilesView() {
       <button class="btn" type="submit">Lưu nhà cung cấp</button>
       <button class="btn secondary" type="button" id="supplier-profile-cancel" hidden>Hủy chỉnh sửa</button>
     </form><p id="supplier-profile-status" role="status"></p>
-    </details><h3>Hồ sơ đã lưu</h3><div id="supplier-profile-list" aria-live="polite"></div></section>`;
+    </details><h3>Hồ sơ đã lưu</h3><div id="supplier-profile-list" aria-live="polite"></div><div id="supplier-profile-preview" aria-live="polite"></div></section>`;
 }
 
 async function loadSupplierProfiles(list, onEdit, onArchive) {
@@ -215,7 +215,34 @@ async function loadSupplierProfiles(list, onEdit, onArchive) {
     list.querySelectorAll("[data-profile-archive]").forEach(button => {
       button.onclick = () => onArchive(profiles[Number(button.dataset.profileArchive)]);
     });
+    profiles.forEach((profile, index) => {
+      if (profile.archived_at || profile.adapter !== "CANBOSO_BUYER") return;
+      const row = list.querySelectorAll("li")[index];
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn secondary";
+      button.textContent = "Đọc ví và xem trước danh mục";
+      button.onclick = () => previewSupplierProfile(profile, button);
+      row.append(" ", button);
+    });
   } catch { list.textContent = "Chưa tải được hồ sơ nhà cung cấp."; }
+}
+
+async function previewSupplierProfile(profile, button) {
+  const result = $("#supplier-profile-preview");
+  button.disabled = true;
+  result.textContent = "Đang xác thực Buyer API…";
+  try {
+    const path = `/api/admin/supplier/profiles/${encodeURIComponent(profile.id)}`;
+    const { data: wallet } = await api(`${path}/balance`, { method: "POST" });
+    result.textContent = `Số dư Buyer API: ${wallet.balance} ${wallet.currency}. Đang đọc danh mục…`;
+    const { data: products } = await api(`${path}/products`, { method: "POST" });
+    if (!result.isConnected) return;
+    const rows = products.map(product => `<tr><td>${esc(product.product_id)}</td><td>${esc(product.title)}</td><td>${money(product.cost_vnd)}</td><td>${esc(product.stock ?? "Chưa rõ")}</td></tr>`).join("");
+    result.innerHTML = `<p>Số dư Buyer API: ${esc(wallet.balance)} ${esc(wallet.currency)}${wallet.currency === "VND" && wallet.balance < 200000 ? " · dưới 200.000 ₫" : ""}.</p><p>Đối chiếu số dư và tài khoản trong @Premikey_bot. Danh mục này chưa được nhập vào kho.</p><div class="table-wrap"><table><thead><tr><th>Mã</th><th>Sản phẩm</th><th>Giá nhập</th><th>Tồn</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  } catch (error) {
+    result.textContent = `Chưa hoàn tất đọc Buyer API: ${error.message}`;
+  } finally { button.disabled = false; }
 }
 
 function bindSupplierProfiles(form) {

@@ -615,6 +615,14 @@ async function inventoryUpload(request) {
   }
 }
 
+async function supplierProfileEncryptionKey(env) {
+  if (!/^[a-f0-9]{64}$/i.test(env.INVENTORY_ENCRYPTION_KEY || "")) throw new Error("supplier_encryption_unavailable");
+  const master = Uint8Array.from(env.INVENTORY_ENCRYPTION_KEY.match(/../g), value => parseInt(value, 16));
+  const key = await crypto.subtle.importKey("raw", master, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const derived = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("lhb-supplier-profiles-v1")));
+  return Array.from(derived, value => value.toString(16).padStart(2, "0")).join("");
+}
+
 async function handleAdminApi(request, env, url, ctx) {
   if (url.pathname === "/api/admin/session" && request.method === "POST") {
     if (!sameOriginRequest(request, url)) return json({ error: "unauthorized" }, 403);
@@ -676,10 +684,7 @@ async function handleAdminApi(request, env, url, ctx) {
         const id = editing ? profile.id : crypto.randomUUID();
         let ciphertext = null;
         if (apiKey) {
-          const master = Uint8Array.from(env.INVENTORY_ENCRYPTION_KEY.match(/../g), value => parseInt(value, 16));
-          const derivationKey = await crypto.subtle.importKey("raw", master, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-          const derived = new Uint8Array(await crypto.subtle.sign("HMAC", derivationKey, new TextEncoder().encode("lhb-supplier-profiles-v1")));
-          const encryptionKey = Array.from(derived, value => value.toString(16).padStart(2, "0")).join("");
+          const encryptionKey = await supplierProfileEncryptionKey(env);
           ({ ciphertext } = await sealInventoryPayload(encryptionKey, id, apiKey));
         }
         if (editing) {
@@ -696,6 +701,24 @@ async function handleAdminApi(request, env, url, ctx) {
         return json({ profile: { id: result.id, name: result.name, base_url: result.base_url } }, 201);
       } catch { return json({ error: "supplier_profile_save_failed" }, 503); }
     }
+  }
+  const profileRead = /^\/api\/admin\/supplier\/profiles\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(balance|products)$/i.exec(url.pathname);
+  if (request.method === "POST" && profileRead) {
+    if (env.PAYMENT_MODE !== "MOCK" || env.SUPPLIER_MODE !== "MOCK" || env.CHECKOUT_ENABLED !== "0") {
+      return json({ error: "supplier_profile_read_disabled" }, 409);
+    }
+    try {
+      const [, id, resource] = profileRead;
+      const stored = await rpc(env, "admin_get_canboso_profile_credential", { p_id: id });
+      if (!stored?.key_ciphertext) return json({ error: "canboso_profile_unavailable" }, 404);
+      const profileReadKey = await openInventoryPayload(await supplierProfileEncryptionKey(env), id, stored.key_ciphertext);
+      const result = await createSupplierAdapter({ env, profileReadKey }).get(resource);
+      if (!["ok", "cached"].includes(result.status)) {
+        return json({ error: result.error_code || result.status, upstream_status: result.upstream_status,
+          retry_after_seconds: result.retry_after_seconds }, result.status === "rate_limited" ? 429 : 502);
+      }
+      return json({ data: result.data, wallet_status: "IDENTITY_CONFIRMATION_REQUIRED" }, 200, { "cache-control": "no-store" });
+    } catch { return json({ error: "supplier_profile_read_failed" }, 503); }
   }
   if (request.method === "POST" && url.pathname === "/api/admin/supplier/connectivity") {
     if (env.SUPPLIER_MODE !== "MOCK" || env.CHECKOUT_ENABLED !== "0") {

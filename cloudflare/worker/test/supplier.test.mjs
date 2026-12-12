@@ -125,3 +125,22 @@ test("supplier HTTP rejection reports only status and does not retry authenticat
   assert.deepEqual(await adapter.get("balance"), { status: "unavailable", error_code: "SUPPLIER_HTTP_ERROR", upstream_status: 401 });
   assert.equal(calls, 1);
 });
+
+test("MOCK profile reads use the selected key and pin the outbound request", async () => {
+  __resetSupplierAdapterForTest();
+  let calls = 0;
+  const env = { SUPPLIER_MODE: "MOCK", CHECKOUT_ENABLED: "0", HITMEOW_BUYER_API_KEY: "legacy-fixture" };
+  const fetcher = async (url, options) => {
+    calls++;
+    assert.equal(url.href, "https://canboso.com/api/v2/telegram-buyer/balance");
+    assert.equal(options.method, "GET");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.headers["x-buyer-key"], "profile-fixture");
+    return Response.json({ success: true, lang: "vi", currency: "VND", balance: 170000, updatedAt: null });
+  };
+  const adapter = createSupplierAdapter({ env, profileReadKey: "profile-fixture", fetcher });
+  assert.equal((await adapter.get("balance")).data?.balance, 170000);
+  assert.equal((await adapter.get("purchase")).status, "unsupported_operation");
+  assert.equal((await createSupplierAdapter({ env: { ...env, CHECKOUT_ENABLED: "1" }, profileReadKey: "profile-fixture", fetcher }).get("balance")).status, "BLOCKED_WALLET_VERIFICATION");
+  assert.equal(calls, 1);
+});

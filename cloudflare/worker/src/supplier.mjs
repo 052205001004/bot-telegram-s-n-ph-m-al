@@ -171,12 +171,14 @@ async function cacheScopeForKey(key) {
   return [...digest].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function createSupplierAdapter({ env, fetcher = fetch, now = () => Date.now(), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+export function createSupplierAdapter({ env, profileReadKey, fetcher = fetch, now = () => Date.now(), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   async function get(resource, { force = false } = {}) {
     if (resource !== "products" && resource !== "balance") return { status: "unsupported_operation" };
-    if (!liveReadAllowed(env)) return { status: "BLOCKED_WALLET_VERIFICATION" };
+    const buyerKey = profileReadKey && env?.SUPPLIER_MODE === "MOCK" && env?.CHECKOUT_ENABLED === "0"
+      ? profileReadKey : liveReadAllowed(env) ? env.HITMEOW_BUYER_API_KEY : null;
+    if (!buyerKey) return { status: "BLOCKED_WALLET_VERIFICATION" };
 
-    const keyScope = await cacheScopeForKey(env.HITMEOW_BUYER_API_KEY);
+    const keyScope = await cacheScopeForKey(buyerKey);
     const cacheKey = `${keyScope}:${resource}`;
     const cooldown = (rateLimitedUntil.get(keyScope) || 0) - now();
     if (cooldown > 0) return { status: "rate_limited", retry_after_seconds: Math.ceil(cooldown / 1000) };
@@ -200,7 +202,7 @@ export function createSupplierAdapter({ env, fetcher = fetch, now = () => Date.n
           method: "GET",
           redirect: "error",
           signal: controller.signal,
-          headers: { accept: "application/json", "x-buyer-key": env.HITMEOW_BUYER_API_KEY },
+          headers: { accept: "application/json", "x-buyer-key": buyerKey },
         });
         if (response.status === 429) {
           const header = response.headers.get("retry-after");

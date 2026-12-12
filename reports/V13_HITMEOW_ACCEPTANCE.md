@@ -15,3 +15,7 @@
 The profile key is encrypted before Supabase receives it. No profile key is returned to the browser. Profiles are inactive during this stage. The legacy adapter still references the existing Cloudflare binding and cannot read it while SUPPLIER_MODE is MOCK. Selecting CanBoSo pins the profile to exactly the documented HTTPS origin. URL edits require a replacement key. A profile key does not take over from the legacy binding until the profile-aware adapter path is integrated and verified.
 
 [CanBoSo Buyer API](https://canboso.com/api/swagger/)
+
+## Profile credential preview
+
+Owner preview now reads the selected encrypted CanBoSo profile, with no fallback to the legacy Cloudflare key. Reads are explicit GETs to the pinned host under MOCK with checkout disabled. Numeric balance and catalog are shown privately. A matching numeric balance alone does not verify wallet identity. Draft import remains gated on a future profile-aware mapping and verified wallet evidence.
