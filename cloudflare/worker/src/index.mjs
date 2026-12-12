@@ -563,6 +563,54 @@ async function handleAdminApi(request, env, url, ctx) {
   }
   const actorId = await verifyAdminSession(request, env);
   if (!actorId) return json({ error: "unauthorized" }, 401);
+  const supplierRead = /^\/api\/admin\/supplier\/(balance|products)$/.exec(url.pathname);
+  if (request.method === "GET" && supplierRead) {
+    if (env.SUPPLIER_MODE !== "MOCK" || env.CHECKOUT_ENABLED !== "0" || !env.HITMEOW_BUYER_API_KEY) {
+      return json({ error: "supplier_read_unavailable" }, 503);
+    }
+    const resource = supplierRead[1];
+    const endpoint = new URL(`https://canboso.com/api/v2/telegram-buyer/${resource}`);
+    endpoint.searchParams.set("key", env.HITMEOW_BUYER_API_KEY);
+    try {
+      const response = await fetch(endpoint, {
+        redirect: "error",
+        signal: AbortSignal.timeout(8000),
+        headers: { accept: "application/json" },
+      });
+      if (!response.ok) return json({ error: "supplier_read_unavailable" }, 502);
+      const { bytes } = await readBody(response, resource === "products" ? 2 * 1024 * 1024 : 8192);
+      const data = bytes && JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      if (resource === "products") {
+        if (data?.success !== true || data.walletCurrency !== "VND" || !Array.isArray(data.products)) {
+          return json({ error: "supplier_read_unavailable" }, 502);
+        }
+        const seen = new Set();
+        const products = data.products.map(item => {
+          const id = item?.productId;
+          const name = item?.name;
+          const price = item?.price?.amount;
+          const stock = item?.availability?.available ?? null;
+          if (typeof id !== "string" || !id || id.length > 120 || seen.has(id)
+              || typeof name !== "string" || !name.trim() || name.length > 500
+              || item.price?.currency !== "VND" || !Number.isSafeInteger(price) || price < 0 || price > 10 ** 12
+              || (stock !== null && (!Number.isSafeInteger(stock) || stock < 0))) {
+            throw new Error("invalid_supplier_catalog");
+          }
+          seen.add(id);
+          return { id, name: name.trim(), price_vnd: price, stock };
+        });
+        return json({ products });
+      }
+      const wallet = data;
+      if (wallet?.success !== true || !["VND", "USD"].includes(wallet.currency)
+          || !Number.isFinite(wallet.balance) || wallet.balance < 0) {
+        return json({ error: "supplier_read_unavailable" }, 502);
+      }
+      return json({ currency: wallet.currency, balance: wallet.balance });
+    } catch {
+      return json({ error: "supplier_read_unavailable" }, 502);
+    }
+  }
   if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && !sameOriginRequest(request, url)) {
     return json({ error: "unauthorized" }, 403);
   }

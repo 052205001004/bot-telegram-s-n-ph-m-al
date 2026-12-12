@@ -141,9 +141,31 @@ function manualServicesView() {
   return `<section class="panel"><div class="panel-head"><div><h2>Owner xử lý dịch vụ riêng</h2><p>Không có thông tin khách được hiển thị trong hàng đợi. Thay đổi trạng thái được audit và thông báo cho khách Telegram. Duyệt yêu cầu hoàn tiền chỉ ghi quyết định owner; không tự chuyển tiền hoặc sửa ledger.</p></div><button class="btn secondary" id="manual-refresh">Làm mới</button></div><div class="table-wrap"><table><thead><tr><th>Mã đơn</th><th>Hàng đợi</th><th>Đơn hàng</th><th>Kênh</th><th>Tổng</th><th>Dịch vụ / capacity</th><th>Owner</th></tr></thead><tbody>${rows||"<tr><td colspan='7'>Không có yêu cầu dịch vụ thủ công.</td></tr>"}</tbody></table></div></section>`;
 }
 
-function placeholderView(view) {
-  const statusMap={supplier:"HitMeow API chưa được xác minh. Không có balance, sync hoặc purchase live; mọi thao tác mua nhà cung cấp đều khóa."};
-  return `<section class="panel muted-block"><div class="panel-head"><h2>${labels[view]}</h2><span class="pill gold">Chưa bật · fail closed</span></div><p>${statusMap[view]}</p></section>`;
+function supplierView() {
+  return '<section class="panel"><h2>HitMeow</h2><p>Đọc ví và danh mục nguồn hàng. Dữ liệu xem trước chỉ hiển thị trong Admin.</p><button class="btn" id="supplier-refresh">Đọc ví và danh mục</button><div id="supplier-result" aria-live="polite"></div></section>';
+}
+
+async function refreshSupplier(event) {
+  const button = event.currentTarget;
+  const result = $("#supplier-result");
+  button.disabled = true;
+  result.textContent = "Đang đọc dữ liệu HitMeow…";
+  try {
+    const [wallet, catalog] = await Promise.allSettled([
+      api("/api/admin/supplier/balance"), api("/api/admin/supplier/products"),
+    ]);
+    if (!result.isConnected) return;
+    const balance = wallet.status === "fulfilled"
+      ? new Intl.NumberFormat("vi-VN", { style: "currency", currency: wallet.value.currency }).format(wallet.value.balance)
+      : "Chưa đọc được";
+    const products = catalog.status === "fulfilled" ? catalog.value.products : null;
+    const rows = products?.map(item => `<tr><td>${esc(item.id)}</td><td>${esc(item.name)}</td><td>${money(item.price_vnd)}</td><td>${item.stock ?? "—"}</td></tr>`).join("");
+    result.innerHTML = `<p>Số dư API: ${esc(balance)}</p>${rows
+      ? `<div class="table-wrap"><table><thead><tr><th>Mã nguồn</th><th>Sản phẩm</th><th>Giá nguồn</th><th>Tồn kho</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : `<p>${products ? "Danh mục trống." : "Chưa đọc được danh mục."}</p>`}`;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function financeView() {
@@ -174,8 +196,8 @@ async function render() {
   try {
     await load(view);
     if (state.view !== view) return;
-    const views = { overview: overviewView, products: productsView, categories: categoriesView, orders: ordersView, manual: manualServicesView, audit: auditView, inventory: inventoryView, finance: financeView };
-    $("#view").innerHTML = views[view]?.() ?? placeholderView(view);
+    const views = { overview: overviewView, products: productsView, categories: categoriesView, orders: ordersView, manual: manualServicesView, audit: auditView, inventory: inventoryView, finance: financeView, supplier: supplierView };
+    $("#view").innerHTML = views[view]();
     status("");
     bind();
   }
@@ -186,6 +208,7 @@ async function render() {
   }
 }
 function bind() {
+  $("#supplier-refresh")?.addEventListener("click", refreshSupplier);
   $("#overview-orders")?.addEventListener("click", () => openView("orders"));
   $("#new-product")?.addEventListener("click",()=>productForm());
   document.querySelectorAll("[data-edit]").forEach(b=>b.addEventListener("click",()=>productForm(state.products.find(p=>p.id===b.dataset.edit))));
