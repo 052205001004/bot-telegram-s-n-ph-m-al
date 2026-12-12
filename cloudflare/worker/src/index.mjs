@@ -565,24 +565,35 @@ async function handleAdminApi(request, env, url, ctx) {
   if (!actorId) return json({ error: "unauthorized" }, 401);
   const supplierRead = /^\/api\/admin\/supplier\/(balance|products)$/.exec(url.pathname);
   if (request.method === "GET" && supplierRead) {
+    const resource = supplierRead[1];
     if (env.SUPPLIER_MODE !== "MOCK" || env.CHECKOUT_ENABLED !== "0" || !env.HITMEOW_BUYER_API_KEY) {
+      console.warn("supplier_read", { resource, stage: "configuration" });
       return json({ error: "supplier_read_unavailable" }, 503);
     }
-    const resource = supplierRead[1];
     const endpoint = new URL(`https://canboso.com/api/v2/telegram-buyer/${resource}`);
     endpoint.searchParams.set("key", env.HITMEOW_BUYER_API_KEY);
+    let stage = "fetch";
     try {
       const response = await fetch(endpoint, {
         redirect: "error",
         signal: AbortSignal.timeout(8000),
         headers: { accept: "application/json" },
       });
-      if (!response.ok) return json({ error: "supplier_read_unavailable" }, 502);
-      const { bytes } = await readBody(response, resource === "products" ? 2 * 1024 * 1024 : 8192);
+      if (!response.ok) {
+        console.warn("supplier_read", { resource, stage: "upstream_status", status: response.status });
+        return json({ error: "supplier_read_unavailable" }, 502);
+      }
+      stage = "response_body";
+      const { bytes, oversized } = await readBody(response, resource === "products" ? 2 * 1024 * 1024 : 8192);
+      if (!bytes) {
+        console.warn("supplier_read", { resource, stage, oversized });
+        return json({ error: "supplier_read_unavailable" }, 502);
+      }
       const data = bytes && JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      stage = "response_schema";
       if (resource === "products") {
         if (data?.success !== true || data.walletCurrency !== "VND" || !Array.isArray(data.products)) {
-          return json({ error: "supplier_read_unavailable" }, 502);
+          throw new Error("invalid_supplier_catalog");
         }
         const seen = new Set();
         const products = data.products.map(item => {
@@ -604,10 +615,11 @@ async function handleAdminApi(request, env, url, ctx) {
       const wallet = data;
       if (wallet?.success !== true || !["VND", "USD"].includes(wallet.currency)
           || !Number.isFinite(wallet.balance) || wallet.balance < 0) {
-        return json({ error: "supplier_read_unavailable" }, 502);
+        throw new Error("invalid_supplier_wallet");
       }
       return json({ currency: wallet.currency, balance: wallet.balance });
     } catch {
+      console.warn("supplier_read", { resource, stage });
       return json({ error: "supplier_read_unavailable" }, 502);
     }
   }
