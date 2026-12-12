@@ -69,11 +69,12 @@ Baseline `bbb1cabf50cbf3e29005e52a1b71fad778852b3f` matched `origin/main` on 12 
 ### Verification
 
 - Python regression in the repository virtual environment: 456 tests passed.
-- Worker unit suite: 64 tests passed. Worker, supplier, inventory, Admin JavaScript syntax checks and git diff check passed.
+- Worker unit suite: 65 tests passed. Worker, supplier, inventory, Admin JavaScript syntax checks and git diff check passed.
+- Commit `3ba61c7` adds owner-only inventory movement history and fulfillment status, plus bounded Telegram rate-limit retry using the provider's delay. Uncertain sends go to owner review, and exhausted attempts go to dead letter. The final isolated PostgreSQL replay passed for both outcomes.
 - Isolated PostgreSQL 16 Worker end-to-end: 1 passed (226 seconds). Fixtures covered supplier mock checkout/ledger/delivery, local inventory preview/import/deduplication/encryption/FEFO/cancellation/expiry/quarantine, concurrent reservation of the last unit, manual-service capacity/state/ledger/notifications, and one-shot delivery. All provider/payment/Telegram transport fixtures were local; there were no external requests.
 - Wrangler dry-run bundled the existing staging Worker configuration (226.89 KiB, 8 storefront assets). It retained PAYMENT_MODE=MOCK, SUPPLIER_MODE=MOCK, CHECKOUT_ENABLED=0, Stars flags 0, and traces disabled. The current deployed version before Phase 03 is 33ed0e61-9dc5-475c-8461-2dfa092d05d2 at 100% traffic; public /api/config reports MOCK, checkout false, payments false.
-- Supabase currently records 15 migrations, latest 20261212125811 payment_lock_and_reconciliation_safety. Source filenames/history differ from the staging ledger, so no earlier source migrations were replayed. The Phase 03 migration is additive and was tested from the full source migration sequence in disposable PostgreSQL. Staging still reports mode=MOCK, checkout_enabled=false; required pre-existing function signatures and service-role-only grants were inspected. Remote apply remains pending.
-- Cloudflare Wrangler is authenticated and lists only secret names. Existing HitMeow and SePay encrypted secrets remain untouched. INVENTORY_ENCRYPTION_KEY is not present yet; encrypted inventory routes fail closed until that dedicated secret is provisioned.
+- Supabase currently records 15 migrations, latest 20261212125811 payment_lock_and_reconciliation_safety. Source filenames/history differ from the staging ledger, so no earlier source migrations were replayed. The Phase 03 migration is additive and was tested from the full source migration sequence in disposable PostgreSQL. Staging still reports mode=MOCK, checkout_enabled=false; required pre-existing function signatures and service-role-only grants were inspected. Applied only the Phase 03 migration. Supabase ledger version: 20261212153834. Verified MOCK settings, inventory table, and service-only access to the fulfillment listing.
+- Cloudflare Wrangler is authenticated and lists only secret names. Existing HitMeow and SePay encrypted secrets remain untouched. Provisioned the dedicated INVENTORY_ENCRYPTION_KEY staging secret. Its Windows DPAPI recovery copy is outside the repository.
 
 ### Acceptance gates at this checkpoint
 
@@ -81,5 +82,5 @@ Baseline `bbb1cabf50cbf3e29005e52a1b71fad778852b3f` matched `origin/main` on 12 
 - V12_2_HITMEOW_WALLET_LINKAGE: BLOCKED; no account identifier in the documented balance response and no independent owner-wallet proof.
 - V12_2_SUPPLIER_READ_ONLY_LIVE: NOT RUN; blocked until wallet linkage is verified. No supplier key was sent.
 - V12_2_HYBRID_MOCK_E2E: PASS in disposable PostgreSQL only; not staging/live acceptance.
-- V12_2_INVENTORY_CLOUD_ENCRYPTION: SOURCE VERIFIED; staging secret provisioning and encrypted-cloud import are pending.
-- V12_2_STAGING_MIGRATION_DEPLOY: PENDING. Staging remains PAYMENT_MODE=MOCK, SUPPLIER_MODE=MOCK, CHECKOUT_ENABLED=0; no sale, real payment, supplier purchase, refund, or cost was created.
+- V12_2_INVENTORY_CLOUD_ENCRYPTION: LOCAL E2E PASS; staging secret provisioned; authenticated cloud import pending.
+- V12_2_STAGING_MIGRATION_DEPLOY: PASS. CI run 48992477626 passed. Worker version 2a1a39ae-8802-4063-b721-59b5ebc25777 received 100% traffic. Smoke checks returned HTTP 200 for Admin and HTTP 401 for unauthenticated inventory and fulfillment requests. Staging remains PAYMENT_MODE=MOCK, SUPPLIER_MODE=MOCK, CHECKOUT_ENABLED=0; no sale, real payment, supplier purchase, refund, or cost was created.
