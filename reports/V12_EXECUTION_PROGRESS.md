@@ -84,3 +84,7 @@ Baseline `bbb1cabf50cbf3e29005e52a1b71fad778852b3f` matched `origin/main` on 12 
 - V12_2_HYBRID_MOCK_E2E: PASS in disposable PostgreSQL only; not staging/live acceptance.
 - V12_2_INVENTORY_CLOUD_ENCRYPTION: LOCAL E2E PASS; staging secret provisioned; authenticated cloud import pending.
 - V12_2_STAGING_MIGRATION_DEPLOY: PASS. CI run 48992477626 passed. Worker version 2a1a39ae-8802-4063-b721-59b5ebc25777 received 100% traffic. Smoke checks returned HTTP 200 for Admin and HTTP 401 for unauthenticated inventory and fulfillment requests. Staging remains PAYMENT_MODE=MOCK, SUPPLIER_MODE=MOCK, CHECKOUT_ENABLED=0; no sale, real payment, supplier purchase, refund, or cost was created.
+
+## V12.4 checkpoint
+
+V12.4 acceptance is open. See [the 15 acceptance gates](/reports/V12_FINAL_ACCEPTANCE.md), [integration checkpoint](/reports/V12_FINAL_SUMMARY.md), and [owner actions](/reports/V12_OWNER_ACTION_CHECKLIST.md).

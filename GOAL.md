@@ -127,3 +127,7 @@ Các chức năng cần credential hoặc kiểm thử live được phép đán
 - [ ] SePay MCP is read-only; this does not verify Test Mode API authentication or complete the 7/8 API setup checklist. No sandbox key was read or used.
 
 Feature checkpoint: `56ae9d41a6b4ea42c2138c93139acf014c611545` is pushed to `main`; `origin/main` matches. GitHub Actions run [48882657360](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48882657360) passed for this SHA. See [V10.9 checkpoint report](reports/V10_9_CHECKPOINT.md) for local test results and the remaining staging/live gates.
+
+## V12.4 checkpoint
+
+V12.4 acceptance is open. See [the 15 acceptance gates](/reports/V12_FINAL_ACCEPTANCE.md), [integration checkpoint](/reports/V12_FINAL_SUMMARY.md), and [owner actions](/reports/V12_OWNER_ACTION_CHECKLIST.md).

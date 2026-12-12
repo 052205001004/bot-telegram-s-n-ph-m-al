@@ -547,3 +547,7 @@ Source commit `959438bb05e343b6ce57d620775fc4313a4995d0` is pushed and remote-ma
 - [ ] Deploy to protected staging after Cloudflare authorization is restored; verify active traffic and authenticated owner UI at 430×932. No live login or deploy was possible in this checkpoint.
 
 Details and evidence limits: [Task 11 report](reports/V11_TASK11_ADMIN_INTEGRATION.md). Task 11 remains PARTIAL; Task 12 criteria have not yet been supplied. No Task 12 acceptance has been inferred.
+
+## V12.4 checkpoint
+
+V12.4 acceptance is open. See [the 15 acceptance gates](/reports/V12_FINAL_ACCEPTANCE.md), [integration checkpoint](/reports/V12_FINAL_SUMMARY.md), and [owner actions](/reports/V12_OWNER_ACTION_CHECKLIST.md).

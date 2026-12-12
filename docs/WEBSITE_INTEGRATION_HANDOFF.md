@@ -30,3 +30,9 @@ Earlier V10.7 Admin migrations through product audit have staging evidence; the 
 ## V10.9 backend source update
 
 The local source now also defines a Telegram-only MOCK cart RPC and owner-session-gated `GET /api/admin/ledger` (100 newest entries, no metadata or idempotency key). These routes are not yet deployed; migrations `20261212000500` and `20261212000600` remain unapplied to staging. The website must continue using the published `/api/products`, order, and payment contracts above, and must not treat the Admin cookie or Telegram cart as a customer session/cart API. Checkout remains disabled.
+
+## V12.4 shared API handoff
+
+Reuse the current Cloudflare Worker and Supabase project. Read public catalog/config from the existing Worker. Keep the owner routes and provider webhooks server-side. Preserve the accepted order, verified payment, fulfillment and append-only ledger transitions.
+
+The V12.2 hybrid supplier and fulfillment schema is recorded on staging as 20261212153834 and in source as 20261212133820_v12_hybrid_supplier_fulfillment_engine.sql. Reconcile both names when evaluating dependencies. Do not replay historical migration files based solely on filename mismatch. Website V5.0 acceptance will need its own origin, authentication, payments, contract tests and owner approval. See [V12.4 acceptance](../reports/V12_FINAL_ACCEPTANCE.md).

@@ -390,3 +390,7 @@ Source commit `959438bb05e343b6ce57d620775fc4313a4995d0` is pushed to `main`, re
 ## V11 Task 11 — Approved Admin Command Center
 
 At start, `main` and `origin/main` matched `d5d96ae57f542c7cbf55d1d69485df687c50a691`. The isolated Admin files and Worker APIs already existed, so no duplicate backend or site was imported. The handoff ZIP's Admin entry loads shared customer/demo scripts and mock seed/hybrid adapters; exact Admin-only visual integration is still open. This checkpoint adds a 430px left drawer with keyboard handling and fixes logout failure reporting. Worker 51/51, PostgreSQL 16 integration 1/1, syntax checks and local Playwright fixture navigation pass. No migration/deploy/live login occurred; Wrangler auth remains expired. See [Task 11 report](reports/V11_TASK11_ADMIN_INTEGRATION.md). Task 11 is partial, and Task 12 criteria have not yet been supplied.
+
+## V12.4 checkpoint
+
+V12.4 acceptance is open. See [the 15 acceptance gates](/reports/V12_FINAL_ACCEPTANCE.md), [integration checkpoint](/reports/V12_FINAL_SUMMARY.md), and [owner actions](/reports/V12_OWNER_ACTION_CHECKLIST.md).
