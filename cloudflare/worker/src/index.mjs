@@ -1,8 +1,11 @@
 import { generateQR } from "vietqr";
+import { createSupplierAdapter, supplierContract } from "./supplier.mjs";
+import { openInventoryPayload, parseInventoryUpload, sealInventoryPayload } from "./inventory.mjs";
 
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_API_BYTES = 16 * 1024;
 const MAX_TELEGRAM_BYTES = 32 * 1024;
+const MAX_INVENTORY_FORM_BYTES = 2 * 1024 * 1024 + 64 * 1024;
 const ALLOWED_MODES = new Set(["MOCK", "SANDBOX"]);
 const TELEGRAM_SETUP_RECHECK_MS = 6 * 60 * 60 * 1000;
 let telegramSetupCheckedAt = 0;
@@ -566,6 +569,52 @@ function sameOriginRequest(request, url) {
   return origin === url.origin && (!site || site === "same-origin");
 }
 
+async function inventoryUpload(request) {
+  const type = request.headers.get("content-type") || "";
+  if (/^application\/json(?:;|$)/i.test(type)) {
+    const value = await readJson(request, MAX_INVENTORY_FORM_BYTES);
+    if (!value || typeof value !== "object" || Array.isArray(value)
+        || Object.keys(value).sort().join(",") !== "cost_vnd,expires_at,payloads,product_id"
+        || typeof value.product_id !== "string" || typeof value.payloads !== "string") return { error: "invalid_request" };
+    const productId = value.product_id;
+    const costVnd = parseInteger(value.cost_vnd, { min: 0, max: 10 ** 12 });
+    const expiryText = typeof value.expires_at === "string" ? value.expires_at.trim() : "";
+    const expiresAt = expiryText ? new Date(expiryText) : null;
+    if (!/^[0-9a-f-]{36}$/i.test(productId) || costVnd === null
+        || (expiresAt && (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()))
+        || value.payloads.length > 1_100_000) return { error: "invalid_request" };
+    const payloads = value.payloads.split(/\r\n|\n|\r/).map(payload => payload.trim()).filter(Boolean);
+    if (!payloads.length) return { error: "inventory_empty" };
+    if (payloads.length > 250) return { error: "too_many_inventory_items" };
+    if (payloads.some(payload => payload.length > 4_096 || new TextEncoder().encode(payload).length > 4_000
+        || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(payload))) return { error: "inventory_item_invalid" };
+    return { productId, costVnd, expiresAt: expiresAt?.toISOString() || null, payloads };
+  }
+  if (!/^multipart\/form-data;\s*boundary=/i.test(type)) return { error: "invalid_request" };
+  const { bytes, oversized } = await readBody(request, MAX_INVENTORY_FORM_BYTES);
+  if (oversized) return { error: "upload_too_large" };
+  if (!bytes) return { error: "invalid_request" };
+  try {
+    const form = await new Request(request.url, { method: "POST", headers: { "content-type": type }, body: bytes }).formData();
+    const productId = String(form.get("product_id") || "");
+    const costVnd = parseInteger(form.get("cost_vnd"), { min: 0, max: 10 ** 12 });
+    const expiryText = String(form.get("expires_at") || "").trim();
+    const expiresAt = expiryText ? new Date(expiryText) : null;
+    const file = form.get("file");
+    if (!/^[0-9a-f-]{36}$/i.test(productId) || costVnd === null
+        || (expiresAt && (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()))
+        || !file || typeof file.arrayBuffer !== "function" || typeof file.name !== "string" || file.size < 1
+        || file.size > 2 * 1024 * 1024) return { error: "invalid_request" };
+    const payloads = parseInventoryUpload(new Uint8Array(await file.arrayBuffer()), file.name);
+    if (payloads.length > 250) return { error: "too_many_inventory_items" };
+    return { productId, costVnd, expiresAt: expiresAt?.toISOString() || null, payloads };
+  } catch (error) {
+    const code = typeof error?.message === "string" && /^INVENTORY_[A-Z0-9_]{1,40}$/.test(error.message)
+      ? error.message.toLowerCase() : "inventory_file_invalid";
+    return { error: code };
+  }
+}
+
 async function handleAdminApi(request, env, url, ctx) {
   if (url.pathname === "/api/admin/session" && request.method === "POST") {
     if (!sameOriginRequest(request, url)) return json({ error: "unauthorized" }, 403);
@@ -588,69 +637,61 @@ async function handleAdminApi(request, env, url, ctx) {
   }
   const actorId = await verifyAdminSession(request, env);
   if (!actorId) return json({ error: "unauthorized" }, 401);
+  if (request.method === "GET" && url.pathname === "/api/admin/supplier/status") {
+    const supplier = createSupplierAdapter({ env });
+    return json({ contract: supplierContract, ...supplier.status() });
+  }
+  if (request.method === "GET" && url.pathname === "/api/admin/supplier/sync-history") {
+    try { return json({ runs: await rpc(env, "admin_list_supplier_sync_runs", {}) }); }
+    catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  if (request.method === "POST" && url.pathname === "/api/admin/supplier/sync") {
+    const supplier = createSupplierAdapter({ env });
+    const state = supplier.status().state;
+    const blocked = state !== "READ_ONLY_VERIFIED" || env.SUPPLIER_MODE !== "LIVE_READ_ONLY";
+    if (!blocked) {
+      const catalog = await supplier.get("products");
+      if (catalog.status !== "ok" && catalog.status !== "cached") {
+        const run = await rpc(env, "admin_record_supplier_sync", {
+          p_actor_telegram_id: actorId, p_mode: "LIVE_READ_ONLY", p_status: "FAILED",
+          p_received: 0, p_created: 0, p_updated: 0, p_retired: 0,
+          p_error_code: /^[A-Z0-9_]{1,40}$/.test(catalog.error_code || "") ? catalog.error_code : "SUPPLIER_READ_FAILED",
+        }).catch(() => null);
+        const failed = Array.isArray(run) ? run[0] : run;
+        if (failed?.status !== "recorded") return json({ error: "admin_data_unavailable" }, 503);
+        return json({ error: catalog.status === "rate_limited" ? "supplier_rate_limited" : "supplier_read_unavailable",
+          run_id: failed.id, upstream_called: true, purchase_enabled: false }, 502);
+      }
+      try {
+        const result = await rpc(env, "admin_sync_supplier_catalog", {
+          p_request_key: crypto.randomUUID(), p_actor_telegram_id: actorId, p_products: catalog.data,
+        });
+        const item = Array.isArray(result) ? result[0] : result;
+        if (item?.status === "source_mapping_conflict") return json({ error: item.status }, 409);
+        if (!["synchronized", "replayed"].includes(item?.status)) return json({ error: "supplier_sync_unavailable" }, 503);
+        return json({ ...item, supplier_mode: "LIVE_READ_ONLY", upstream_called: true, purchase_enabled: false });
+      } catch { return json({ error: "supplier_sync_unavailable" }, 503); }
+    }
+    const run = await rpc(env, "admin_record_supplier_sync", {
+      p_actor_telegram_id: actorId, p_mode: env.SUPPLIER_MODE === "LIVE_READ_ONLY" ? "LIVE_READ_ONLY" : "MOCK",
+      p_status: "BLOCKED_WALLET_VERIFICATION", p_received: 0, p_created: 0, p_updated: 0, p_retired: 0,
+      p_error_code: "WALLET_VERIFICATION_REQUIRED",
+    }).catch(() => null);
+    const item = Array.isArray(run) ? run[0] : run;
+    if (item?.status !== "recorded") return json({ error: "admin_data_unavailable" }, 503);
+    return json({ status: blocked ? "BLOCKED_WALLET_VERIFICATION" : "MOCK_PREVIEW",
+      run_id: item.id, supplier_mode: "MOCK", upstream_called: false, purchase_enabled: false });
+  }
   const supplierRead = /^\/api\/admin\/supplier\/(balance|products)$/.exec(url.pathname);
   if (request.method === "GET" && supplierRead) {
-    const resource = supplierRead[1];
-    if (env.SUPPLIER_MODE !== "MOCK" || env.CHECKOUT_ENABLED !== "0" || !env.HITMEOW_BUYER_API_KEY) {
-      console.warn("supplier_read", { resource, stage: "configuration" });
-      return json({ error: "supplier_read_unavailable" }, 503);
+    const supplier = createSupplierAdapter({ env });
+    const result = await supplier.get(supplierRead[1]);
+    if (result.status !== "ok" && result.status !== "cached") {
+      return json({ error: result.status === "BLOCKED_WALLET_VERIFICATION" ? result.status : "supplier_read_unavailable" },
+        result.status === "BLOCKED_WALLET_VERIFICATION" ? 409 : 502);
     }
-    const endpoint = new URL(`https://canboso.com/api/v2/telegram-buyer/${resource}`);
-    endpoint.searchParams.set("key", env.HITMEOW_BUYER_API_KEY);
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
-    let stage = "fetch";
-    try {
-      const response = await fetch(endpoint.toString(), {
-        redirect: "error",
-        signal: controller.signal,
-        headers: { accept: "application/json" },
-      });
-      if (!response.ok) {
-        console.warn("supplier_read", { resource, stage: "upstream_status", status: response.status });
-        return json({ error: "supplier_read_unavailable" }, 502);
-      }
-      stage = "response_body";
-      const { bytes, oversized } = await readBody(response, resource === "products" ? 2 * 1024 * 1024 : 8192);
-      if (!bytes) {
-        console.warn("supplier_read", { resource, stage, oversized });
-        return json({ error: "supplier_read_unavailable" }, 502);
-      }
-      const data = bytes && JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-      stage = "response_schema";
-      if (resource === "products") {
-        if (data?.success !== true || data.walletCurrency !== "VND" || !Array.isArray(data.products)) {
-          throw new Error("invalid_supplier_catalog");
-        }
-        const seen = new Set();
-        const products = data.products.map(item => {
-          const id = item?.productId;
-          const name = item?.name;
-          const price = item?.price?.amount;
-          const stock = item?.availability?.available ?? null;
-          if (typeof id !== "string" || !id || id.length > 120 || seen.has(id)
-              || typeof name !== "string" || !name.trim() || name.length > 500
-              || item.price?.currency !== "VND" || !Number.isSafeInteger(price) || price < 0 || price > 10 ** 12
-              || (stock !== null && (!Number.isSafeInteger(stock) || stock < 0))) {
-            throw new Error("invalid_supplier_catalog");
-          }
-          seen.add(id);
-          return { id, name: name.trim(), price_vnd: price, stock };
-        });
-        return json({ products });
-      }
-      const wallet = data;
-      if (wallet?.success !== true || !["VND", "USD"].includes(wallet.currency)
-          || !Number.isFinite(wallet.balance) || wallet.balance < 0) {
-        throw new Error("invalid_supplier_wallet");
-      }
-      return json({ currency: wallet.currency, balance: wallet.balance });
-    } catch {
-      console.warn("supplier_read", { resource, stage, timed_out: controller.signal.aborted });
-      return json({ error: "supplier_read_unavailable" }, 502);
-    } finally {
-      clearTimeout(timeout);
-    }
+    return json(supplierRead[1] === "products" ? { products: result.data }
+      : { ...result.data, low_balance_warning: result.data.currency === "VND" && result.data.balance < 200_000 });
   }
   if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && !sameOriginRequest(request, url)) {
     return json({ error: "unauthorized" }, 403);
@@ -768,11 +809,60 @@ async function handleAdminApi(request, env, url, ctx) {
   }
   if (request.method === "GET" && url.pathname === "/api/admin/inventory") {
     try {
-      const products = await rpc(env, "admin_list_hybrid_products", {});
+      const [products, batches, units] = await Promise.all([
+        rpc(env, "admin_list_hybrid_products", {}), rpc(env, "admin_list_inventory_batches", {}),
+        rpc(env, "admin_list_inventory_units", {}),
+      ]);
       return json({ products: (Array.isArray(products) ? products : []).filter((product) => product.source_type === "LOCAL_INVENTORY")
         .map(({ id, sku, title, stock_on_hand, stock_reserved, updated_at }) => ({
           id, sku, title, stock_on_hand, stock_reserved, available_stock: Math.max(0, Number(stock_on_hand || 0) - Number(stock_reserved || 0)), updated_at,
-        })) });
+        })), batches: Array.isArray(batches) ? batches : [], units: Array.isArray(units) ? units : [] });
+    } catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  if (request.method === "POST" && ["/api/admin/inventory/preview", "/api/admin/inventory/import",
+    "/api/admin/inventory/manual-preview", "/api/admin/inventory/manual-import"].includes(url.pathname)) {
+    const data = await inventoryUpload(request);
+    if (data.error) return json({ error: data.error }, data.error === "upload_too_large" ? 413 : 400);
+    if (!env.INVENTORY_ENCRYPTION_KEY) return json({ error: "inventory_encryption_unavailable" }, 503);
+    try {
+      const sealed = await Promise.all(data.payloads.map(payload => sealInventoryPayload(env.INVENTORY_ENCRYPTION_KEY, data.productId, payload)));
+      if (url.pathname.includes("preview")) {
+        const preview = await rpc(env, "admin_preview_local_inventory_import", {
+          p_product_id: data.productId, p_fingerprints: sealed.map(item => item.fingerprint),
+        });
+        const item = Array.isArray(preview) ? preview[0] : preview;
+        if (item?.status === "invalid_request") return json({ error: "invalid_request" }, 400);
+        if (item?.status !== "previewed") return json({ error: "admin_data_unavailable" }, 503);
+        return json({ ...item, unit_cost_vnd: data.costVnd, expires_at: data.expiresAt, source_file: "validated" });
+      }
+      const requestKey = request.headers.get("idempotency-key") || "";
+      if (!/^[0-9a-f-]{36}$/i.test(requestKey)) return json({ error: "invalid_request" }, 400);
+      const result = await rpc(env, "admin_import_inventory_batch", {
+        p_request_key: requestKey, p_actor_telegram_id: actorId, p_product_id: data.productId,
+        p_unit_cost_vnd: data.costVnd, p_expires_at: data.expiresAt,
+        p_items: sealed.map(item => ({ fingerprint: item.fingerprint, ciphertext: item.ciphertext })),
+      });
+      const item = Array.isArray(result) ? result[0] : result;
+      if (["invalid_request", "product_not_found", "inventory_mode_conflict", "idempotency_conflict"].includes(item?.status)) {
+        return json({ error: item.status }, item.status === "invalid_request" ? 400 : 409);
+      }
+      if (!["imported", "replayed"].includes(item?.status)) return json({ error: "admin_data_unavailable" }, 503);
+      return json(item, item.status === "imported" ? 201 : 200);
+    } catch { return json({ error: "inventory_import_unavailable" }, 503); }
+  }
+  const inventoryUnitState = /^\/api\/admin\/inventory\/units\/([0-9a-f-]{36})\/(quarantine|restore)$/i.exec(url.pathname);
+  if (request.method === "POST" && inventoryUnitState) {
+    const requestKey = request.headers.get("idempotency-key") || "";
+    if (!/^[0-9a-f-]{36}$/i.test(requestKey)) return json({ error: "invalid_request" }, 400);
+    try {
+      const result = await rpc(env, "admin_quarantine_inventory_unit", {
+        p_request_key: requestKey, p_actor_telegram_id: actorId, p_unit_id: inventoryUnitState[1],
+        p_quarantine: inventoryUnitState[2] === "quarantine",
+      });
+      const item = Array.isArray(result) ? result[0] : result;
+      if (["invalid_request", "not_found", "invalid_transition", "idempotency_conflict"].includes(item?.status)) return json({ error: item.status }, 409);
+      if (!["updated", "replayed"].includes(item?.status)) return json({ error: "admin_data_unavailable" }, 503);
+      return json(item);
     } catch { return json({ error: "admin_data_unavailable" }, 503); }
   }
   if (request.method === "GET" && url.pathname === "/api/admin/categories") {
@@ -1574,6 +1664,48 @@ async function sendCustomerServiceNotificationOne(env) {
   try { await rpc(env, "finish_web_store_customer_service_notification", { p_id: item.id, p_sent: sent }); } catch { /* stale sending remains review-only */ }
 }
 
+async function sendCustomerDeliveryOne(env) {
+  if (env.PAYMENT_MODE !== "MOCK" || env.SUPPLIER_MODE !== "MOCK" || env.CHECKOUT_ENABLED !== "0"
+      || !env.INVENTORY_ENCRYPTION_KEY || !env.TELEGRAM_BOT_TOKEN
+      || !env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+  let item;
+  try {
+    item = await rpc(env, "claim_web_store_customer_delivery", {});
+    if (Array.isArray(item)) item = item[0];
+  } catch { return; }
+  if (!item || typeof item.order_id !== "string" || !Number.isSafeInteger(item.chat_id) || item.chat_id < 1
+      || !["LOCAL_INVENTORY", "MOCK_SUPPLIER"].includes(item.delivery_kind)
+      || !Array.isArray(item.payload_ciphertexts) || item.payload_ciphertexts.length > 250) return;
+
+  let message;
+  try {
+    if (item.delivery_kind === "MOCK_SUPPLIER") {
+      if (item.payload_ciphertexts.length !== 0) throw new Error("invalid_mock_delivery");
+      message = `Đơn ${item.order_id.slice(0, 8)}: đây là kết quả giao hàng MOCK phục vụ kiểm thử. Không có sản phẩm nhà cung cấp nào được mua.`;
+    } else {
+      if (item.payload_ciphertexts.length === 0) throw new Error("empty_local_delivery");
+      const payloads = [];
+      for (const entry of item.payload_ciphertexts) {
+        if (!entry || typeof entry.product_id !== "string" || typeof entry.ciphertext !== "string") throw new Error("invalid_local_delivery");
+        payloads.push(await openInventoryPayload(env.INVENTORY_ENCRYPTION_KEY, entry.product_id, entry.ciphertext));
+      }
+      message = `Đơn ${item.order_id.slice(0, 8)} · dữ liệu giao từ kho nội bộ (MOCK)\n\n${payloads.join("\n")}`;
+    }
+    if (message.length > 3800) throw new Error("delivery_message_too_large");
+  } catch {
+    try { await rpc(env, "finish_web_store_customer_delivery", { p_order_id: item.order_id, p_sent: false }); } catch { /* stale claim is moved to review */ }
+    console.warn("telegram", { event: "customer_delivery", outcome: "review", kind: item.delivery_kind });
+    return;
+  }
+
+  let sent = false;
+  try { sent = (await telegramApi(env, "sendMessage", { chat_id: item.chat_id, text: message }, { timeoutMs: 8000 })) !== null; }
+  catch { /* Uncertain acceptance is never automatically resent. */ }
+  console.info("telegram", { event: "customer_delivery", outcome: sent ? "sent" : "review", kind: item.delivery_kind });
+  try { await rpc(env, "finish_web_store_customer_delivery", { p_order_id: item.order_id, p_sent: sent }); }
+  catch { /* A stale sending claim is marked needs_review by the database. */ }
+}
+
 async function sendTelegramStarsOwnerNotificationOne(env) {
   const chatId = Number(env.TELEGRAM_OWNER_CHAT_ID);
   if (!Number.isSafeInteger(chatId) || chatId < 1 || !env.TELEGRAM_BOT_TOKEN
@@ -1745,6 +1877,19 @@ async function handleApi(request, env, url, ctx) {
     }
   }
   const orderMatch = /^\/api\/orders\/([0-9a-f-]{36})(?:\/payment)?$/i.exec(url.pathname);
+  const orderCancelMatch = /^\/api\/orders\/([0-9a-f-]{36})\/cancel$/i.exec(url.pathname);
+  if (request.method === "POST" && orderCancelMatch) {
+    if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return json({ error: "order_unavailable" }, 503);
+    const token = request.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1];
+    if (!token) return json({ error: "not_found" }, 404);
+    try {
+      const result = await rpc(env, "cancel_web_store_order", { p_order_id: orderCancelMatch[1], p_access_token: token });
+      const item = Array.isArray(result) ? result[0] : result;
+      if (item?.status === "cancelled") return json(item);
+      if (["not_found", "not_cancellable"].includes(item?.status)) return json({ error: item.status }, item.status === "not_found" ? 404 : 409);
+      return json({ error: "order_unavailable" }, 503);
+    } catch { return json({ error: "order_unavailable" }, 503); }
+  }
   if (request.method === "GET" && orderMatch) {
     if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return json({ error: "order_unavailable" }, 503);
     const token = request.headers.get("authorization")?.match(/^Bearer (.{20,256})$/)?.[1];
@@ -1835,6 +1980,7 @@ export default {
     console.info("telegram", { event: "scheduled", outcome: "started" });
     ctx.waitUntil(Promise.all([
       rpc(env, "expire_web_store_orders", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "order_expiry", outcome: "failed" })),
+      rpc(env, "expire_local_inventory", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "inventory_expiry", outcome: "failed" })),
       rpc(env, "expire_telegram_mock_orders", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "telegram_order_expiry", outcome: "failed" })),
       rpc(env, "process_web_store_fulfillment", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "mock_fulfillment", outcome: "failed" })),
       rpc(env, "review_stale_telegram_outbox", {}).catch(() => console.warn("telegram", { event: "scheduled_task", task: "telegram_stale_review", outcome: "failed" })),
@@ -1843,8 +1989,9 @@ export default {
       sendOwnerNotificationOne(env),
       sendTelegramStarsOwnerNotificationOne(env),
       sendCustomerServiceNotificationOne(env),
+      sendCustomerDeliveryOne(env),
     ]));
   },
 };
 
-export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, vietQrInput, buildVietQr, supabaseApiHeaders, privateTelegramStart, privateTelegramCommand, privateTelegramCallback, telegramUpdateRequestKey, telegramAdminAllowed, ensureTelegramWebhook, sendOwnerNotificationOne, sendCustomerServiceNotificationOne, sendTelegramStarsOwnerNotificationOne, refundStarPaymentAdapter, verifyTelegramLoginPayload, createAdminSession, verifyAdminSession, ADMIN_SESSION_COOKIE };
+export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, vietQrInput, buildVietQr, supabaseApiHeaders, privateTelegramStart, privateTelegramCommand, privateTelegramCallback, telegramUpdateRequestKey, telegramAdminAllowed, ensureTelegramWebhook, sendOwnerNotificationOne, sendCustomerServiceNotificationOne, sendCustomerDeliveryOne, sendTelegramStarsOwnerNotificationOne, refundStarPaymentAdapter, verifyTelegramLoginPayload, createAdminSession, verifyAdminSession, ADMIN_SESSION_COOKIE };

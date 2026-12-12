@@ -3,11 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/worker.test.mjs test/pages-proxy.test.mjs",
+    "test": "node --test test/worker.test.mjs test/pages-proxy.test.mjs test/supplier.test.mjs test/inventory.test.mjs",
     "test:postgres": "node --test test/postgres.integration.test.mjs",
     "check": "node --check src/index.mjs && node --check test/postgres.integration.test.mjs"
   },
   "dependencies": {
+    "fflate": "0.8.4",
     "vietqr": "1.2.0"
   }
 }

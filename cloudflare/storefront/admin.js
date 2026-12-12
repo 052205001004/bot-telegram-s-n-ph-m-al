@@ -1,13 +1,14 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 const money = (value) => new Intl.NumberFormat("vi-VN").format(Number(value || 0)) + " ₫";
-const state = { view: "overview", products: [], categories: [], orders: [], manualJobs: [], inventory: [], audit: [], ledger: [], starsPrices: [], starsRefunds: [], canReconcileStarsRefunds: false, sepayEvents: [], canReconcileSePay: false, overview: null };
+const state = { view: "overview", products: [], categories: [], orders: [], manualJobs: [], inventory: [], inventoryBatches: [], inventoryUnits: [], audit: [], ledger: [], starsPrices: [], starsRefunds: [], canReconcileStarsRefunds: false, sepayEvents: [], canReconcileSePay: false, overview: null };
 const labels = { overview: "Tổng quan", products: "Sản phẩm", categories: "Danh mục", orders: "Đơn hàng", manual: "Dịch vụ xử lý thủ công", inventory: "Kho riêng", supplier: "Nguồn hàng", finance: "Báo cáo tài chính", audit: "Audit log" };
 const status = (message, bad = false) => { const el = $("#status"); el.textContent = message || ""; el.className = `status-line${bad ? " error" : ""}`; };
 
 async function api(path, options = {}) {
+  const multipart = typeof FormData !== "undefined" && options.body instanceof FormData;
   const response = await fetch(path, { credentials: "same-origin", cache: "no-store", ...options,
-    headers: { ...(options.body ? { "content-type": "application/json" } : {}), ...(options.headers || {}) } });
+    headers: { ...(options.body && !multipart ? { "content-type": "application/json" } : {}), ...(options.headers || {}) } });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error || `http_${response.status}`);
   return body;
@@ -44,7 +45,12 @@ async function load(view) {
   if (view === "categories") state.categories = (await api("/api/admin/categories")).categories || [];
   if (view === "orders") state.orders = (await api("/api/admin/orders")).orders || [];
   if (view === "manual") state.manualJobs = (await api("/api/admin/manual-services")).jobs || [];
-  if (view === "inventory") state.inventory = (await api("/api/admin/inventory")).products || [];
+  if (view === "inventory") {
+    const result = await api("/api/admin/inventory");
+    state.inventory = result.products || [];
+    state.inventoryBatches = result.batches || [];
+    state.inventoryUnits = result.units || [];
+  }
   if (view === "audit") state.audit = (await api("/api/admin/audit")).entries || [];
   if (view === "finance") {
     const [ledger, prices, refunds, reconciliation] = await Promise.all([
@@ -79,7 +85,7 @@ function overviewView() {
   const cards = [["Sản phẩm", d.products], ["Đơn hàng", d.orders], ["Chờ owner review", d.orders_needing_review], ["Doanh thu ghi nhận", money(d.gross_revenue_vnd)]];
   return `<div class="stats">${cards.map(([title,value]) => `<article class="stat"><span>${title}</span><strong>${value ?? "—"}</strong><small>Supabase staging</small></article>`).join("")}</div>
     <section class="panel"><div class="panel-head"><h2>Financial snapshot</h2><span class="pill gold">MOCK · checkout tắt</span></div><div class="stats">
-      <article class="stat"><span>Giá vốn mock</span><strong>${money(d.supplier_cost_vnd)}</strong></article><article class="stat"><span>Hoàn tiền</span><strong>${money(d.refunds_vnd)}</strong></article><article class="stat"><span>Bồi thường</span><strong>${money(d.compensation_vnd)}</strong></article><article class="stat"><span>Danh mục hoạt động</span><strong>${d.categories ?? 0}</strong></article></div></section>
+      <article class="stat"><span>Giá vốn mock tổng</span><strong>${money(d.supplier_cost_vnd)}</strong></article><article class="stat"><span>Supplier MOCK</span><strong>${money(d.mock_supplier_cost_vnd)}</strong></article><article class="stat"><span>Kho MOCK</span><strong>${money(d.mock_inventory_cost_vnd)}</strong></article><article class="stat"><span>Dịch vụ MOCK</span><strong>${money(d.mock_manual_service_cost_vnd)}</strong></article><article class="stat"><span>Hoàn tiền</span><strong>${money(d.refunds_vnd)}</strong></article><article class="stat"><span>Bồi thường</span><strong>${money(d.compensation_vnd)}</strong></article><article class="stat"><span>Danh mục hoạt động</span><strong>${d.categories ?? 0}</strong></article></div></section>
     <section class="panel"><div class="panel-head"><h2>Hoạt động đơn hàng</h2><button id="overview-orders" class="btn secondary" type="button">Xem đơn hàng</button></div>${orderActivityView(state.overviewOrders)}</section>`;
 }
 
@@ -100,6 +106,7 @@ function productForm(product = {}) {
   const f = (name,label,value="",type="text",attrs="") => `<label class="field">${label}<input name="${name}" type="${type}" value="${esc(value)}" ${attrs}></label>`;
   $("#editor").hidden = false;
   $("#editor").innerHTML = `<div class="panel-head"><h2>${edit ? "Chỉnh sửa sản phẩm" : "Tạo sản phẩm bản nháp"}</h2><button type="button" class="btn secondary" id="close-editor">Đóng</button></div>
+    ${product.source_type === "SUPPLIER_API" ? `<p>Buyer API product type: ${esc(product.supplier_product_type || "chưa rõ")} · yêu cầu: ${esc(JSON.stringify(product.supplier_purchase_requirements || {}))}. Các lựa chọn thời hạn đã đồng bộ: ${esc(product.duration_label || "không có")}.</p>` : ""}
     <form id="product-form"><div class="form-grid">${f("sku","SKU",product.sku||"","text","required maxlength=80")}${f("title","Tên tiếng Việt",product.title||"","text","required maxlength=180")}${f("title_en","Tên tiếng Anh",product.title_en||"")}
     <label class="field">Danh mục<select name="category_key"><option value="">— Chưa phân loại —</option>${categoryOptions}</select></label>
     <label class="field">Nguồn sản phẩm<select name="source_type" ${edit?"disabled":""}>${["MANUAL_SERVICE","LOCAL_INVENTORY","SUPPLIER_API"].map(s=>`<option value="${s}" ${product.source_type===s?"selected":""}>${s}</option>`).join("")}</select></label>
@@ -126,8 +133,8 @@ function productForm(product = {}) {
 }
 
 function categoriesView() {
-  const rows = state.categories.map(c=>`<tr><td>${esc(c.category_key)}</td><td>${esc(c.title_vi)}</td><td>${esc(c.title_en)}</td><td>${c.active?"Hoạt động":"Ẩn"}</td><td><button class="btn secondary" data-category-edit="${esc(c.category_key)}">Sửa</button></td></tr>`).join("");
-  return `<section class="panel"><div class="panel-head"><div><h2>Quản lý danh mục</h2><p>Danh mục đồng bộ cho catalog hiển thị.</p></div></div><form id="category-form" class="form-grid"><label class="field">Key<input name="category_key" required pattern="[a-z0-9][a-z0-9_-]{0,59}"></label><label class="field">Tên tiếng Việt<input name="title_vi" required maxlength="120"></label><label class="field">Tên tiếng Anh<input name="title_en" required maxlength="120"></label><label class="field">Thứ tự<input name="sort_order" type="number" value="0"></label><button class="btn" type="submit">Lưu danh mục</button></form></section><section class="panel"><div class="table-wrap"><table><thead><tr><th>Key</th><th>Tiếng Việt</th><th>English</th><th>Trạng thái</th><th></th></tr></thead><tbody>${rows||"<tr><td colspan='5'>Chưa có danh mục.</td></tr>"}</tbody></table></div></section>`;
+  const rows = state.categories.map(c=>`<tr><td>${esc(c.category_key)}</td><td>${esc(c.title_vi)}</td><td>${esc(c.title_en)}</td><td>${c.markup_percent===null||c.markup_percent===undefined?"Theo sản phẩm":`${esc(c.markup_percent)}%`}${Number(c.markup_fixed_vnd||0)?` + ${money(c.markup_fixed_vnd)}`:""}${c.fixed_price_vnd?` · giá cố định ${money(c.fixed_price_vnd)}`:""}</td><td>${c.active?"Hoạt động":"Ẩn"}</td><td><button class="btn secondary" data-category-edit="${esc(c.category_key)}">Sửa</button> <button class="btn secondary" data-category-state="${esc(c.category_key)}">${c.active?"Ẩn":"Khôi phục"}</button></td></tr>`).join("");
+  return `<section class="panel"><div class="panel-head"><div><h2>Quản lý danh mục</h2><p>Tạo, sửa, ẩn/khôi phục; phần trăm trống dùng markup từng sản phẩm, sau đó cộng khoản cố định. Giá bán cố định sẽ ưu tiên công thức markup cho sản phẩm supplier đã gán danh mục.</p></div></div><form id="category-form" class="form-grid"><label class="field">Key<input name="category_key" required pattern="[a-z0-9][a-z0-9_-]{0,59}"></label><label class="field">Tên tiếng Việt<input name="title_vi" required maxlength="120"></label><label class="field">Tên tiếng Anh<input name="title_en" required maxlength="120"></label><label class="field">Thứ tự<input name="sort_order" type="number" value="0"></label><label class="field">Markup % (trống = theo sản phẩm)<input name="markup_percent" type="number" min="0" max="500" step="0.01"></label><label class="field">Cộng giá cố định VND<input name="markup_fixed_vnd" type="number" min="0" step="1" value="0"></label><label class="field">Giá bán cố định VND (tùy chọn)<input name="fixed_price_vnd" type="number" min="1" step="1"></label><label class="field">Trạng thái<select name="active"><option value="true">Hoạt động</option><option value="false">Ẩn</option></select></label><button class="btn" type="submit">Lưu danh mục</button></form></section><section class="panel"><div class="table-wrap"><table><thead><tr><th>Key</th><th>Tiếng Việt</th><th>English</th><th>Định giá supplier</th><th>Trạng thái</th><th></th></tr></thead><tbody>${rows||"<tr><td colspan='6'>Chưa có danh mục.</td></tr>"}</tbody></table></div></section>`;
 }
 
 function ordersView() {
@@ -152,34 +159,39 @@ function manualServicesView() {
 }
 
 function supplierView() {
-  return '<section class="panel"><h2>HitMeow</h2><p>Đọc ví và danh mục nguồn hàng. Dữ liệu xem trước chỉ hiển thị trong Admin.</p><button class="btn" id="supplier-refresh">Đọc ví và danh mục</button><div id="supplier-result" aria-live="polite"></div></section>';
+  return '<section class="panel"><h2>HitMeow · CanBoSo Buyer API</h2><p>Chỉ GET catalog và balance sau khi đã xác minh độc lập đúng ví đại lý. Purchase luôn bị khóa; sản phẩm mới vào bản nháp.</p><button class="btn" id="supplier-refresh">Kiểm tra và đồng bộ catalog read-only</button><div id="supplier-result" aria-live="polite"></div></section>';
 }
 
 async function refreshSupplier(event) {
   const button = event.currentTarget;
   const result = $("#supplier-result");
   button.disabled = true;
-  result.textContent = "Đang đọc dữ liệu HitMeow…";
+  result.textContent = "Đang ghi nhận lần kiểm tra MOCK…";
   try {
-    const [wallet, catalog] = await Promise.allSettled([
-      api("/api/admin/supplier/balance"), api("/api/admin/supplier/products"),
-    ]);
+    const sync = await api("/api/admin/supplier/sync", { method: "POST", headers: { "idempotency-key": crypto.randomUUID() } });
+    const state = await api("/api/admin/supplier/status");
+    const history = await api("/api/admin/supplier/sync-history");
     if (!result.isConnected) return;
-    const balance = wallet.status === "fulfilled"
-      ? new Intl.NumberFormat("vi-VN", { style: "currency", currency: wallet.value.currency }).format(wallet.value.balance)
-      : "Chưa đọc được";
-    const products = catalog.status === "fulfilled" ? catalog.value.products : null;
-    const rows = products?.map(item => `<tr><td>${esc(item.id)}</td><td>${esc(item.name)}</td><td>${money(item.price_vnd)}</td><td>${item.stock ?? "—"}</td></tr>`).join("");
-    result.innerHTML = `<p>Số dư API: ${esc(balance)}</p>${rows
-      ? `<div class="table-wrap"><table><thead><tr><th>Mã nguồn</th><th>Sản phẩm</th><th>Giá nguồn</th><th>Tồn kho</th></tr></thead><tbody>${rows}</tbody></table></div>`
-      : `<p>${products ? "Danh mục trống." : "Chưa đọc được danh mục."}</p>`}`;
+    const doc = state.contract?.documentation || "https://canboso.com/api/swagger/";
+    const runs = (history.runs || []).map(run => `<tr><td>${esc(new Date(run.started_at).toLocaleString("vi-VN"))}</td><td>${esc(run.mode)}</td><td>${esc(run.status)}</td><td>${Number(run.received_count || 0)}</td><td>${Number(run.cost_changed_count || 0)}</td><td>${Number(run.price_changed_count || 0)}</td><td>${Number(run.stock_changed_count || 0)}</td><td>${esc(run.error_code || "—")}</td></tr>`).join("");
+    if (state.state === "READ_ONLY_VERIFIED") {
+      const [wallet, catalog] = await Promise.all([api("/api/admin/supplier/balance"), api("/api/admin/supplier/products")]);
+      const balance = new Intl.NumberFormat("vi-VN", { style: "currency", currency: wallet.currency }).format(wallet.balance);
+      const items = catalog.products || [];
+      const productRows = items.map(item => `<tr><td>${esc(item.product_id)}</td><td>${esc(item.title)}</td><td>${esc(item.product_type || "chưa rõ")} · ${esc(item.duration_label || "không có")}</td><td>${money(item.cost_vnd)}</td><td>${item.stock ?? "Chưa rõ"}</td><td>${item.automatic_purchase_supported ? "Yêu cầu nhận dạng · purchase khóa" : "Owner review · purchase khóa"}</td></tr>`).join("");
+      result.innerHTML = `<p><strong>${esc(sync.status || "synchronized")}</strong> · đã đọc ${Number(sync.received_count || 0)} sản phẩm.</p><p>Số dư Buyer API: ${esc(balance)}${wallet.low_balance_warning ? " · Cảnh báo dưới 200.000 ₫" : ""}</p><p>Sản phẩm mới luôn ở bản nháp; purchase luôn tắt.</p><p><a href="${esc(doc)}" target="_blank" rel="noopener noreferrer">Tài liệu API chính thức</a></p><div class="table-wrap"><table><thead><tr><th>Mã nguồn</th><th>Sản phẩm</th><th>Loại · thời hạn</th><th>Giá vốn</th><th>Tồn</th><th>Kiểm tra contract</th></tr></thead><tbody>${productRows || "<tr><td colspan='6'>Danh mục trống.</td></tr>"}</tbody></table></div><h3>Lịch sử đồng bộ</h3><div class="table-wrap"><table><thead><tr><th>Thời điểm</th><th>Chế độ</th><th>Kết quả</th><th>Sản phẩm</th><th>Đổi vốn</th><th>Đổi giá</th><th>Đổi tồn</th><th>Mã lỗi</th></tr></thead><tbody>${runs || "<tr><td colspan='8'>Chưa có lần kiểm tra.</td></tr>"}</tbody></table></div>`;
+    } else {
+      result.innerHTML = `<p><strong>${esc(sync.status || state.state || "BLOCKED_WALLET_VERIFICATION")}</strong></p><p>Chưa có xác nhận độc lập rằng Buyer API key hiện tại thuộc đúng ví đại lý HitMeow. Lần kiểm tra này không gọi upstream và không gửi khóa.</p><p><a href="${esc(doc)}" target="_blank" rel="noopener noreferrer">Tài liệu API chính thức</a></p><p>MOCK · checkout tắt · không có lệnh mua hàng.</p><h3>Lịch sử đồng bộ an toàn</h3><div class="table-wrap"><table><thead><tr><th>Thời điểm</th><th>Chế độ</th><th>Kết quả</th><th>Sản phẩm</th><th>Đổi vốn</th><th>Đổi giá</th><th>Đổi tồn</th><th>Mã lỗi</th></tr></thead><tbody>${runs || "<tr><td colspan='8'>Chưa có lần kiểm tra.</td></tr>"}</tbody></table></div>`;
+    }
+  } catch (error) {
+    if (result.isConnected) result.innerHTML = `<p><strong>${esc(error.message || "supplier_unavailable")}</strong></p><p>Không hiển thị credential, balance hay dữ liệu upstream trong log.</p>`;
   } finally {
     button.disabled = false;
   }
 }
 
 function financeView() {
-  const typeLabels = { customer_payment: "Thanh toán khách", mock_supplier_cost: "Giá vốn MOCK", refund: "Hoàn tiền", compensation: "Bồi thường" };
+  const typeLabels = { customer_payment: "Thanh toán khách", mock_supplier_cost: "Giá vốn supplier MOCK", mock_inventory_cost: "Giá vốn kho MOCK", mock_manual_service_cost: "Chi phí dịch vụ MOCK", refund: "Hoàn tiền", compensation: "Bồi thường" };
   const rows = state.ledger.map(entry => {
     const amount = entry.currency === "XTR" ? `${Number(entry.amount_xtr || 0)} XTR` : money(entry.amount_vnd);
     return `<tr><td>${esc(new Date(entry.created_at).toLocaleString("vi-VN"))}</td><td><span class="pill gold">${esc(typeLabels[entry.entry_type] || entry.entry_type)}</span></td><td>${esc(entry.order_id || "—")}</td><td>${amount}</td><td>${esc(entry.currency || "VND")}</td></tr>`;
@@ -200,7 +212,12 @@ function financeView() {
 
 function inventoryView() {
   const rows=state.inventory.map(p=>`<tr><td><code>${esc(p.sku)}</code></td><td>${esc(p.title)}</td><td>${Number(p.stock_on_hand||0)}</td><td>${Number(p.stock_reserved||0)}</td><td><b>${Number(p.available_stock||0)}</b></td><td>${new Date(p.updated_at).toLocaleString("vi-VN")}</td></tr>`).join("");
-  return `<section class="panel"><div class="panel-head"><div><h2>Tồn kho riêng · chỉ đọc</h2><p>Số lượng lấy từ catalog chung. Payload giao hàng không được đọc hoặc hiển thị; nhập kho sẽ chỉ mở sau RPC ledger an toàn.</p></div><button class="btn secondary" id="inventory-refresh">Làm mới</button></div><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Sản phẩm</th><th>Trong kho</th><th>Đã giữ</th><th>Khả dụng</th><th>Cập nhật</th></tr></thead><tbody>${rows||"<tr><td colspan='6'>Chưa có sản phẩm kho riêng.</td></tr>"}</tbody></table></div></section>`;
+  const batches=state.inventoryBatches.map(b=>`<tr><td><code>${esc(b.sku)}</code></td><td>${esc(b.title)}</td><td>${money(b.unit_cost_vnd)}</td><td>${esc(b.state)}</td><td>${Number(b.available_count||0)} / ${Number(b.reserved_count||0)} / ${Number(b.delivered_count||0)} / ${Number(b.quarantined_count||0)}</td><td>${b.expires_at?esc(new Date(b.expires_at).toLocaleString("vi-VN")):"Không hết hạn"}</td><td>${esc(new Date(b.created_at).toLocaleString("vi-VN"))}</td></tr>`).join("");
+  const products=state.inventory.map(p=>`<option value="${esc(p.id)}">${esc(p.sku)} · ${esc(p.title)}</option>`).join("");
+  const units=state.inventoryUnits.map(u=>`<tr><td><code>${esc(u.sku)}</code></td><td><code>${esc(u.id)}</code></td><td>${esc(u.state)}</td><td>${u.expires_at?esc(new Date(u.expires_at).toLocaleString("vi-VN")):"Không hết hạn"}</td><td>${["available","quarantined"].includes(u.state)?`<button class="btn secondary" data-inventory-unit="${esc(u.id)}" data-quarantine="${u.state==="available"}">${u.state==="available"?"Cách ly":"Khôi phục"}</button>`:"—"}</td></tr>`).join("");
+  return `<section class="panel"><div class="panel-head"><div><h2>Tồn kho riêng · payload được mã hóa</h2><p>Nhập thủ công từng mã hoặc import CSV/XLSX một cột <code>payload</code>/<code>code</code>; tối đa 250 mã, 4 KB mỗi mã. Preview chỉ trả số lượng; payload được mã hóa trước khi lưu và không ghi vào log.</p></div><button class="btn secondary" id="inventory-refresh">Làm mới</button></div><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Sản phẩm</th><th>Trong kho</th><th>Đã giữ</th><th>Khả dụng</th><th>Cập nhật</th></tr></thead><tbody>${rows||"<tr><td colspan='6'>Chưa có sản phẩm kho riêng.</td></tr>"}</tbody></table></div></section>
+    <section class="panel"><h3>Nhập lô kho nội bộ</h3><form id="inventory-import-form" class="form-grid"><label class="field">Sản phẩm kho<select name="product_id" required><option value="">Chọn sản phẩm</option>${products}</select></label><label class="field">Giá vốn mỗi đơn vị (VND)<input name="cost_vnd" type="number" min="0" step="1" required value="0"></label><label class="field">Hết hạn (tùy chọn)<input name="expires_at" type="datetime-local"></label><label class="field">Tệp CSV/XLSX<input name="file" type="file" accept=".csv,.xlsx"></label><label class="field">Hoặc dán mã thủ công, mỗi dòng một mã<textarea name="manual_payloads" rows="5" maxlength="1100000" placeholder="Chỉ nhập mã hàng được phép phân phối"></textarea></label><div class="checks"><button class="btn secondary" type="button" id="inventory-preview">Xem trước</button><button class="btn" type="button" id="inventory-import" disabled>Nhập lô đã xem trước</button></div><p id="inventory-preview-result" role="status" aria-live="polite"></p></form></section>
+    <section class="panel"><h3>Lịch sử lô</h3><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Sản phẩm</th><th>Giá vốn/đv</th><th>Trạng thái</th><th>Khả dụng / giữ / giao / cách ly</th><th>Hết hạn</th><th>Nhập lúc</th></tr></thead><tbody>${batches||"<tr><td colspan='7'>Chưa có lô.</td></tr>"}</tbody></table></div></section><section class="panel"><h3>Đơn vị kho · không hiển thị payload</h3><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Unit ID</th><th>Trạng thái</th><th>Hết hạn</th><th>Thao tác</th></tr></thead><tbody>${units||"<tr><td colspan='5'>Chưa có đơn vị kho.</td></tr>"}</tbody></table></div></section>`;
 }
 
 function auditView() {
@@ -238,10 +255,62 @@ function bind() {
   document.querySelectorAll("[data-edit]").forEach(b=>b.addEventListener("click",()=>productForm(state.products.find(p=>p.id===b.dataset.edit))));
   document.querySelectorAll("[data-copy]").forEach(b=>b.addEventListener("click",()=>{const product={...state.products.find(p=>p.id===b.dataset.copy)};delete product.id;product.sku=`${product.sku}-COPY`.slice(0,80);product.publication_state="draft";productForm(product)}));
   document.querySelectorAll("[data-state]").forEach(b=>b.addEventListener("click",async()=>{try{await api(`/api/admin/products/${b.dataset.state}/state`,{method:"POST",headers:{"idempotency-key":crypto.randomUUID()},body:JSON.stringify({state:b.dataset.next})});await refresh()}catch(e){status(`Không đổi được trạng thái: ${e.message}`,true)}}));
-  $("#category-form")?.addEventListener("submit",async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.currentTarget));d.sort_order=Number(d.sort_order);d.active=true;try{await api("/api/admin/categories",{method:"PUT",body:JSON.stringify(d)});await refresh()}catch(error){status(`Không lưu được danh mục: ${error.message}`,true)}});
-  document.querySelectorAll("[data-category-edit]").forEach(button=>button.addEventListener("click",()=>{const c=state.categories.find(item=>item.category_key===button.dataset.categoryEdit);if(!c)return;const form=$("#category-form");for(const key of ["category_key","title_vi","title_en","sort_order"])form.elements[key].value=c[key];form.scrollIntoView({behavior:"smooth",block:"center"})}));
+  $("#category-form")?.addEventListener("submit",async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.currentTarget));d.sort_order=Number(d.sort_order);d.markup_percent=d.markup_percent===""?null:Number(d.markup_percent);d.markup_fixed_vnd=Number(d.markup_fixed_vnd||0);d.fixed_price_vnd=d.fixed_price_vnd===""?null:Number(d.fixed_price_vnd);d.active=d.active==="true";try{await api("/api/admin/categories",{method:"PUT",body:JSON.stringify(d)});await refresh()}catch(error){status(`Không lưu được danh mục: ${error.message}`,true)}});
+  document.querySelectorAll("[data-category-edit]").forEach(button=>button.addEventListener("click",()=>{const c=state.categories.find(item=>item.category_key===button.dataset.categoryEdit);if(!c)return;const form=$("#category-form");for(const key of ["category_key","title_vi","title_en","sort_order","active","markup_percent","markup_fixed_vnd","fixed_price_vnd"])form.elements[key].value=c[key]===null||c[key]===undefined?"":String(c[key]);form.scrollIntoView({behavior:"smooth",block:"center"})}));
+  document.querySelectorAll("[data-category-state]").forEach(button=>button.addEventListener("click",async()=>{const c=state.categories.find(item=>item.category_key===button.dataset.categoryState);if(!c)return;try{await api("/api/admin/categories",{method:"PUT",body:JSON.stringify({...c,active:!c.active})});await refresh()}catch(error){status(`Không cập nhật được danh mục: ${error.message}`,true)}}));
   $("#manual-refresh")?.addEventListener("click",refresh);
   $("#inventory-refresh")?.addEventListener("click",refresh);
+  document.querySelectorAll("[data-inventory-unit]").forEach(button => button.addEventListener("click", async () => {
+    const quarantine = button.dataset.quarantine === "true";
+    try {
+      await api(`/api/admin/inventory/units/${button.dataset.inventoryUnit}/${quarantine ? "quarantine" : "restore"}`, {
+        method: "POST", headers: { "idempotency-key": crypto.randomUUID() },
+      });
+      status(quarantine ? "Đã cách ly đơn vị kho." : "Đã khôi phục đơn vị kho."); await refresh();
+    } catch (error) { status(`Không cập nhật được đơn vị kho: ${error.message}`, true); }
+  }));
+  const inventoryForm = $("#inventory-import-form");
+  if (inventoryForm) {
+    let previewStamp = "";
+    const previewButton = $("#inventory-preview"), importButton = $("#inventory-import"), previewResult = $("#inventory-preview-result");
+    const stamp = async () => {
+      const form = new FormData(inventoryForm), file = form.get("file");
+      const manual = String(form.get("manual_payloads") || "");
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(manual));
+      const manualHash = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+      return JSON.stringify([form.get("product_id"), form.get("cost_vnd"), form.get("expires_at"), file?.name, file?.size, file?.lastModified, manualHash]);
+    };
+    const submission = () => {
+      const form = new FormData(inventoryForm), file = form.get("file"), manual = String(form.get("manual_payloads") || "");
+      if (file?.size && manual.trim()) throw new Error("Chọn tệp hoặc nhập mã thủ công, không dùng cả hai.");
+      if (file?.size) return { body: form, manual: false };
+      return { body: JSON.stringify({ product_id: form.get("product_id"), cost_vnd: form.get("cost_vnd"),
+        expires_at: form.get("expires_at") || null, payloads: manual }), manual: true };
+    };
+    inventoryForm.addEventListener("input", () => { previewStamp = ""; importButton.disabled = true; previewResult.textContent = "Tệp hoặc thông tin thay đổi. Xem trước lại trước khi nhập."; });
+    previewButton.addEventListener("click", async () => {
+      previewButton.disabled = true; importButton.disabled = true; previewResult.textContent = "Đang kiểm tra tệp…";
+      try {
+        const request = submission();
+        if (request.manual && !JSON.parse(request.body).payloads.trim()) throw new Error("Chọn tệp hoặc nhập tối thiểu một mã.");
+        const result = await api(`/api/admin/inventory/${request.manual ? "manual-preview" : "preview"}`, { method: "POST", body: request.body });
+        previewStamp = await stamp(); importButton.disabled = false;
+        previewResult.textContent = `Nhận ${Number(result.received_count)} · mã duy nhất ${Number(result.unique_count)} · trùng trong tệp ${Number(result.duplicate_in_file)} · đã có ${Number(result.already_imported)} · sẽ nhập ${Number(result.will_import)}. Payload không được hiển thị.`;
+      } catch (error) { previewStamp = ""; previewResult.textContent = `Không xem trước được: ${error.message}`; }
+      finally { previewButton.disabled = false; }
+    });
+    importButton.addEventListener("click", async () => {
+      if (!previewStamp || await stamp() !== previewStamp) { importButton.disabled = true; status("Thông tin đã đổi. Xem trước lại trước khi nhập.", true); return; }
+      importButton.disabled = true; previewButton.disabled = true; previewResult.textContent = "Đang mã hóa và ghi lô kho…";
+      try {
+        const request = submission();
+        const result = await api(`/api/admin/inventory/${request.manual ? "manual-import" : "import"}`, { method: "POST", headers: { "idempotency-key": crypto.randomUUID() }, body: request.body });
+        previewStamp = ""; previewResult.textContent = `Đã nhập ${Number(result.imported_count)} / ${Number(result.received_count)} đơn vị; trùng ${Number(result.duplicate_count)}. Payload không được hiển thị.`;
+        inventoryForm.reset(); await refresh();
+      } catch (error) { previewResult.textContent = `Không nhập được lô: ${error.message}`; }
+      finally { previewButton.disabled = false; importButton.disabled = !previewStamp; }
+    });
+  }
   $("#ledger-refresh")?.addEventListener("click",refresh);
   document.querySelectorAll("[data-save-stars-price]").forEach(button => button.addEventListener("click", async () => {
     const productId = button.dataset.saveStarsPrice;

@@ -50,4 +50,36 @@ Baseline `bbb1cabf50cbf3e29005e52a1b71fad778852b3f` matched `origin/main` on 12 
 - `STARS_LIVE_PAYMENT_NOT_TESTED`: true. Owner does not use Telegram Test Server; no Stars were charged and no invoice was created on the real bot.
 - `SEPAY_HMAC_VERIFIED`: prior 1,000 VND Test Mode evidence remains historical. The real staging 1,000 VND event still has no accepted order match. `SEPAY_ORDER_RECONCILIATION_VERIFIED`: local fixture only; no real staging event was reconciled.
 - Staging remains `PAYMENT_MODE=MOCK`, `SUPPLIER_MODE=MOCK`, `CHECKOUT_ENABLED=0`; Stars and refund feature flags are `0`. No sale, real purchase, real refund or cost was created.
-- The V12.1 prompt says to continue Phase 03 but supplies no Phase 03 tasks; the V12.0 attachment also only contains Phase 01 requirements. Do not infer Phase 03 scope from this checkpoint.
+- Phase 03 scope is now defined by the owner’s V12.2 prompt. Phase 04 has not been supplied in this session; continue only after its scope is available or use explicit remaining V12.0 requirements.
+
+## Phase 03 · Hybrid supplier and fulfillment engine
+
+### Contract and safety boundary
+
+- Reviewed the official [CanBoSo Buyer API Swagger](https://canboso.com/api/swagger/). It documents the https://canboso.com origin, Buyer API key authentication, GET products and balance, GET order history, and POST purchase with idempotency. Product responses carry IDs, VND price, stock/availability, type, promotions, and purchase requirements; purchase responses can carry delivery data. The contract has no documented warranty field or supplier category endpoint.
+- The balance response identifies a buyer-key balance, but does not provide a separate agent wallet/account identifier. The owner’s actual HitMeow wallet linkage therefore remains BLOCKED_WALLET_VERIFICATION. Current Worker secret metadata confirms HITMEOW_BUYER_API_KEY exists; its value was never read. No supplier request was made, no key was sent, and no purchase or order-history call was made.
+- The Worker adapter pins requests to the documented HTTPS origin and GET catalog/balance paths, sends the key only in x-buyer-key, validates bounded response schemas, and applies per-resource cache/rate limits, one bounded transient retry, timeout, and circuit breaker. A separate HITMEOW_WALLET_VERIFIED=1 gate is required before even read-only live GETs; mode remains MOCK.
+
+### Implementation
+
+- Added an additive PostgreSQL migration for supplier mappings/sync history, category markup and fixed-price settings, supplier stock/price/cost change tracking, local inventory batches/units/movements, FEFO reservation/expiry/release, quarantine/restore, fulfillment jobs and one-shot delivery outbox.
+- Extended the existing Admin Command Center and Worker APIs for product/category CRUD and lifecycle, supplier status and sync, local inventory manual/CSV/XLSX preview/import, encrypted payload storage, and owner-visible batch/unit state. Supplier snapshots only create drafts; local and manual products are preserved.
+- Added source-aware mock fulfillment and financial ledger entries for supplier, local inventory, and manual-service fixtures. Delivery retries do not resend an uncertain Telegram message: the order moves to owner review to avoid duplicate delivery. Purchase remains unsupported by the Worker.
+
+### Verification
+
+- Python regression in the repository virtual environment: 456 tests passed.
+- Worker unit suite: 64 tests passed. Worker, supplier, inventory, Admin JavaScript syntax checks and git diff check passed.
+- Isolated PostgreSQL 16 Worker end-to-end: 1 passed (226 seconds). Fixtures covered supplier mock checkout/ledger/delivery, local inventory preview/import/deduplication/encryption/FEFO/cancellation/expiry/quarantine, concurrent reservation of the last unit, manual-service capacity/state/ledger/notifications, and one-shot delivery. All provider/payment/Telegram transport fixtures were local; there were no external requests.
+- Wrangler dry-run bundled the existing staging Worker configuration (226.89 KiB, 8 storefront assets). It retained PAYMENT_MODE=MOCK, SUPPLIER_MODE=MOCK, CHECKOUT_ENABLED=0, Stars flags 0, and traces disabled. The current deployed version before Phase 03 is 33ed0e61-9dc5-475c-8461-2dfa092d05d2 at 100% traffic; public /api/config reports MOCK, checkout false, payments false.
+- Supabase currently records 15 migrations, latest 20261212125811 payment_lock_and_reconciliation_safety. Source filenames/history differ from the staging ledger, so no earlier source migrations were replayed. The Phase 03 migration is additive and was tested from the full source migration sequence in disposable PostgreSQL. Staging still reports mode=MOCK, checkout_enabled=false; required pre-existing function signatures and service-role-only grants were inspected. Remote apply remains pending.
+- Cloudflare Wrangler is authenticated and lists only secret names. Existing HitMeow and SePay encrypted secrets remain untouched. INVENTORY_ENCRYPTION_KEY is not present yet; encrypted inventory routes fail closed until that dedicated secret is provisioned.
+
+### Acceptance gates at this checkpoint
+
+- V12_2_OFFICIAL_BUYER_API_CONTRACT: PASS for documented base URL, key auth, product/balance/order/purchase shapes. Warranty contract: NOT DOCUMENTED.
+- V12_2_HITMEOW_WALLET_LINKAGE: BLOCKED; no account identifier in the documented balance response and no independent owner-wallet proof.
+- V12_2_SUPPLIER_READ_ONLY_LIVE: NOT RUN; blocked until wallet linkage is verified. No supplier key was sent.
+- V12_2_HYBRID_MOCK_E2E: PASS in disposable PostgreSQL only; not staging/live acceptance.
+- V12_2_INVENTORY_CLOUD_ENCRYPTION: SOURCE VERIFIED; staging secret provisioning and encrypted-cloud import are pending.
+- V12_2_STAGING_MIGRATION_DEPLOY: PENDING. Staging remains PAYMENT_MODE=MOCK, SUPPLIER_MODE=MOCK, CHECKOUT_ENABLED=0; no sale, real payment, supplier purchase, refund, or cost was created.

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { File } from "node:buffer";
 import os from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
 import worker, { __test } from "../src/index.mjs";
+import { sealInventoryPayload } from "../src/inventory.mjs";
 
 const image = process.env.POSTGRES_TEST_IMAGE || "postgres:16-alpine";
 const container = `lhb-worker-pg-${process.pid}-${Date.now().toString(36)}`;
@@ -36,6 +38,7 @@ const telegramSupportMigration = resolve(root, "supabase/migrations/202612120340
 const telegramStarsMigration = resolve(root, "supabase/migrations/20261212035000_telegram_stars_payment_engine.sql");
 const sepayReconciliationMigration = resolve(root, "supabase/migrations/20261212036000_sepay_manual_reconciliation.sql");
 const paymentLockSafetyMigration = resolve(root, "supabase/migrations/20261212037000_payment_lock_and_reconciliation_safety.sql");
+const v12HybridSupplierFulfillmentMigration = resolve(root, "supabase/migrations/20261212133820_v12_hybrid_supplier_fulfillment_engine.sql");
 const ownerManualServiceMigration = resolve(root, "supabase/migrations/20261212004000_owner_manual_service_management.sql");
 const telegramAdminCenterMigration = resolve(root, "supabase/migrations/20261212030000_telegram_admin_control_center.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
@@ -73,6 +76,22 @@ function docker(args, input) {
   }).trim();
 }
 
+function psqlAsync(sql) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn("docker", [
+      "exec", "-i", container, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+      "-U", "postgres", "-d", "postgres",
+    ], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "", stderr = "";
+    child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    child.on("error", rejectPromise);
+    child.on("close", code => code === 0 ? resolvePromise(stdout.trim())
+      : rejectPromise(new Error(`asynchronous local PostgreSQL query failed (${code}): ${stderr.slice(-2000)}`)));
+    child.stdin.end(sql);
+  });
+}
+
 function psql(sql, variables = {}) {
   const variableArgs = Object.entries(variables).flatMap(([key, value]) => [
     "-v", `${key}=${value !== null && typeof value === "object" ? JSON.stringify(value) : String(value)}`,
@@ -108,6 +127,16 @@ function rpc(name, params) {
       break;
     case "process_web_store_fulfillment":
       sql = "select public.process_web_store_fulfillment()::text";
+      break;
+    case "expire_local_inventory": sql = "select public.expire_local_inventory()::text"; break;
+    case "claim_web_store_customer_delivery":
+      sql = "select coalesce(public.claim_web_store_customer_delivery(),'null'::jsonb)::text";
+      break;
+    case "finish_web_store_customer_delivery":
+      sql = `select public.finish_web_store_customer_delivery(${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_sent")}::boolean)::text`;
+      break;
+    case "cancel_web_store_order":
+      sql = `select public.cancel_web_store_order(${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_access_token")}::text)::text`;
       break;
     case "expire_web_store_orders":
       sql = "select public.expire_web_store_orders()::text";
@@ -165,6 +194,24 @@ function rpc(name, params) {
       break;
     case "admin_dashboard_snapshot": sql = "select public.admin_dashboard_snapshot()::text"; break;
     case "admin_list_hybrid_products": sql = "select public.admin_list_hybrid_products()::text"; break;
+    case "admin_list_inventory_batches": sql = "select public.admin_list_inventory_batches()::text"; break;
+    case "admin_list_inventory_units": sql = "select public.admin_list_inventory_units()::text"; break;
+    case "admin_preview_local_inventory_import":
+      sql = `select public.admin_preview_local_inventory_import(${sqlLiteral("p_product_id")}::uuid,${sqlLiteral("p_fingerprints")}::jsonb)::text`;
+      break;
+    case "admin_import_inventory_batch":
+      sql = `select public.admin_import_inventory_batch(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_product_id")}::uuid,${sqlLiteral("p_unit_cost_vnd")}::bigint,nullif(${sqlLiteral("p_expires_at")},'null')::timestamptz,${sqlLiteral("p_items")}::jsonb)::text`;
+      break;
+    case "admin_quarantine_inventory_unit":
+      sql = `select public.admin_quarantine_inventory_unit(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_unit_id")}::uuid,${sqlLiteral("p_quarantine")}::boolean)::text`;
+      break;
+    case "admin_record_supplier_sync":
+      sql = `select public.admin_record_supplier_sync(${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_mode")},${sqlLiteral("p_status")},${sqlLiteral("p_received")}::integer,${sqlLiteral("p_created")}::integer,${sqlLiteral("p_updated")}::integer,${sqlLiteral("p_retired")}::integer,nullif(${sqlLiteral("p_error_code")},'null'))::text`;
+      break;
+    case "admin_list_supplier_sync_runs": sql = "select public.admin_list_supplier_sync_runs()::text"; break;
+    case "admin_sync_supplier_catalog":
+      sql = `select public.admin_sync_supplier_catalog(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_products")}::jsonb)::text`;
+      break;
     case "admin_list_categories": sql = "select public.admin_list_categories()::text"; break;
     case "admin_list_orders": sql = "select public.admin_list_orders()::text"; break;
     case "admin_list_product_audit": sql = "select public.admin_list_product_audit()::text"; break;
@@ -418,6 +465,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/sepay-manual-reconciliation.sql"]);
     docker(["cp", paymentLockSafetyMigration, `${container}:/tmp/payment-lock-safety.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/payment-lock-safety.sql"]);
+    docker(["cp", v12HybridSupplierFulfillmentMigration, `${container}:/tmp/v12-hybrid-supplier-fulfillment.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/v12-hybrid-supplier-fulfillment.sql"]);
     assert.equal(psql(`select case when
       has_function_privilege('service_role','public.admin_list_product_audit()','execute')
       and not has_function_privilege('anon','public.admin_list_product_audit()','execute')
@@ -1093,7 +1142,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       duration_label: "", warranty_policy: "Liên hệ owner", customer_fields: ["email", "order_note"],
       show_website: true, show_telegram: true, sort_order: 2, featured: true,
     };
-    const manualProduct = { ...productBase, source_type: "MANUAL_SERVICE", sku: "MOCK-SERVICE-1", active: true };
+    const manualProduct = { ...productBase, source_type: "MANUAL_SERVICE", sku: "MOCK-SERVICE-1", cost_vnd: 3500, active: true };
     const createdManual = rpc("create_hybrid_product", {
       p_update_id: 77100, p_chat_id: 88001, p_actor_telegram_id: 88001, p_product: manualProduct,
     });
@@ -1209,6 +1258,282 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       "inventory projection includes a dedicated local fixture with correct available count");
     assert.ok(adminInventory.every((row) => !Object.keys(row).some((key) => /delivery|payload|token|email/i.test(key))));
     assert.equal(adminInventory.some((row) => row.source_type), false, "inventory response exposes only count projection, not supplier mapping");
+    const externalCallsBeforeBlockedSync = adapterErrors.length;
+    const blockedSupplierSync = await worker.fetch(new Request("https://shop.example.invalid/api/admin/supplier/sync", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "idempotency-key": "77fa58b9-5979-4cef-9d91-3537c2b51fa7" },
+    }), adminEnv);
+    const blockedSyncResult = await blockedSupplierSync.json();
+    assert.equal(blockedSupplierSync.status, 200);
+    assert.equal(blockedSyncResult.status, "BLOCKED_WALLET_VERIFICATION");
+    assert.match(blockedSyncResult.run_id, /^[0-9a-f-]{36}$/i);
+    assert.equal(blockedSyncResult.supplier_mode, "MOCK");
+    assert.equal(blockedSyncResult.upstream_called, false);
+    assert.equal(blockedSyncResult.purchase_enabled, false);
+    assert.equal(adapterErrors.length, externalCallsBeforeBlockedSync, "blocked sync never attempts an upstream network request");
+    assert.equal(psql("select mode||':'||status||':'||coalesce(error_code,'') from public.web_store_supplier_sync_runs order by started_at desc limit 1"),
+      "MOCK:BLOCKED_WALLET_VERIFICATION:WALLET_VERIFICATION_REQUIRED");
+    const supplierFixture = [{ product_id: "qa-hitmeow-read-01", title: "QA supplier snapshot", cost_vnd: 100000, stock: 3,
+      product_type: "account", promotions: [], purchase_requirements: {}, automatic_purchase_supported: true }];
+    const supplierSyncKey = "8a1b5f3e-1963-4cf4-9fcb-87250aa6e986";
+    const supplierSync = rpc("admin_sync_supplier_catalog", { p_request_key: supplierSyncKey, p_actor_telegram_id: 88001, p_products: supplierFixture });
+    assert.equal(supplierSync.status, "synchronized");
+    assert.equal(supplierSync.created_count, 1);
+    const supplierSnapshotId = psql("select id::text from public.web_store_products where source_product_key='qa-hitmeow-read-01'");
+    assert.equal(psql(`select publication_state||':'||active::text||':'||supplier_status||':'||price_vnd::text||':'||supplier_stock::text from public.web_store_products where id='${supplierSnapshotId}'::uuid`),
+      "draft:false:active:113000:3", "supplier snapshots use 13 percent markup and never publish automatically");
+    assert.equal(rpc("admin_sync_supplier_catalog", { p_request_key: supplierSyncKey, p_actor_telegram_id: 88001, p_products: supplierFixture }).status,
+      "replayed", "supplier sync replay cannot duplicate products");
+    const categoryPricing = rpc("admin_save_category", { p_actor_telegram_id: 88001, p_category: {
+      category_key: "qa-supplier-category", title_vi: "QA Supplier", title_en: "QA Supplier", sort_order: 20,
+      active: true, markup_percent: 20, markup_fixed_vnd: 500, fixed_price_vnd: null,
+    } });
+    assert.equal(categoryPricing.status, "saved");
+    psql(`update public.web_store_products set category_key='qa-supplier-category' where id='${supplierSnapshotId}'::uuid`);
+    const changedSupplierSnapshot = [{ ...supplierFixture[0], cost_vnd: 200000, stock: 2 }];
+    const changedSupplierSync = rpc("admin_sync_supplier_catalog", { p_request_key: "2b730ddd-b9c9-4c52-9e8d-5d2f6902a60a",
+      p_actor_telegram_id: 88001, p_products: changedSupplierSnapshot });
+    assert.equal(changedSupplierSync.price_changed_count, 1);
+    assert.equal(changedSupplierSync.stock_changed_count, 1);
+    assert.equal(psql(`select price_vnd::text||':'||supplier_stock::text from public.web_store_products where id='${supplierSnapshotId}'::uuid`),
+      "240500:2", "category markup percent and fixed VND amount apply to synchronized supplier pricing");
+    assert.equal(rpc("admin_save_category", { p_actor_telegram_id: 88001, p_category: {
+      category_key: "qa-supplier-category", title_vi: "QA Supplier", title_en: "QA Supplier", sort_order: 20,
+      active: true, markup_percent: 20, markup_fixed_vnd: 500, fixed_price_vnd: 250000,
+    } }).status, "saved");
+    const fixedPriceSync = rpc("admin_sync_supplier_catalog", { p_request_key: "8b8c49fc-c1ee-42b0-8ef0-ea8ca6aa6a73",
+      p_actor_telegram_id: 88001, p_products: changedSupplierSnapshot });
+    assert.equal(fixedPriceSync.price_changed_count, 1);
+    assert.equal(psql(`select price_vnd::text from public.web_store_products where id='${supplierSnapshotId}'::uuid`),
+      "250000", "category fixed sale price overrides percentage and fixed amount markup");
+    const publishSyncedSupplier = await worker.fetch(new Request(`https://shop.example.invalid/api/admin/products/${supplierSnapshotId}/state`, {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "7aec41b8-221b-4246-b5e2-bd84caa91fd7" },
+      body: JSON.stringify({ state: "published" }),
+    }), adminEnv);
+    assert.equal(publishSyncedSupplier.status, 200, await publishSyncedSupplier.text());
+    const supplierOrderResponse = await worker.fetch(new Request("https://shop.example.invalid/api/orders", {
+      method: "POST", headers: { "content-type": "application/json", "idempotency-key": "mock-supplier-order-01" },
+      body: JSON.stringify({ locale: "vi", lines: [{ product_id: supplierSnapshotId, quantity: 1 }], access_token: "6".repeat(64),
+        terms_version: env.STORE_TERMS_VERSION, terms_accepted: true }),
+    }), env);
+    const supplierOrder = await supplierOrderResponse.json();
+    assert.equal(supplierOrderResponse.status, 201, JSON.stringify(supplierOrder));
+    psql("insert into public.telegram_customer_profiles(chat_id,telegram_user_id,locale) values(88004,88004,'vi'),(88005,88005,'vi') on conflict(chat_id) do nothing");
+    psql(`update public.web_store_orders set channel='TELEGRAM',sales_channel='TELEGRAM',telegram_chat_id=88005 where id='${supplierOrder.id}'::uuid`);
+    const supplierPayment = await sendFakeSePayEvent({ id: 910000031, gateway: "OCB", transactionDate: vietnamTime(new Date(Date.now() + 1000)),
+      accountNumber: ocAccount, subAccount: virtualAccount, code: supplierOrder.payment.reference,
+      transferType: "in", transferAmount: supplierOrder.payment.amount_vnd, referenceCode: "LOCAL-MOCK-SUPPLIER" });
+    assert.equal(supplierPayment.status, 200);
+    let supplierFulfillment;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      supplierFulfillment = rpc("process_web_store_fulfillment", {});
+      if (supplierFulfillment.order_id === supplierOrder.id) break;
+    }
+    assert.deepEqual(supplierFulfillment, { status: "mock_supplier_fulfilled", order_id: supplierOrder.id,
+      mock_reference: `MOCK-${supplierOrder.id.replaceAll("-", "")}`, cost_vnd: 200000 });
+    assert.equal(psql(`select provider||':'||state||':'||attempts::text from public.web_store_supplier_fulfillment_jobs where order_id='${supplierOrder.id}'::uuid`),
+      "MOCK:fulfilled:1", "supplier fulfillment creates one MOCK job and never issues a purchase request");
+    assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${supplierOrder.id}'::uuid and entry_type='mock_supplier_cost' and amount_vnd=200000`), "1");
+    const supplierDeliveryMessages = [];
+    const fetchBeforeSupplierDelivery = globalThis.fetch;
+    globalThis.fetch = async (input, options = {}) => {
+      if (String(input).includes("api.telegram.org")) {
+        supplierDeliveryMessages.push(JSON.parse(options.body));
+        return new Response(JSON.stringify({ ok: true, result: { message_id: supplierDeliveryMessages.length } }), { status: 200 });
+      }
+      return dbFetch(input, options);
+    };
+    await __test.sendCustomerDeliveryOne({ ...env, PAYMENT_MODE: "MOCK", SUPPLIER_MODE: "MOCK", CHECKOUT_ENABLED: "0",
+      TELEGRAM_BOT_TOKEN: "local-mock-telegram-token-only", INVENTORY_ENCRYPTION_KEY: "9b".repeat(32) });
+    globalThis.fetch = fetchBeforeSupplierDelivery;
+    assert.equal(supplierDeliveryMessages.length, 1);
+    assert.match(supplierDeliveryMessages[0].text, /MOCK phục vụ kiểm thử/);
+    assert.equal(psql(`select status from public.web_store_customer_delivery_outbox where order_id='${supplierOrder.id}'::uuid`), "sent");
+    psql(`update public.web_store_customer_delivery_outbox set status='needs_review',updated_at=now() where order_id='${supplierOrder.id}'::uuid`);
+    assert.equal(psql(`select count(*)::text from public.web_store_owner_notifications where order_id='${supplierOrder.id}'::uuid and kind='fulfillment_review'`), "1",
+      "uncertain delivery enqueues one owner reconciliation alert");
+    const ownerDeliveryReviewSends = [];
+    const fetchBeforeOwnerDeliveryReview = globalThis.fetch;
+    globalThis.fetch = async (input, options = {}) => {
+      if (String(input).includes("api.telegram.org")) {
+        ownerDeliveryReviewSends.push(JSON.parse(options.body));
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 });
+      }
+      return dbFetch(input, options);
+    };
+    await __test.sendOwnerNotificationOne({ ...telegramEnv, TELEGRAM_OWNER_CHAT_ID: "88001" });
+    globalThis.fetch = fetchBeforeOwnerDeliveryReview;
+    assert.equal(ownerDeliveryReviewSends.length, 1);
+    assert.match(ownerDeliveryReviewSends[0].text, /Giao hàng Telegram cần owner kiểm tra/);
+    assert.equal(psql(`select status from public.web_store_owner_notifications where order_id='${supplierOrder.id}'::uuid and kind='fulfillment_review'`), "sent");
+
+    const inventoryKey = "9b".repeat(32);
+    const createEncryptedProduct = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "36882cf2-ae67-4eaf-8de7-6d9de8ab3432" },
+      body: JSON.stringify({ sku: "LOCAL-ENCRYPTED-1", title: "Local encrypted fixture", title_en: "Local encrypted fixture",
+        description: "QA-only fixture", description_en: "QA-only fixture", source_type: "LOCAL_INVENTORY", category_key: null,
+        price_vnd: 12000, promo_price_vnd: null, cost_vnd: 0, direct_cost_vnd: 0, markup_percent: 13,
+        quantity_limit: 5, customer_fields: [], show_website: true, show_telegram: true, featured: false }),
+    }), adminEnv);
+    const encryptedProduct = await createEncryptedProduct.json();
+    assert.equal(createEncryptedProduct.status, 201, JSON.stringify(encryptedProduct));
+    psql(`update public.web_store_products set publication_state='published',active=true where id='${encryptedProduct.id}'::uuid`);
+    const makeInventoryForm = (contents, filename, expiresAt) => {
+      const form = new FormData();
+      form.set("product_id", encryptedProduct.id); form.set("cost_vnd", "700"); form.set("expires_at", expiresAt);
+      form.set("file", new File([contents], filename, { type: filename.endsWith(".csv") ? "text/csv" : "application/octet-stream" }));
+      return form;
+    };
+    const lateExpiry = "2031-01-01T00:00:00.000Z", earlyExpiry = "2030-01-01T00:00:00.000Z";
+    const latePreviewResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/inventory/preview", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid" },
+      body: makeInventoryForm("payload\nqa-local-late-unit\nqa-local-late-unit\n", "late.csv", lateExpiry),
+    }), { ...adminEnv, INVENTORY_ENCRYPTION_KEY: inventoryKey });
+    const latePreview = await latePreviewResponse.json();
+    assert.equal(latePreviewResponse.status, 200);
+    assert.deepEqual({ received: latePreview.received_count, duplicates: latePreview.duplicate_in_file, imported: latePreview.will_import },
+      { received: 2, duplicates: 1, imported: 1 });
+    assert.equal(JSON.stringify(latePreview).includes("qa-local-late-unit"), false, "preview never returns item payloads");
+    const manualInventoryValue = "qa-manual-inventory-unit";
+    const manualInventoryBody = { product_id: encryptedProduct.id, cost_vnd: 900, expires_at: "2031-03-01T00:00:00.000Z",
+      payloads: `${manualInventoryValue}\n${manualInventoryValue}` };
+    const manualInventoryPreviewResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/inventory/manual-preview", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json" },
+      body: JSON.stringify(manualInventoryBody),
+    }), { ...adminEnv, INVENTORY_ENCRYPTION_KEY: inventoryKey });
+    const manualInventoryPreview = await manualInventoryPreviewResponse.json();
+    assert.equal(manualInventoryPreviewResponse.status, 200);
+    assert.equal(manualInventoryPreview.duplicate_in_file, 1);
+    assert.equal(JSON.stringify(manualInventoryPreview).includes(manualInventoryValue), false);
+    const manualInventoryImport = await worker.fetch(new Request("https://shop.example.invalid/api/admin/inventory/manual-import", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json",
+        "idempotency-key": "41bc943a-53fd-49a7-92a6-14cb1ee1dd54" }, body: JSON.stringify(manualInventoryBody),
+    }), { ...adminEnv, INVENTORY_ENCRYPTION_KEY: inventoryKey });
+    const manualInventoryImported = await manualInventoryImport.json();
+    assert.equal(manualInventoryImport.status, 201, JSON.stringify({ result: manualInventoryImported, adapterErrors }));
+    assert.equal(manualInventoryImported.imported_count, 1);
+    assert.equal(JSON.stringify(manualInventoryImported).includes(manualInventoryValue), false);
+    assert.equal(psql(`select count(*)::text||':'||bool_and(position('${manualInventoryValue}' in payload_ciphertext)=0)::text from public.web_store_inventory_units where product_id='${encryptedProduct.id}'::uuid and unit_cost_vnd=900`),
+      "1:true", "manual inventory payload is encrypted before PostgreSQL storage");
+    const lateImport = await worker.fetch(new Request("https://shop.example.invalid/api/admin/inventory/import", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "idempotency-key": "ff8bcece-b455-47ec-8afd-94b77dd50c8d" },
+      body: makeInventoryForm("payload\nqa-local-late-unit\nqa-local-late-unit\n", "late.csv", lateExpiry),
+    }), { ...adminEnv, INVENTORY_ENCRYPTION_KEY: inventoryKey });
+    const lateImportResult = await lateImport.json();
+    assert.equal(lateImport.status, 201, JSON.stringify(lateImportResult));
+    assert.equal(lateImportResult.imported_count, 1);
+    const earlyImport = await worker.fetch(new Request("https://shop.example.invalid/api/admin/inventory/import", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "idempotency-key": "4eb28bba-5fd0-41a6-81d7-fd5aec335713" },
+      body: makeInventoryForm("payload\nqa-local-earliest-unit\n", "early.csv", earlyExpiry),
+    }), { ...adminEnv, INVENTORY_ENCRYPTION_KEY: inventoryKey });
+    assert.equal(earlyImport.status, 201, await earlyImport.text());
+    const encryptedStored = psql(`select count(*)::text||':'||bool_and(payload_ciphertext like 'v1.%' and position('qa-local-' in payload_ciphertext)=0)::text
+      from public.web_store_inventory_units where product_id='${encryptedProduct.id}'::uuid`);
+    assert.equal(encryptedStored, "3:true", "PostgreSQL stores ciphertext only");
+    const inventoryProjectionResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/inventory", { headers: adminHeaders }),
+      { ...adminEnv, INVENTORY_ENCRYPTION_KEY: inventoryKey });
+    const inventoryProjection = await inventoryProjectionResponse.json();
+    assert.equal(inventoryProjectionResponse.status, 200);
+    assert.ok(inventoryProjection.units.every(unit => !Object.keys(unit).some(key => /payload|fingerprint|token/i.test(key))));
+    assert.equal(JSON.stringify(inventoryProjection).includes("qa-local-"), false, "inventory projection never returns payload or fingerprint");
+
+    const cancelInventoryToken = "8".repeat(64);
+    const cancelInventoryOrderResponse = await worker.fetch(new Request("https://shop.example.invalid/api/orders", {
+      method: "POST", headers: { "content-type": "application/json", "idempotency-key": "encrypted-local-cancel-01" },
+      body: JSON.stringify({ locale: "vi", lines: [{ product_id: encryptedProduct.id, quantity: 1 }], access_token: cancelInventoryToken,
+        terms_version: env.STORE_TERMS_VERSION, terms_accepted: true }),
+    }), env);
+    const cancelInventoryOrder = await cancelInventoryOrderResponse.json();
+    assert.equal(cancelInventoryOrderResponse.status, 201, JSON.stringify(cancelInventoryOrder));
+    assert.equal(psql(`select unit_cost_vnd::text from public.web_store_inventory_units where reservation_order_id='${cancelInventoryOrder.id}'::uuid`), "700",
+      "FEFO reserves the earlier-expiring batch first");
+    const cancelEncryptedResponse = await worker.fetch(new Request(`https://shop.example.invalid/api/orders/${cancelInventoryOrder.id}/cancel`, {
+      method: "POST", headers: { authorization: `Bearer ${cancelInventoryToken}` },
+    }), env);
+    assert.deepEqual(await cancelEncryptedResponse.json(), { status: "cancelled", order_id: cancelInventoryOrder.id });
+    assert.equal(psql(`select state from public.web_store_inventory_units where product_id='${encryptedProduct.id}'::uuid and expires_at=(select min(expires_at) from public.web_store_inventory_units where product_id='${encryptedProduct.id}'::uuid)`), "available",
+      "cancel releases the encrypted FEFO reservation exactly once");
+
+    const deliveryToken = "7".repeat(64);
+    const deliveryOrderResponse = await worker.fetch(new Request("https://shop.example.invalid/api/orders", {
+      method: "POST", headers: { "content-type": "application/json", "idempotency-key": "encrypted-local-delivery-01" },
+      body: JSON.stringify({ locale: "vi", lines: [{ product_id: encryptedProduct.id, quantity: 1 }], access_token: deliveryToken,
+        terms_version: env.STORE_TERMS_VERSION, terms_accepted: true }),
+    }), env);
+    const deliveryOrder = await deliveryOrderResponse.json();
+    assert.equal(deliveryOrderResponse.status, 201, JSON.stringify(deliveryOrder));
+    psql(`update public.web_store_orders set channel='TELEGRAM',sales_channel='TELEGRAM',telegram_chat_id=88004 where id='${deliveryOrder.id}'::uuid`);
+    const encryptedPayment = await sendFakeSePayEvent({ id: 910000030, gateway: "OCB", transactionDate: vietnamTime(new Date(Date.now() + 1000)),
+      accountNumber: ocAccount, subAccount: virtualAccount, code: deliveryOrder.payment.reference,
+      transferType: "in", transferAmount: deliveryOrder.payment.amount_vnd, referenceCode: "LOCAL-ENCRYPTED-FIXTURE" });
+    assert.equal(encryptedPayment.status, 200);
+    assert.equal(psql(`select public.process_web_store_fulfillment()->>'order_id'`), deliveryOrder.id);
+    assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${deliveryOrder.id}'::uuid and entry_type='mock_inventory_cost' and amount_vnd=700`), "1");
+    const customerDeliveryMessages = [];
+    const beforeDeliveryFetch = globalThis.fetch;
+    globalThis.fetch = async (input, options = {}) => {
+      if (String(input).includes("api.telegram.org")) {
+        customerDeliveryMessages.push(JSON.parse(options.body));
+        return new Response(JSON.stringify({ ok: true, result: { message_id: customerDeliveryMessages.length } }), { status: 200 });
+      }
+      return dbFetch(input, options);
+    };
+    const customerDeliveryEnv = { ...env, PAYMENT_MODE: "MOCK", SUPPLIER_MODE: "MOCK", CHECKOUT_ENABLED: "0",
+      TELEGRAM_BOT_TOKEN: "local-mock-telegram-token-only", INVENTORY_ENCRYPTION_KEY: inventoryKey };
+    await __test.sendCustomerDeliveryOne(customerDeliveryEnv);
+    await __test.sendCustomerDeliveryOne(customerDeliveryEnv);
+    globalThis.fetch = beforeDeliveryFetch;
+    assert.equal(customerDeliveryMessages.length, 1, "encrypted local delivery is sent at most once across replay");
+    assert.equal(customerDeliveryMessages[0].chat_id, 88004);
+    assert.match(customerDeliveryMessages[0].text, /qa-local-earliest-unit/);
+    assert.equal(psql(`select status from public.web_store_customer_delivery_outbox where order_id='${deliveryOrder.id}'::uuid`), "sent");
+
+    const lastUnit = psql(`select id::text from public.web_store_inventory_units where product_id='${encryptedProduct.id}'::uuid and state='available' limit 1`);
+    const quarantineResponse = await worker.fetch(new Request(`https://shop.example.invalid/api/admin/inventory/units/${lastUnit}/quarantine`, {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "idempotency-key": "2d24285d-3909-42bb-b0e2-0486df3b5fd8" },
+    }), { ...adminEnv, INVENTORY_ENCRYPTION_KEY: inventoryKey });
+    assert.equal((await quarantineResponse.json()).state, "quarantined");
+    const restoreResponse = await worker.fetch(new Request(`https://shop.example.invalid/api/admin/inventory/units/${lastUnit}/restore`, {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "idempotency-key": "987ff1df-9f99-467f-8698-c521c8eacaa9" },
+    }), { ...adminEnv, INVENTORY_ENCRYPTION_KEY: inventoryKey });
+    assert.equal((await restoreResponse.json()).state, "available");
+    psql(`update public.web_store_inventory_units set expires_at=now()-interval '1 second' where id='${lastUnit}'::uuid`);
+    assert.equal(rpc("expire_local_inventory", {}).status, "expired");
+    assert.equal(psql(`select state from public.web_store_inventory_units where id='${lastUnit}'::uuid`), "expired",
+      "inventory expiry removes stale units from available stock");
+
+    const concurrentProductResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "a4651523-ddc7-49d2-92b6-2ff0d6ce9575" },
+      body: JSON.stringify({ sku: "LOCAL-CONCURRENT-1", title: "Concurrent local fixture", title_en: "Concurrent local fixture",
+        description: "QA-only", description_en: "QA-only", source_type: "LOCAL_INVENTORY", category_key: null,
+        price_vnd: 1000, promo_price_vnd: null, cost_vnd: 0, direct_cost_vnd: 0, markup_percent: 13,
+        quantity_limit: 1, customer_fields: [], show_website: true, show_telegram: true, featured: false }),
+    }), adminEnv);
+    const concurrentProduct = await concurrentProductResponse.json();
+    assert.equal(concurrentProductResponse.status, 201, JSON.stringify(concurrentProduct));
+    psql(`update public.web_store_products set publication_state='published',active=true where id='${concurrentProduct.id}'::uuid`);
+    const concurrentForm = new FormData();
+    concurrentForm.set("product_id", concurrentProduct.id); concurrentForm.set("cost_vnd", "100");
+    concurrentForm.set("expires_at", "2032-01-01T00:00:00.000Z");
+    concurrentForm.set("file", new File(["payload\nqa-concurrent-last-unit\n"], "last.csv", { type: "text/csv" }));
+    const concurrentImport = await worker.fetch(new Request("https://shop.example.invalid/api/admin/inventory/import", {
+      method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "idempotency-key": "441a7392-2695-454e-a450-aaf0bd57ea58" },
+      body: concurrentForm,
+    }), { ...adminEnv, INVENTORY_ENCRYPTION_KEY: inventoryKey });
+    assert.equal(concurrentImport.status, 201, await concurrentImport.text());
+    const concurrentTokens = ["a".repeat(64), "b".repeat(64)];
+    const concurrentKeys = ["concurrent-buyer-a-0001", "concurrent-buyer-b-0001"];
+    const concurrentSql = concurrentKeys.map((key, index) => `begin; select pg_sleep(0.2); select public.create_web_store_order(
+      '[{"product_id":"${concurrentProduct.id}","quantity":1}]'::jsonb,'vi','${key}','${concurrentTokens[index]}','${env.STORE_TERMS_VERSION}',true)::text; commit;`);
+    const concurrentOrders = (await Promise.all(concurrentSql.map(psqlAsync))).map(JSON.parse);
+    assert.deepEqual(concurrentOrders.map(order => order.status).sort(), ["created", "unavailable"],
+      "two concurrent customers cannot reserve the same final encrypted inventory unit");
+    const winningIndex = concurrentOrders.findIndex(order => order.status === "created");
+    const winningOrder = concurrentOrders[winningIndex];
+    assert.equal(psql(`select count(*)::text from public.web_store_inventory_units where product_id='${concurrentProduct.id}'::uuid and state='reserved'`), "1");
+    assert.equal(psql(`select stock_on_hand::text||':'||stock_reserved::text from public.web_store_products where id='${concurrentProduct.id}'::uuid`), "1:1");
+    assert.deepEqual(await (await worker.fetch(new Request(`https://shop.example.invalid/api/orders/${winningOrder.id}/cancel`, {
+      method: "POST", headers: { authorization: `Bearer ${concurrentTokens[winningIndex]}` },
+    }), env)).json(), { status: "cancelled", order_id: winningOrder.id });
     const adminAuditResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/audit", { headers: adminHeaders }), adminEnv);
     const adminAudit = (await adminAuditResponse.json()).entries;
     assert.equal(adminAuditResponse.status, 200);
@@ -1418,6 +1743,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal((await stateRequest("e93ddf7a-015e-4f45-9a72-87d1e74d4f44","processing")).status, 200);
     assert.equal((await stateRequest("5c26efbd-6724-4f23-a478-9ad277a47d7c","completed","Mock service completed.")).status, 200);
     assert.equal(psql(`select j.state || ':' || o.state || ':' || f.state from public.web_store_manual_service_jobs j join public.web_store_orders o on o.id=j.order_id join public.web_store_fulfillment_jobs f on f.order_id=j.order_id where j.order_id='${manualOrder.id}'::uuid`), "completed:manual_completed:manual_completed");
+    assert.equal(psql(`select count(*)::text||':'||coalesce(sum(amount_vnd),0)::text from public.web_store_financial_ledger where order_id='${manualOrder.id}'::uuid and entry_type='mock_manual_service_cost'`),
+      "1:3500", "manual-service completion records its mock cost exactly once");
     assert.equal((await stateRequest("7dc41776-b857-448c-9016-e27cb670023a","refund_requested","Customer asked owner to review a refund.")).status, 200);
     assert.equal((await stateRequest("7dc41776-b857-448c-9016-e27cb670023b","refund_approved","Owner approved; external refund remains manual.")).status, 200);
     assert.equal(psql(`select j.state || ':' || o.state from public.web_store_manual_service_jobs j join public.web_store_orders o on o.id=j.order_id where j.order_id='${manualOrder.id}'::uuid`), "refund_approved:review",
