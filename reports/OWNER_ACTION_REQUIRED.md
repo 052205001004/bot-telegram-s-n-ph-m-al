@@ -1,5 +1,7 @@
 # Owner actions required — current V11 final acceptance
 
+V11.1 follow-up: Cloudflare Dashboard access is available and staging is serving Telegram replies. Local Wrangler still requires authentication for CLI operations. See [current staging verification](V11_1_FINAL_ACCEPTANCE.md) and [remaining blockers](V11_1_REMAINING_BLOCKERS.md). A local pattern-only check of the previously flagged Swagger file found no matches for the checked token shapes. It cannot establish whether an earlier copy contained a genuine credential.
+
 Updated 2026-12-12 (Asia/Bangkok). The latest Cloudflare CLI check reports expired authorization. Older deployment/runtime statements in historical handoffs are not current verification. No credential value is reproduced here.
 
 ## Required to close V11 live acceptance

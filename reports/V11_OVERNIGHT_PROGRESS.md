@@ -168,3 +168,8 @@ See [Task 07 hybrid product report](V11_TASK07_HYBRID_PRODUCTS.md).
 | Deployment | NOT DEPLOYED | Wrangler authorization remains unavailable; no Cloudflare deploy was attempted. |
 
 Task 12 continuation was committed as `6c8f6bbd03a5e45d7e4b335d5e1e02ef4e201a1b`; exact-SHA GitHub Actions [48931671511](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48931671511) passed all 508 automated tests. This remains source/local MOCK evidence; it does not change the shared Worker/Supabase finance gaps.
+## V11.1 staging baseline
+
+Cloudflare Dashboard confirmed `fac34899` at 100% traffic for `e6399c5`. Telegram returned fresh replies for the main commands and read-only category, cart and order callbacks. A sequential retest confirmed English selection persisted through `/menu`. The [V11.1 acceptance register](V11_1_FINAL_ACCEPTANCE.md) records the scope and remaining checks.
+
+Worker `d03d349f` for `8aac021` took 100% of traffic before staging migration `20261212053209`. Telegram then returned fresh replies for `/account`, `/support` and the Account button. Both GitHub Actions jobs passed on the code commit. The staging Admin deploy serves the approved shell and still requires an authenticated owner test.
