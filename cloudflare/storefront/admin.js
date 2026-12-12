@@ -142,8 +142,30 @@ function categoriesView() {
   return `<section class="panel"><div class="panel-head"><div><h2>Quản lý danh mục</h2><p>Tạo, sửa, ẩn/khôi phục; phần trăm trống dùng markup từng sản phẩm, sau đó cộng khoản cố định. Giá bán cố định sẽ ưu tiên công thức markup cho sản phẩm supplier đã gán danh mục.</p></div></div><form id="category-form" class="form-grid"><label class="field">Key<input name="category_key" required pattern="[a-z0-9][a-z0-9_-]{0,59}"></label><label class="field">Tên tiếng Việt<input name="title_vi" required maxlength="120"></label><label class="field">Tên tiếng Anh<input name="title_en" required maxlength="120"></label><label class="field">Thứ tự<input name="sort_order" type="number" value="0"></label><label class="field">Markup % (trống = theo sản phẩm)<input name="markup_percent" type="number" min="0" max="500" step="0.01"></label><label class="field">Cộng giá cố định VND<input name="markup_fixed_vnd" type="number" min="0" step="1" value="0"></label><label class="field">Giá bán cố định VND (tùy chọn)<input name="fixed_price_vnd" type="number" min="1" step="1"></label><label class="field">Trạng thái<select name="active"><option value="true">Hoạt động</option><option value="false">Ẩn</option></select></label><button class="btn" type="submit">Lưu danh mục</button></form></section><section class="panel"><div class="table-wrap"><table><thead><tr><th>Key</th><th>Tiếng Việt</th><th>English</th><th>Định giá supplier</th><th>Trạng thái</th><th></th></tr></thead><tbody>${rows||"<tr><td colspan='6'>Chưa có danh mục.</td></tr>"}</tbody></table></div></section>`;
 }
 
+function orderRows(orders) {
+  return orders.map(order => {
+    const items = (order.items || []).map(item =>
+      `<li>${esc(item.title || item.sku)} · ${esc(item.sku)} × ${Number(item.quantity)} · ${money(item.unit_price_vnd)}/đv</li>`).join("");
+    return `<tr><td><code>${esc(order.id)}</code></td><td>${esc(order.state)}</td><td>${esc(order.sales_channel)}</td><td>${money(order.amount_vnd)}</td><td>${esc(new Date(order.created_at).toLocaleString("vi-VN"))}</td><td><details><summary>Chi tiết đơn</summary><p>Ghi nhận thanh toán: ${order.paid_at ? esc(new Date(order.paid_at).toLocaleString("vi-VN")) : "Chưa ghi nhận"}</p><ul>${items}</ul></details></td></tr>`;
+  }).join("") || "<tr><td colspan='6'>Không có đơn hàng phù hợp.</td></tr>";
+}
+
+function filterOrders(orders, query, status) {
+  const keyword = query.trim().toLocaleLowerCase("vi");
+  return orders.filter(order => {
+    if (status && order.state !== status) return false;
+    return [order.id, ...(order.items || []).flatMap(item => [item.sku, item.title])]
+      .some(value => String(value || "").toLocaleLowerCase("vi").includes(keyword));
+  });
+}
+
+function orderStateOptions() {
+  return [...new Set(state.orders.map(order => order.state).filter(Boolean))].sort()
+    .map(value => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
+}
+
 function ordersView() {
-  const rows=state.orders.map(o=>`<tr><td><code>${esc(o.id)}</code></td><td><span class="pill ${o.state==='fulfilled'?'green':'gold'}">${esc(o.state)}</span></td><td>${esc(o.sales_channel)}</td><td>${money(o.amount_vnd)}</td><td>${new Date(o.created_at).toLocaleString("vi-VN")}</td><td>${(o.items||[]).map(i=>`${esc(i.sku)} × ${i.quantity}`).join("<br>")}</td></tr>`).join("");
+  const rows = orderRows(state.orders);
   const jobs=state.fulfillmentJobs.map(job=>`<tr><td><code>${esc(job.order_id)}</code></td><td>${esc(job.source_type||"—")}</td><td>${esc(job.fulfillment_state||"—")} · ${Number(job.fulfillment_attempts||0)}</td><td>${esc(job.supplier_state||"—")} · ${Number(job.supplier_attempts||0)}</td><td>${esc(job.delivery_state||"—")} · ${Number(job.delivery_attempts||0)}</td><td>${job.delivery_next_attempt_at?esc(new Date(job.delivery_next_attempt_at).toLocaleString("vi-VN")):"—"}</td><td>${esc(job.delivery_error_code||"—")}</td></tr>`).join("");
   return `<section class="panel"><div class="panel-head"><div><h2>Lịch sử đơn hàng</h2><p>Không có email, token truy cập hoặc thông tin giao hàng trong danh sách Admin.</p></div></div><div class="table-wrap"><table><thead><tr><th>Mã đơn</th><th>Trạng thái</th><th>Kênh</th><th>Tổng</th><th>Tạo lúc</th><th>Sản phẩm</th></tr></thead><tbody>${rows||"<tr><td colspan='6'>Chưa có đơn hàng.</td></tr>"}</tbody></table></div></section><section class="panel"><div class="panel-head"><div><h2>Fulfillment & delivery outbox</h2><p>Trạng thái, lần thử tiếp theo và mã lỗi an toàn; không hiển thị payload giao hàng.</p></div></div><div class="table-wrap"><table><thead><tr><th>Mã đơn</th><th>Nguồn</th><th>Fulfillment · lần thử</th><th>Supplier · lần thử</th><th>Delivery · lần thử</th><th>Thử tiếp theo</th><th>Mã lỗi</th></tr></thead><tbody>${jobs||"<tr><td colspan='7'>Chưa có job fulfillment.</td></tr>"}</tbody></table></div></section>`;
 }
@@ -261,6 +283,14 @@ async function render() {
   }
 }
 function bind() {
+    if (state.view === "orders") {
+      const table = $("#view table");
+      table.insertAdjacentHTML("beforebegin", `<div class="form-grid"><label class="field">Tìm trong 100 đơn gần nhất<input id="order-search" type="search" placeholder="Mã đơn, SKU hoặc tên sản phẩm"></label><label class="field">Trạng thái<select id="order-state-filter"><option value="">Tất cả</option>${orderStateOptions()}</select></label></div>`);
+      const search = $("#order-search"), filter = $("#order-state-filter");
+      const update = () => { table.tBodies[0].innerHTML = orderRows(filterOrders(state.orders, search.value, filter.value)); };
+      search.addEventListener("input", update);
+      filter.addEventListener("change", update);
+    }
   $("#supplier-refresh")?.addEventListener("click", refreshSupplier);
   $("#overview-orders")?.addEventListener("click", () => openView("orders"));
   $("#new-product")?.addEventListener("click",()=>productForm());
