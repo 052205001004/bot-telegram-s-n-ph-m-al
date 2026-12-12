@@ -337,4 +337,10 @@ Local verification passed: Worker 49/49, syntax check and PostgreSQL 16 Worker i
 
 Feature commit `482b74d6eaa76feceeb97a575025bec7043dbce0` is pushed to `main`; fetched `origin/main` matched. Exact-SHA GitHub Actions run [48901697503](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48901697503) passed both Python and Worker/PostgreSQL jobs.
 
-Open items: variant/duration line choices, coupon Admin UI, and automatic expiry customer notice. Cloudflare deployment/active traffic and live Telegram testing remain unverified. Do not mark Telegram runtime as verified live. Task 06 requirements have not yet been supplied.
+Open items: variant/duration line choices, coupon Admin UI, and automatic expiry customer notice. Cloudflare deployment/active traffic and live Telegram testing remain unverified. Do not mark Telegram runtime as verified live. Task 06 details follow.
+
+## V11 Task 06 — Telegram Stars and automatic fulfillment (2026-12-12)
+
+Official Telegram Stars contract and source status: [Task 06 report](reports/V11_TASK06_TELEGRAM_STARS.md). Existing Python Stars mock checkout uses XTR, verifies pre-checkout, records a unique Telegram charge in the append-only XTR ledger, and queues fulfillment. Focused regression passed 40/40 including duplicate payment replay and one mock supplier purchase/delivery. Worker tests pass 49/49 after changing valid pre-checkout updates to receive an immediate localized `ok=false` while checkout remains off.
+
+Still blocked: the shared Worker/Supabase checkout has no Stars intent, verified-payment ledger RPC, or fulfillment trigger; paid-update webhook traffic remains retryable 503. Do not enable invoice dispatch. `CHECKOUT_ENABLED=0` remains in force; no migration, deploy, Telegram invoice, live Stars, or supplier request was made. The official dedicated Stars test environment was not available in this session.

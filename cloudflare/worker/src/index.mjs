@@ -670,6 +670,34 @@ async function handleTelegram(request, env, ctx) {
       || !Number.isSafeInteger(update.update_id) || update.update_id < 0) {
     return json({ error: "invalid_update" }, 400);
   }
+  // This Worker has no Supabase Stars payment-intent RPC wired yet. Reject
+  // Telegram pre-checkout explicitly and promptly instead of leaving the
+  // payment query unanswered (which makes Telegram retry and ultimately time
+  // out). Never approve a payment based only on an invoice or client payload.
+  const preCheckout = update.pre_checkout_query;
+  if (preCheckout !== undefined) {
+    if (!preCheckout || typeof preCheckout !== "object" || Array.isArray(preCheckout)
+        || typeof preCheckout.id !== "string" || preCheckout.id.length < 1 || preCheckout.id.length > 256
+        || !Number.isSafeInteger(preCheckout.from?.id) || preCheckout.from.id <= 0
+        || typeof preCheckout.currency !== "string" || preCheckout.currency.length !== 3
+        || !Number.isSafeInteger(preCheckout.total_amount) || preCheckout.total_amount <= 0
+        || typeof preCheckout.invoice_payload !== "string" || preCheckout.invoice_payload.length > 128) {
+      return json({ error: "invalid_update" }, 400);
+    }
+    const answered = await telegramApi(env, "answerPreCheckoutQuery", {
+      pre_checkout_query_id: preCheckout.id,
+      ok: false,
+      error_message: String(preCheckout.from.language_code || "").toLowerCase().startsWith("vi")
+        ? "Thanh toán Stars đang tắt trong giai đoạn thử nghiệm."
+        : "Stars checkout is disabled during testing.",
+    }).catch(() => null);
+    if (answered !== true) {
+      console.warn("telegram", { event: "stars_precheckout", outcome: "answer_failed" });
+      return json({ error: "precheckout_unavailable" }, 503);
+    }
+    console.info("telegram", { event: "stars_precheckout", outcome: "rejected_disabled" });
+    return json({ ok: true, status: "rejected_disabled" });
+  }
   const command = privateTelegramCommand(update, env.TELEGRAM_BOT_USERNAME || "");
   const callback = privateTelegramCallback(update);
   // Group traffic and non-command private messages are ignored. Successful-payment
@@ -856,7 +884,7 @@ async function handleTelegram(request, env, ctx) {
   }
   if (!command) {
     if (update.message?.chat?.type && update.message.chat.type !== "private") return json({ ok: true, ignored: true });
-    if (update.message?.successful_payment || update.pre_checkout_query) {
+    if (update.message?.successful_payment) {
       return json({ error: "unsupported_payment_update" }, 503);
     }
     return json({ ok: true, ignored: true });

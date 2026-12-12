@@ -1,6 +1,10 @@
 
 
-Current project status is summarized in the [latest V10.7 checkpoint](#latest-v107-checkpoint--2026-12-12) below. Older V10 activation notes later in this file are historical checkpoints; use the current V10.7 report and TASKS list for open gates.
+Current project status is summarized in the [V11 Task 06 report](reports/V11_TASK06_TELEGRAM_STARS.md), the [V11 overnight progress register](reports/V11_OVERNIGHT_PROGRESS.md), and TASKS.md. Older V10 activation notes later in this file are historical checkpoints; use the current Task register for open gates.
+
+## V11 Task 06 — Telegram Stars (2026-12-12)
+
+The existing Python Stars mock path passed focused payment/fulfillment tests (40/40); the Worker now promptly rejects Stars pre-checkout while checkout is disabled. The Worker/Supabase path still lacks Stars invoice/payment RPCs, so it must not issue invoices and `successful_payment` remains retryable 503. Public checkout stays disabled. No live Stars, migration, or deploy occurred. See [Task 06 report](reports/V11_TASK06_TELEGRAM_STARS.md).
 
 ## V10 current checkpoint — 2026-12-11 (MOCK cloud catalog connected)
 

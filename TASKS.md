@@ -6,7 +6,18 @@
 - [x] Extended versioned local pricing rules to percentage (13% default), additive VND and fixed-price modes; added owner Admin form support and migration-preservation tests.
 - [x] Regression tests for pricing and supplier safety pass (see final checkpoint). Supplier sync remains scoped to CanBoSo snapshot tables and does not mutate manual or internal inventory.
 - [ ] Overall live supplier acceptance is BLOCKED: no verified HitMeow account/API relationship or new safe credential; no authenticated supplier call or live purchase was made. Cost-change owner notification remains a source gap. Do not enable supplier purchase.
-- [ ] V11 Task 05 criteria have not been supplied; leave TODO pending its prompt.
+- [x] V11 Task 05 is implemented and staged in [Task 05 report](reports/V11_TASK05_CART_CUSTOMERS_ORDERS.md); deployment/live acceptance remains separately blocked.
+
+## V11.0 Task 06 — Telegram Stars and automatic fulfillment — 2026-12-12
+
+- [x] Verified current Telegram Stars requirements: digital goods use `XTR`, `sendInvoice` permits an empty provider token, `answerPreCheckoutQuery` must be answered within 10 seconds, only `successful_payment` authorizes delivery, and the Telegram charge ID must be stored.
+- [x] Reused the existing Python `Stars`, `LiveCommerce`, `Fulfillment`, and append-only XTR ledger. Extended the mocked end-to-end regression to replay a successful payment and assert one XTR ledger sale, one supplier mock purchase, one completed Telegram delivery, and no second fulfillment. Focused Python suites pass 40/40.
+- [x] Worker now answers a valid pre-checkout query promptly with a clear disabled-checkout rejection instead of leaving it to retry until Telegram times out; the authenticated webhook remains required. Worker tests 49/49, `npm run check`, and `git diff --check` pass.
+- [ ] BLOCKED: the shared Worker/Supabase commerce path still has no Stars invoice-intent, `successful_payment` verification, or XTR ledger RPC. Paid updates remain HTTP 503 for retry; do not enable invoice dispatch. Existing website checkout remains disabled.
+- [ ] NOT LIVE VERIFIED: no Telegram Stars dedicated test environment/session was available in this run. No Stars were spent, invoice sent, payment/refund made, or bot purchase executed. No staging migration or deployment was performed.
+- [ ] Continue Task 06 Worker/Supabase integration before Task 07; keep checkout disabled and report the dedicated Stars test bot/access requirement as an owner blocker if live test acceptance is requested.
+
+See [Task 06 report](reports/V11_TASK06_TELEGRAM_STARS.md).
 
 ## V10.7 Telegram visible menu checkpoint — 2026-12-12
 

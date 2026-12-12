@@ -18,8 +18,8 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 | 02 — Telegram runtime and cloud deployment | BLOCKED | Source checks and staging behavior are logged below; active Worker traffic and real Telegram replies need Cloudflare control-plane access. |
 | 03 — Telegram customer interface | BLOCKED | Source screens and local fixtures pass; staging migration is applied. Commit/CI, Worker deploy/traffic allocation and real button acceptance remain outstanding. |
 | 04 — HitMeow reseller core | BLOCKED | Existing supplier/mock adapters, contract, balance/13%/idempotency gates audited; official public CanBoSo 2.3.0 contract fetched without credentials. Added owner pricing modes (percentage/additive/fixed) with migration and fixtures. HitMeow identity/wallet link still unverified; no safe key or authenticated read. Supplier cost-change owner alert remains open. See [Task 04 audit](V11_TASK04_HITMEOW_RESELLER.md). |
-| 05 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
-| 06 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 05 | TESTED / DEPLOYED | Cart, private customer ownership, mock order creation, coupon and expiry controls shipped in `482b74d6`; CI passed. Public checkout remains disabled. See Task 05 section below. |
+| 06 | IN_PROGRESS / BLOCKED | Python Stars mock flow reused and verified; Worker now promptly rejects pre-checkout while checkout is disabled. Worker/Supabase paid Stars pipeline is not implemented, so invoices remain disabled and `successful_payment` is retryable 503. See [Task 06 report](V11_TASK06_TELEGRAM_STARS.md). |
 | 07 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 | 08 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 | 09 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
@@ -118,6 +118,20 @@ See [Telegram customer interface report](TELEGRAM_CUSTOMER_INTERFACE.md) for scr
 | Cloudflare version/traffic and live Telegram replies | BLOCKED | No supported Cloudflare deploy/control-plane access in this session. No actual bot-authored response or live purchase is claimed. |
 | Variants/duration, coupon Admin UI, expiry notice | TODO | Current catalog has no validated variant/cart-line option contract; coupon configuration is trusted database-only; cron does not message customers when an order expires. |
 
-Task 05 source and staging schema are committed/pushed. Task 06 remains TODO pending its prompt. See [Task 05 report](V11_TASK05_CART_CUSTOMERS_ORDERS.md).
+Task 05 source and staging schema are committed/pushed. Task 06 scope was subsequently supplied and is tracked below. See [Task 05 report](V11_TASK05_CART_CUSTOMERS_ORDERS.md).
 
 Task 05 feature checkpoint `482b74d6eaa76feceeb97a575025bec7043dbce0` was pushed to `main`; remote SHA matched. Exact-SHA GitHub Actions [run 48901697503](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48901697503) passed Python and Worker/PostgreSQL jobs.
+
+## Task 06 — Telegram Stars and automatic fulfillment (2026-12-12)
+
+| Gate | Status | Evidence / remaining action |
+|---|---|---|
+| Current Telegram Stars contract | VERIFIED | Official docs require digital goods in `XTR`, empty `provider_token`, a pre-checkout answer within 10 seconds, delivery only after `successful_payment`, and retention of `telegram_payment_charge_id`. |
+| Existing Python Stars/fulfillment source | TESTED | `Stars.invoice/precheckout/paid`, XTR append-only ledger, idempotent supplier job, no-auto-retry on uncertain supplier outcomes, encrypted delivery queue. Regression covers a duplicate successful-payment update: one SALE ledger event, one supplier mock purchase, one Telegram delivery. |
+| Python focused suites | TESTED | `.venv\\Scripts\\python.exe -m unittest test_stars test_stars_sandbox test_supplier_checkout test_v91_e2e` — **40/40** pass. All Telegram/supplier transports are fixtures. |
+| Worker pre-checkout | TESTED | Valid pre-checkout is explicitly declined while Worker Stars checkout is not wired, and is answered through `answerPreCheckoutQuery`; unit suite **49/49**, `npm run check`, and diff check pass. Authentication remains mandatory. |
+| Worker/Supabase invoice and successful-payment pipeline | BLOCKED | No XTR invoice intent or atomic receipt→XTR ledger→fulfillment RPC exists on the shared Worker schema. Worker still returns retryable HTTP 503 for a `successful_payment` update; no payment is acknowledged as processed. |
+| Dedicated Telegram Stars test environment | NOT RUN | No dedicated test-environment bot/session was available; production bot was not sent an invoice. |
+| Checkout/live acceptance | BLOCKED | `CHECKOUT_ENABLED=0` remains unchanged. No invoice, Stars expenditure, real payment, refund, supplier call, staging migration, or deployment occurred. |
+
+No direct Stripe/SePay/QR/credit path was introduced. The existing Python implementation is mock-tested but does not prove the Worker staging bot accepts Stars. Task 06 remains open until the shared Worker/Supabase contract is implemented and tested; an actual Stars test environment is still needed for live acceptance.

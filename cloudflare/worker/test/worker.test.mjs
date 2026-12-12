@@ -513,6 +513,7 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
   const calls = [];
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), body: JSON.parse(options.body) });
+    if (String(url).endsWith("/answerPreCheckoutQuery")) return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
     return new Response(JSON.stringify({ status: String(url).endsWith("/rpc/create_hybrid_product") ? "created" : "queued" }), { status: 200 });
   };
   try {
@@ -536,14 +537,23 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
       message: { chat: { id: 5001, type: "private" }, from: { id: 5001 }, successful_payment: { currency: "XTR", total_amount: 1 } },
     }), telegramEnv());
     assert.equal(paymentUpdate.status, 503, "unimplemented Stars payments are not acknowledged as processed");
-    const preCheckoutUpdate = await worker.fetch(telegramRequest({ update_id: 103, pre_checkout_query: { id: "mock-only" } }), telegramEnv());
-    assert.equal(preCheckoutUpdate.status, 503, "unimplemented pre-checkout updates remain retryable");
+    const preCheckoutUpdate = await worker.fetch(telegramRequest({ update_id: 103, pre_checkout_query: {
+      id: "mock-only", from: { id: 5001, language_code: "vi" }, currency: "XTR", total_amount: 1, invoice_payload: "fixture-payload",
+    } }), telegramEnv({ TELEGRAM_BOT_TOKEN: "telegram-fixture-token" }));
+    assert.equal(preCheckoutUpdate.status, 200, "disabled Stars checkout is explicitly rejected instead of left retrying");
+    assert.deepEqual(await preCheckoutUpdate.json(), { ok: true, status: "rejected_disabled" });
+    const preCheckoutAnswer = calls.find((call) => call.url.endsWith("/answerPreCheckoutQuery"));
+    assert.deepEqual(preCheckoutAnswer.body, {
+      pre_checkout_query_id: "mock-only", ok: false,
+      error_message: "Thanh toán Stars đang tắt trong giai đoạn thử nghiệm.",
+    });
     const privateStart = await worker.fetch(telegramRequest(telegramStart({ language: "vi-VN", text: "/start@LHBAppPremiumAI_Bot" })), telegramEnv());
     assert.equal(privateStart.status, 200);
     assert.deepEqual(await privateStart.json(), { ok: true, status: "queued" });
-    assert.equal(calls.length, 2);
-    assert.match(calls[1].url, /\/rpc\/accept_telegram_store_screen$/);
-    assert.deepEqual(calls[1].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi", p_screen: "home", p_page: 1, p_category_key: null });
+    const rpcCalls = calls.filter((call) => call.url.includes("/rpc/"));
+    assert.equal(rpcCalls.length, 2);
+    assert.match(rpcCalls[1].url, /\/rpc\/accept_telegram_store_screen$/);
+    assert.deepEqual(rpcCalls[1].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi", p_screen: "home", p_page: 1, p_category_key: null });
   } finally { globalThis.fetch = originalFetch; }
 });
 

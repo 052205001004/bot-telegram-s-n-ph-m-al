@@ -453,11 +453,20 @@ class SupplierCheckoutTests(unittest.TestCase):
         commerce.handle({"message": dict(message, successful_payment=dict(
             event, telegram_payment_charge_id="fixture-charge"
         ))}, telegram)
+        # Telegram may redeliver the exact payment update. The unique charge
+        # and order ledger keys must leave one paid record and one fulfillment.
+        commerce.handle({"message": dict(message, successful_payment=dict(
+            event, telegram_payment_charge_id="fixture-charge"
+        ))}, telegram)
+        self.assertEqual(commerce.stars.shop.financial_ledger.totals("XTR"), {"SALE": 180})
         self.assertTrue(commerce.work(telegram))
         self.assertEqual(telegram.call_args.args, ("sendMessage",))
         self.assertEqual(telegram.call_args.kwargs["chat_id"], 12)
         self.assertFalse(commerce.work(telegram))
         buy.assert_called_once()
+        with closing(commerce.stars.shop.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM stars_jobs WHERE order_id=(SELECT order_id FROM stars_invoices WHERE charge_id='fixture-charge') AND state='SENT'").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM supplier_jobs WHERE state='READY' AND supplier_order='fixture-1'").fetchone()[0], 1)
 
     def test_checkout_adapter_never_executes_refund_commands(self):
         from live_commerce import LiveCommerce
