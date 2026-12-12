@@ -92,6 +92,7 @@ test("supplier rate limiting stops without retrying and circuit failures are bou
     fetcher: async () => { calls += 1; return new Response("{}", { status: 429, headers: { "retry-after": "12" } }); },
   });
   assert.deepEqual(await limited.get("products"), { status: "rate_limited", retry_after_seconds: 12 });
+  assert.equal((await limited.get("balance")).status, "rate_limited", "provider cooldown covers both GET endpoints");
   assert.equal(calls, 1);
 
   __resetSupplierAdapterForTest();
@@ -109,4 +110,18 @@ test("supplier rate limiting stops without retrying and circuit failures are bou
   now += 2_001;
   assert.equal((await unavailable.get("balance")).status, "circuit_open");
   assert.equal(failedCalls, 6, "each safe GET has at most one retry before circuit opens");
+});
+
+test("supplier HTTP rejection reports only status and does not retry authentication failures", async () => {
+  __resetSupplierAdapterForTest();
+  let calls = 0;
+  const adapter = createSupplierAdapter({
+    env: { SUPPLIER_MODE: "LIVE_READ_ONLY", HITMEOW_WALLET_VERIFIED: "1", CHECKOUT_ENABLED: "0", HITMEOW_BUYER_API_KEY: "fixture-key" },
+    fetcher: async () => {
+      calls += 1;
+      return new Response("sensitive upstream response fixture", { status: 401 });
+    },
+  });
+  assert.deepEqual(await adapter.get("balance"), { status: "unavailable", error_code: "SUPPLIER_HTTP_ERROR", upstream_status: 401 });
+  assert.equal(calls, 1);
 });

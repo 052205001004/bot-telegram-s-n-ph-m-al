@@ -637,6 +637,9 @@ async function handleAdminApi(request, env, url, ctx) {
   }
   const actorId = await verifyAdminSession(request, env);
   if (!actorId) return json({ error: "unauthorized" }, 401);
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && !sameOriginRequest(request, url)) {
+    return json({ error: "unauthorized" }, 403);
+  }
   if (request.method === "GET" && url.pathname === "/api/admin/supplier/status") {
     const supplier = createSupplierAdapter({ env });
     return json({ contract: supplierContract, ...supplier.status() });
@@ -687,14 +690,14 @@ async function handleAdminApi(request, env, url, ctx) {
     const supplier = createSupplierAdapter({ env });
     const result = await supplier.get(supplierRead[1]);
     if (result.status !== "ok" && result.status !== "cached") {
-      return json({ error: result.status === "BLOCKED_WALLET_VERIFICATION" ? result.status : "supplier_read_unavailable" },
+      return json({ error: result.status === "BLOCKED_WALLET_VERIFICATION" ? result.status : "supplier_read_unavailable",
+        ...(result.error_code ? { reason: result.error_code } : {}),
+        ...(result.upstream_status ? { upstream_status: result.upstream_status } : {}),
+        ...(result.retry_after_seconds ? { retry_after_seconds: result.retry_after_seconds } : {}) },
         result.status === "BLOCKED_WALLET_VERIFICATION" ? 409 : 502);
     }
     return json(supplierRead[1] === "products" ? { products: result.data }
       : { ...result.data, low_balance_warning: result.data.currency === "VND" && result.data.balance < 200_000 });
-  }
-  if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && !sameOriginRequest(request, url)) {
-    return json({ error: "unauthorized" }, 403);
   }
   if (request.method === "GET" && url.pathname === "/api/admin/stars/prices") {
     try { return json({ products: await rpc(env, "admin_list_telegram_stars_prices", {}) }); }

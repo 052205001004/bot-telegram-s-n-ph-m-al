@@ -1,4 +1,5 @@
 const API_ORIGIN = "https://canboso.com";
+const rateLimitedUntil = new Map();
 const PATHS = Object.freeze({
   products: "/api/v2/telegram-buyer/products",
   balance: "/api/v2/telegram-buyer/balance",
@@ -149,6 +150,8 @@ export function createSupplierAdapter({ env, fetcher = fetch, now = () => Date.n
 
     const keyScope = await cacheScopeForKey(env.HITMEOW_BUYER_API_KEY);
     const cacheKey = `${keyScope}:${resource}`;
+    const cooldown = (rateLimitedUntil.get(keyScope) || 0) - now();
+    if (cooldown > 0) return { status: "rate_limited", retry_after_seconds: Math.ceil(cooldown / 1000) };
     const cached = catalogCache.get(cacheKey);
     if (!force && cached && cached.expiresAt > now()) return { status: "cached", data: cached.data };
     const circuit = circuits.get(cacheKey) || { failures: 0, openUntil: 0 };
@@ -172,15 +175,22 @@ export function createSupplierAdapter({ env, fetcher = fetch, now = () => Date.n
           headers: { accept: "application/json", "x-buyer-key": env.HITMEOW_BUYER_API_KEY },
         });
         if (response.status === 429) {
-          const parsedRetry = Number(response.headers.get("retry-after"));
-          const retryAfter = Number.isFinite(parsedRetry) ? Math.max(1, Math.min(parsedRetry, 60)) : null;
+          const header = response.headers.get("retry-after");
+          const parsedRetry = header && /^\d+$/.test(header) ? Number(header) : NaN;
+          const retryAfter = Number.isSafeInteger(parsedRetry) && parsedRetry > 0 ? parsedRetry : 12;
+          rateLimitedUntil.set(keyScope, now() + retryAfter * 1000);
+          await response.body?.cancel().catch(() => {});
           return { status: "rate_limited", retry_after_seconds: retryAfter };
         }
         if (response.status >= 500 && attempt === 0) {
+          await response.body?.cancel().catch(() => {});
           await sleep(250);
           continue;
         }
-        if (!response.ok) throw new Error("SUPPLIER_UPSTREAM_UNAVAILABLE");
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => {});
+          return { status: "unavailable", error_code: "SUPPLIER_HTTP_ERROR", upstream_status: response.status };
+        }
         const maxBytes = resource === "products" ? 2 * 1024 * 1024 : 8_192;
         const reader = response.body?.getReader();
         if (!reader) throw new Error("SUPPLIER_SCHEMA_INVALID");
@@ -200,7 +210,9 @@ export function createSupplierAdapter({ env, fetcher = fetch, now = () => Date.n
         let offset = 0;
         for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
         const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        const raw = JSON.parse(text);
+        let raw;
+        try { raw = JSON.parse(text); }
+        catch { throw new Error("SUPPLIER_SCHEMA_INVALID"); }
         const data = resource === "products" ? parseSupplierProducts(raw)
           : resource === "balance" ? parseSupplierBalance(raw) : raw;
         circuits.set(cacheKey, { failures: 0, openUntil: 0 });
@@ -230,4 +242,5 @@ export function __resetSupplierAdapterForTest() {
   catalogCache.clear();
   circuits.clear();
   lastRequestAt.clear();
+  rateLimitedUntil.clear();
 }
