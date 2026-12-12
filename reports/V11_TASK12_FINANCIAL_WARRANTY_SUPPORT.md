@@ -27,6 +27,7 @@ Added owner-authenticated CSV and XLSX export for the existing append-only finan
 - `.venv\Scripts\python.exe -m unittest test_admin_web test_financial_ledger test_refund_approval test_care test_customer_credit test_warranty_telegram test_support_contact` — **94 passed**.
 - `.venv\Scripts\python.exe -m py_compile admin_web.py test_admin_web.py` — passed.
 - `git diff --check` — passed.
+- Feature commit `af58e0eb0a7b5a0e261888a25bb3415f914d6c43` is pushed to `main`; GitHub Actions run [48923877517](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48923877517) passed Python, Worker, syntax and isolated PostgreSQL jobs for that exact SHA.
 - Fixtures were local and synthetic. No staging migration, deployment, payment, Stars refund, credit issuance, supplier call, or customer data operation occurred.
 
 ## Remaining gaps and limits
