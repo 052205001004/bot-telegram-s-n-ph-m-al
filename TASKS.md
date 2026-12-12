@@ -16,7 +16,7 @@
 - [x] Reuse warranty/support cases: eligibility begins `UNKNOWN`; owner must record an explicitly verified product policy/expiry; customer ticket/history is owner-scoped; support contact is `@Lehoaibao09`.
 - [x] Add authenticated local Admin financial ledger CSV/XLSX export with existing date/customer/search/type filters, a 10,000-row bound, currency separation, Stars reference redaction and spreadsheet-formula neutralization.
 - [x] The loopback Admin records store-level `OPERATING_EXPENSE` without a fabricated order ID; order-scoped expenses still require a real order. Owner auth, actor/evidence, idempotency, append-only row and STORE audit event are tested. `test_financial_ledger` + `test_admin_web` — **50/50**.
-- [x] Latest main checkpoint `6c8f6bbd03a5e45d7e4b335d5e1e02ef4e201a1b`; exact-SHA Actions [48931671511](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48931671511) passed **456 Python + 51 Worker + 1 PostgreSQL integration = 508**, zero failures.
+- [x] Latest tested code checkpoint `6c8f6bbd03a5e45d7e4b335d5e1e02ef4e201a1b`; exact-SHA Actions [48931671511](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48931671511) passed **456 Python + 51 Worker + 1 PostgreSQL integration = 508**, zero failures. The subsequent checkpoint refresh changes reports only.
 - [ ] Shared Worker/Supabase Admin finance remains partial: canonical staging ledger is VND-only, bounded read RPC only; cloud export, full cost-completeness/net-profit reporting and shared warranty/customer ownership workflow remain open. No cloud migration/deploy/live claim is made by this slice.
 - Report: [reports/V11_TASK12_FINANCIAL_WARRANTY_SUPPORT.md](reports/V11_TASK12_FINANCIAL_WARRANTY_SUPPORT.md).
 
