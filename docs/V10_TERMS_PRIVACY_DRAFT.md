@@ -49,7 +49,7 @@ Xử lý để tạo và thực hiện đơn, xác minh thanh toán, giao hàng,
 Khi cần để vận hành, dữ liệu giới hạn có thể đi qua Telegram, Cloudflare, Supabase, nhà cung cấp thanh toán và nhà cung cấp sản phẩm/đại lý. Trước khi mở bán, chủ shop phải xác minh từng bên, vai trò hợp đồng, vùng lưu trữ/chuyển dữ liệu xuyên biên giới, biện pháp bảo vệ, điều kiện chia sẻ và nghĩa vụ thông báo/đánh giá áp dụng. Không khẳng định HitMeow đã nhận dữ liệu khách hoặc đã nối với API cho đến khi contract và luồng tích hợp được xác minh.
 
 **5. Lưu giữ và bảo mật**<br>
-Chỉ lưu dữ liệu cần thiết trong thời gian phục vụ đơn, hỗ trợ, đối soát và nghĩa vụ lưu hồ sơ đã xác định. Lịch lưu giữ/xóa: **[OWNER: xác định theo từng loại dữ liệu và nghĩa vụ pháp lý]**. Áp dụng phân quyền tối thiểu, mã hóa phù hợp, nhật ký truy cập và quy trình xử lý sự cố; không đưa secret, mật khẩu khách, OTP hay nội dung giao hàng vào log. Không tuyên bố biện pháp hoặc thời hạn lưu cụ thể nếu chưa được cấu hình và kiểm chứng.
+Chỉ lưu dữ liệu cần thiết trong thời gian phục vụ đơn, hỗ trợ, đối soát và nghĩa vụ lưu hồ sơ đã xác định. Lịch lưu giữ/xóa cần được chủ shop và tư vấn pháp lý chốt theo bảng quyết định dưới đây trước khi công bố; các ô thời hạn hiện chưa được phê duyệt. Áp dụng phân quyền tối thiểu, mã hóa phù hợp, nhật ký truy cập và quy trình xử lý sự cố; không đưa secret, mật khẩu khách, OTP hay nội dung giao hàng vào log. Không tuyên bố biện pháp hoặc thời hạn lưu cụ thể nếu chưa được cấu hình và kiểm chứng.
 
 **6. Quyền và yêu cầu của khách**<br>
 Khách có thể gửi yêu cầu xem, sửa, rút lại sự đồng ý, hạn chế hoặc xóa dữ liệu khi quyền đó được pháp luật áp dụng cho phép, qua **[OWNER: đầu mối quyền riêng tư]**. Shop xác minh yêu cầu ở mức cần thiết, phản hồi theo thời hạn pháp luật và giải thích trường hợp phải giữ một số hồ sơ theo nghĩa vụ bắt buộc. Khách cũng có thể khiếu nại qua cơ quan có thẩm quyền theo quy định.
@@ -88,6 +88,7 @@ Shop không chủ đích cung cấp dịch vụ cho trẻ em nếu chưa xác đ
 **4. Recipients and service providers.** Limited data may pass through Telegram, Cloudflare, Supabase, payment providers, and product suppliers where operationally necessary. Before launch, the owner must verify each provider, contractual role, storage/transfer locations, safeguards, sharing conditions, and any applicable notice or assessment duties. Do not claim that HitMeow has received customer data or is connected by API until its contract and data flow are verified.
 
 **5. Retention and security.** Keep only necessary data for order performance, support, reconciliation, and defined legal recordkeeping. Retention/deletion schedule: **[OWNER: specify per data category and legal duty]**. Apply least privilege, suitable encryption, access logs, and incident procedures; never place secrets, customer passwords, OTPs, or delivery payloads in logs. Do not claim a specific safeguard or retention period unless configured and verified.
+The owner and qualified counsel must complete the retention decision matrix below before publication; its durations are not approved.
 
 **6. Customer requests.** Customers may request access, correction, withdrawal of consent, restriction, or deletion where applicable law allows, through **[OWNER: privacy contact]**. The shop will verify requests as needed, respond within applicable legal deadlines, and explain when a record must be retained under a mandatory duty. Customers may also complain to the competent authority as permitted by law.
 
@@ -100,6 +101,22 @@ Shop không chủ đích cung cấp dịch vụ cho trẻ em nếu chưa xác đ
 - Determine which payment methods apply to this independent storefront and ensure each is permitted for the relevant product/platform; do not use external payment to bypass Telegram Stars requirements.
 - Map data, legal bases/consent, processors, cross-border handling, retention/deletion, child safeguards, breach response, and required filings/notices under current law.
 - Obtain qualified Vietnamese legal review, then owner approval and a version/effective date. Keep checkout disabled until implementation and consent logging match the approved text.
+
+## Bảng quyết định lưu giữ / Retention decision matrix — NOT APPROVED
+
+Không đặt thời hạn thay cho chủ shop. Với từng hàng, chủ shop và tư vấn pháp lý phải điền thời hạn hoặc căn cứ pháp lý, thời điểm bắt đầu tính, cách xóa/ẩn danh, nơi áp dụng (ứng dụng, nhà xử lý, backup), ngoại lệ legal hold và người chịu trách nhiệm. Không triển khai lưu giữ vô hạn theo mặc định.
+
+| Nhóm dữ liệu / Data class | Mục đích / Purpose | Thời hạn / Duration (owner + counsel) | Sự kiện xóa / Deletion trigger | Xóa backup / processor handling |
+|---|---|---|---|---|
+| Giỏ hàng bỏ dở / Abandoned carts | Khôi phục phiên mua nếu được phép | **[OWNER: decide]** | **[OWNER: decide]** | **[OWNER: decide]** |
+| Đơn hàng, biên nhận, đối soát / Orders, receipts, reconciliation | Thực hiện đơn, kế toán, khiếu nại | **[OWNER: map legal duty]** | **[OWNER: decide]** | **[OWNER: decide]** |
+| Sự kiện thanh toán / Payment events | Xác minh, chống trùng, đối soát | **[OWNER: map legal duty]** | **[OWNER: decide]** | **[OWNER: decide]** |
+| Hỗ trợ và bảo hành / Support and warranty messages | Xử lý yêu cầu, chứng minh kết quả | **[OWNER: decide by case type]** | **[OWNER: decide]** | **[OWNER: decide]** |
+| Telegram update receipts / Bot update receipts | Chống phát lại, vận hành bot | **[OWNER: decide]** | **[OWNER: decide]** | **[OWNER: decide]** |
+| Nhật ký bảo mật/quản trị / Security and audit logs | Điều tra truy cập và thay đổi | **[OWNER: decide by risk/legal duty]** | **[OWNER: decide]** | **[OWNER: decide]** |
+| Bản sao lưu / Backups | Khôi phục sự cố | **[OWNER: select schedule and window]** | **[OWNER: decide]** | **[OWNER: decide destination/access]** |
+
+Không đưa mật khẩu, OTP, session cookie/token hoặc payload giao hàng bí mật vào nhóm log/backup phân tích. Nếu cần giữ dữ liệu theo legal hold, phải ghi căn cứ, phạm vi và ngày xem xét lại.
 
 ## Official references reviewed
 

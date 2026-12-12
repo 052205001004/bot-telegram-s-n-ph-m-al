@@ -6,7 +6,7 @@
 - [x] Worker webhook fixtures cover missing/invalid/stale signature rejection, documented HMAC over raw body, durable RPC acknowledgment, and failure retry. PostgreSQL harness covers exact verified payment, under/overpayment review, late payment expiry, duplicate and changed-payload transaction IDs, VND ledger, one-time MOCK fulfillment, and cost ledger.
 - [x] Local tests: SePay Python unit suite 13/13; Worker suite 51/51; `npm run check` passed; isolated PostgreSQL 16 Worker E2E 1/1 passed with exact, under/over, late, duplicate, ledger and mock fulfillment assertions.
 - [ ] BLOCKED / NOT VERIFIED: the existing Test Mode API key remains masked and no `SEPAY_TEST_API_TOKEN` encrypted field or read-only SePay API client exists. SePay API auth/query and checklist step **Thử kết nối API** were not executed. The configured HMAC value's match to the Test Mode webhook is also unverified. No sandbox transaction/webhook was triggered.
-- [ ] No migration, staging change, deploy, real transfer, refund, purchase, or checkout enablement. Preserve `PAYMENT_MODE=MOCK` and checkout disabled. Task 14 criteria have not yet been supplied.
+- [ ] No migration, staging change, deploy, real transfer, refund, purchase, or checkout enablement in Task 13. Preserve `PAYMENT_MODE=MOCK` and checkout disabled.
 - Report: [reports/V11_TASK13_SEPAY_OCB_SANDBOX.md](reports/V11_TASK13_SEPAY_OCB_SANDBOX.md).
 
 ## V11 Task 12 — Financial ledger, warranty, and customer support — 2026-12-12
@@ -456,7 +456,15 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 - [x] Verification: Python SePay suite 13/13, Worker 51/51, `npm run check`, isolated PostgreSQL 16 Worker-to-DB E2E 1/1; `git diff --check` passed. The integration uses only fake OCB VA, fake HMAC and mock fulfillment.
 - [x] Source commit `9f0d8ee845606e0c9506f3ec2049ab15b16c0192` is pushed and matches `origin/main`; exact-SHA GitHub Actions [48925725188](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48925725188) passed.
 - [ ] Sandbox API authentication, transaction query, actual SePay Test Mode webhook/HMAC, and dashboard checklist step 8 remain NOT VERIFIED. No reviewed API adapter or encrypted token field exists; do not paste the existing key into chat, logs, plaintext config or GitHub. See [Task 13 report](reports/V11_TASK13_SEPAY_OCB_SANDBOX.md).
-- Task 14 requirements have not been supplied; it remains TODO. No live payment, production change, cloud deploy or secret mutation was performed.
+- Task 14 is recorded below. No live payment, production change, cloud deploy or secret mutation was performed in Task 13.
+
+## V11 Task 14 — Security, cloud reliability and backup — 2026-12-12
+
+- [x] Reviewed Worker/Admin security controls, webhook validation, authorization, CORS/CSRF, SQL/RPC access, public data exposure and retry/idempotency paths. Supabase staging advisor returned no critical/warning issues; read-only catalog inspection found RLS on all public tables, no browser-role direct table reads and no browser-role execution of public security-definer RPCs.
+- [x] Local isolated PostgreSQL 16 backup/restore fixture passed 1/1, preserving checkout-off, order/ledger state and single delivery after restore. No backup artifact was retained.
+- [x] Added security/cloud reliability and backup/restore reports, and a bilingual retention decision matrix to the Terms/Privacy draft. The draft remains unapproved and unpublished.
+- [ ] BLOCKED: Wrangler auth expired, preventing verification of active Worker version, traffic, runtime logs, health, or rollback target. Supabase Free has no automated backup; cloud restore/offsite schedule remains unconfigured. Owner/counsel retention and policy decisions remain open. See [security report](reports/V11_TASK14_SECURITY_CLOUD_RELIABILITY.md) and [backup report](reports/V11_TASK14_BACKUP_RESTORE.md).
+- [ ] No cloud mutation, migration, deploy, payment, purchase, refund, or checkout enablement.
 
 Feature checkpoint: `56ae9d41a6b4ea42c2138c93139acf014c611545` is pushed to `main`; `origin/main` matches. GitHub Actions run [48882657360](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48882657360) passed for this SHA. See [V10.9 checkpoint report](reports/V10_9_CHECKPOINT.md) for local test results and the remaining staging/live gates.
 ## V11.0 Task 01 — overnight orchestration checkpoint — 2026-12-12
