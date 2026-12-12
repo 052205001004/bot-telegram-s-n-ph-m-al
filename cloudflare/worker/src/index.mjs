@@ -572,11 +572,13 @@ async function handleAdminApi(request, env, url, ctx) {
     }
     const endpoint = new URL(`https://canboso.com/api/v2/telegram-buyer/${resource}`);
     endpoint.searchParams.set("key", env.HITMEOW_BUYER_API_KEY);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
     let stage = "fetch";
     try {
-      const response = await fetch(endpoint, {
+      const response = await fetch(endpoint.toString(), {
         redirect: "error",
-        signal: AbortSignal.timeout(8000),
+        signal: controller.signal,
         headers: { accept: "application/json" },
       });
       if (!response.ok) {
@@ -619,8 +621,10 @@ async function handleAdminApi(request, env, url, ctx) {
       }
       return json({ currency: wallet.currency, balance: wallet.balance });
     } catch {
-      console.warn("supplier_read", { resource, stage });
+      console.warn("supplier_read", { resource, stage, timed_out: controller.signal.aborted });
       return json({ error: "supplier_read_unavailable" }, 502);
+    } finally {
+      clearTimeout(timeout);
     }
   }
   if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && !sameOriginRequest(request, url)) {
