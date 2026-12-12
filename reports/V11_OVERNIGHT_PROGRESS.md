@@ -2,7 +2,7 @@
 
 Updated: 2026-12-12 (Asia/Bangkok)
 
-Latest Task 08 source checkpoint: pending publication; see [Task 08 report](V11_TASK08_LOCAL_INVENTORY.md). This extends the existing encrypted Python/local inventory module; it does not connect stock writes to Cloud Admin V2.4.2.
+Latest Task 08 source checkpoint: `cef68893cebc5fa09fa3cc5b3a0f7806e736ef73`, pushed to `main` and remote-matched; exact-SHA GitHub Actions run [48909433495](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48909433495) passed. This extends the existing encrypted Python/local inventory module; it does not connect stock writes to Cloud Admin V2.4.2.
 
 ## Run contract
 
@@ -21,7 +21,7 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 | 05 | TESTED / DEPLOYED | Cart, private customer ownership, mock order creation, coupon and expiry controls shipped in `482b74d6`; CI passed. Public checkout remains disabled. See Task 05 section below. |
 | 06 | IN_PROGRESS / BLOCKED | Python Stars mock flow reused and verified; Worker now promptly rejects pre-checkout while checkout is disabled. Worker/Supabase paid Stars pipeline is not implemented, so invoices remain disabled and `successful_payment` is retryable 503. See [Task 06 report](V11_TASK06_TELEGRAM_STARS.md). |
 | 07 — Hybrid product management | SOURCE TESTED / STAGING APPLIED; CLOUD DEPLOY BLOCKED | Extended canonical catalog/Admin with private direct cost, validated promotional price, explicit channel selection and archive restore. Worker 49/49, syntax checks, PostgreSQL 16 E2E 1/1. Migration `20261212003108` applied and postflight verified. Wrangler auth expired, so active Worker version and live Telegram UI are not verified. Details below. |
-| 08 — Local inventory | SOURCE TESTED / CLOUD ADMIN GAP | Existing encrypted Python inventory now has batch cost/date, expiry-first allocation, committed expiry before payment reservation, quarantine/defective states, masked CSV/XLSX/manual preview, low-stock warning, aggregate export and mock delivery cost ledger. `test_internal_inventory` 15/15 and `test_admin_web` 41/41 pass. Only SQLite MOCK fixtures; shared Worker/Supabase inventory writes remain blocked/out of scope in this slice. See [Task 08 report](V11_TASK08_LOCAL_INVENTORY.md). |
+| 08 — Local inventory | SOURCE TESTED / CI PASSED / CLOUD ADMIN GAP | Existing encrypted Python inventory now has batch cost/date, expiry-first allocation, committed expiry before payment reservation, quarantine/defective states, masked CSV/XLSX/manual preview, low-stock warning, aggregate export and mock delivery cost ledger. `test_internal_inventory` 15/15 and `test_admin_web` 41/41 pass. Commit `cef68893cebc5fa09fa3cc5b3a0f7806e736ef73` is pushed and remote-matched; exact-SHA GitHub Actions passed. Only SQLite MOCK fixtures; shared Worker/Supabase inventory writes remain blocked/out of scope in this slice. See [Task 08 report](V11_TASK08_LOCAL_INVENTORY.md). |
 | 09 | TODO | Task 09 acceptance criteria have not yet been supplied in the active conversation. |
 | 10 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 | 11 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |

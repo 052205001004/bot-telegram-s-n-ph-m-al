@@ -19,6 +19,7 @@ Date: 2026-12-12 (Asia/Bangkok)
 | `test_admin_web` | PASS, 41 tests. Includes CSV text preview, XLSX preview, protected import, aggregate CSV export, no payload leakage, and non-MOCK denial. |
 | `python -m py_compile internal_inventory.py admin_web.py test_internal_inventory.py` | PASS. |
 | `git diff --check` | PASS before final commit. |
+| GitHub Actions | PASS on exact source commit `cef68893cebc5fa09fa3cc5b3a0f7806e736ef73`; [run 48909433495](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48909433495) passed Python, Worker and PostgreSQL mock jobs. |
 | Cloud Worker / shared Supabase integration | NOT CHANGED in this task. The separate Admin V2.4.2 Worker inventory API remains read-only; this implementation completes the existing Python Admin/local inventory module. |
 | Staging / live inventory | NOT TESTED. Only isolated temporary SQLite fixtures were used. |
 
@@ -31,4 +32,4 @@ Date: 2026-12-12 (Asia/Bangkok)
 
 ## Checkpoint
 
-Commit and GitHub Actions SHA are recorded in `V11_OVERNIGHT_PROGRESS.md` after publishing.
+Commit `cef68893cebc5fa09fa3cc5b3a0f7806e736ef73` is pushed to `main` and matches `origin/main`. Exact-SHA GitHub Actions run [48909433495](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48909433495) passed.
