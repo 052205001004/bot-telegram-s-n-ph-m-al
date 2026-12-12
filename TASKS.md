@@ -1,4 +1,14 @@
 
+## V11 Task 12 — Financial ledger, warranty, and customer support — 2026-12-12
+
+- [x] Reuse the existing append-only financial ledger and keep VND, XTR, and USD events separate. Existing finance views already expose per-order/day/month/product contribution only when revenue and cost are paired, and mark net profit unavailable while costs are incomplete.
+- [x] Reuse existing evidence-bound expense entries, owner-approved refund workflow, and isolated non-cash customer compensation credit. Tests cover ownership, duplicate requests, changed-fact idempotency conflicts, actor authorization, amount checks, and append-only history.
+- [x] Reuse warranty/support cases: eligibility begins `UNKNOWN`; owner must record an explicitly verified product policy/expiry; customer ticket/history is owner-scoped; support contact is `@Lehoaibao09`.
+- [x] Add authenticated local Admin financial ledger CSV/XLSX export with existing date/customer/search/type filters, a 10,000-row bound, currency separation, Stars reference redaction and spreadsheet-formula neutralization.
+- [x] Focused local tests: `test_admin_web`, `test_financial_ledger`, `test_refund_approval`, `test_care`, `test_customer_credit`, `test_warranty_telegram`, and `test_support_contact` — **94/94**. Python compile and `git diff --check` pass.
+- [ ] Shared Worker/Supabase Admin finance remains partial: canonical staging ledger is VND-only, bounded read RPC only; cloud export, full cost-completeness/net-profit reporting and shared warranty/customer ownership workflow remain open. No cloud migration/deploy/live claim is made by this slice.
+- Report: [reports/V11_TASK12_FINANCIAL_WARRANTY_SUPPORT.md](reports/V11_TASK12_FINANCIAL_WARRANTY_SUPPORT.md).
+
 ## V11 Task 09 — Owner manual service management — 2026-12-12
 
 - [x] Reuse the canonical hybrid catalog, orders, manual-service jobs, fulfillment and existing Admin/Worker auth; add editable service capacity (default 5), allowed customer-field names and service metadata.

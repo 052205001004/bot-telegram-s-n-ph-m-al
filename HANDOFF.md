@@ -1,4 +1,10 @@
 
+## V11 Task 12 checkpoint — 2026-12-12
+
+Task 12 reuses the existing local append-only financial ledger, separate currency books, evidence-bound expenses, owner-controlled refund approvals, non-cash compensation credit, explicit/unknown warranty policy state, customer-owned tickets, and support contact `@Lehoaibao09`. Added authenticated filtered CSV/XLSX export of the existing local finance ledger with a 10,000-row cap, spreadsheet formula safety, and Telegram Stars reference redaction. Focused test suites passed 94/94; Python compile and `git diff --check` passed. Only isolated fixtures were used; no staging mutation, payment/refund, credit issuance, or deployment occurred.
+
+This is a partial task checkpoint. Worker/Supabase Admin still has a VND-only bounded ledger read and lacks shared warranty ownership, complete cloud cost completeness/net-profit reporting, and finance exports. See [Task 12 report](reports/V11_TASK12_FINANCIAL_WARRANTY_SUPPORT.md). Task 13 criteria have not yet been supplied; keep checkout and live financial actions disabled.
+
 ## V11 Task 09 checkpoint — 2026-12-12
 
 Owner manual-service support reuses the canonical product/order/job model. Worker unit tests pass 50/50 and isolated PostgreSQL 16 Worker E2E passes 1/1, including capacity enforcement, owner-only actions, customer notices, idempotency and refund decision without money movement. Migration `20261212004000_owner_manual_service_management.sql` is applied once on staging (migration version `20261212020123`); RLS, service-role-only RPC access and MOCK/checkout-off are verified. Source commit `6017107e285c7f4afa1787101430e072adb028b1` is pushed and remote-matched; exact-SHA Actions run [48917215229](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48917215229) passed. See [Task 09 report](reports/V11_TASK09_MANUAL_SERVICES.md). Live Worker rollout and Telegram proof remain unverified. Keep all purchases, refunds and checkout disabled.

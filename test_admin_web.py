@@ -307,6 +307,58 @@ class AdminTests(unittest.TestCase):
                 self.assertEqual(request("GET", "/orders/export?format=bad")[0], 400)
                 self.assertEqual(request("GET", "/orders/export?format=xlsx", authenticated=False)[0], 401)
 
+    def test_financial_ledger_csv_xlsx_exports_are_authenticated_filtered_and_formula_safe(self):
+        import csv
+        import io
+        from openpyxl import load_workbook
+
+        with tempfile.TemporaryDirectory() as folder:
+            shop = Shop(Path(folder) / "financial-export.sqlite")
+            shop.seed()
+            order, _ = shop.checkout(41, 1, 1)
+            shop.pay_mock(41, order)
+            other, _ = shop.checkout(42, 1, 1)
+            shop.pay_mock(42, other)
+            shop.financial_ledger.record(
+                idempotency_key="fixture:fee:1", event_type="PAYMENT_FEE", amount=-25,
+                currency="VND", source="admin-fixture", order_id=order, actor=0,
+                evidence="=HYPERLINK(\"https://bad\")",
+            )
+            shop.financial_ledger.record(
+                idempotency_key="fixture:stars-refund:1", event_type="REFUND", amount=-5,
+                currency="XTR", source="TELEGRAM_STARS_REFUND", order_id=order,
+                reference="charge-must-not-export",
+            )
+            with running_admin(shop) as request:
+                self.assertEqual(request("GET", "/payments/export.csv", authenticated=False)[0], 401)
+                status, csv_bytes = request("GET", "/payments/export.csv?owner=41&status=PAYMENT_FEE")
+                self.assertEqual(status, 200)
+                self.assertEqual(request.last_headers["content-type"], "text/csv; charset=utf-8")
+                self.assertIn("bwd-financial-ledger.csv", request.last_headers["content-disposition"])
+                csv_text = csv_bytes.decode("utf-8-sig") if isinstance(csv_bytes, bytes) else csv_bytes.lstrip("\ufeff")
+                csv_rows = list(csv.reader(io.StringIO(csv_text)))
+                self.assertEqual(len(csv_rows), 2)
+                self.assertEqual(csv_rows[1][1], "fixture:fee:1")
+                self.assertEqual(csv_rows[1][2], order)
+                self.assertEqual(csv_rows[1][5:8], ["PAYMENT_FEE", "-25", "VND"])
+                self.assertEqual(csv_rows[1][11], "'=HYPERLINK(\"https://bad\")")
+                self.assertNotIn(other, csv_text)
+                status, xlsx_bytes = request("GET", "/payments/export.xlsx?owner=41&status=REFUND")
+                self.assertEqual(status, 200)
+                self.assertEqual(request.last_headers["content-type"],
+                                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                workbook = load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
+                sheet = workbook["Financial ledger"]
+                self.assertEqual(sheet.max_row, 2)
+                self.assertEqual(sheet["B2"].value, "[redacted]")
+                self.assertEqual(sheet["C2"].value, order)
+                self.assertEqual(sheet["G2"].value, -5)
+                self.assertEqual(sheet["H2"].value, "XTR")
+                self.assertIsNone(sheet["J2"].value, "Telegram Stars charge references stay redacted")
+                self.assertNotIn("charge-must-not-export",
+                                 "\n".join(str(cell.value) for row in sheet.iter_rows() for cell in row))
+                self.assertEqual(request("GET", "/payments/export.bad")[0], 404)
+
     def test_internal_inventory_admin_imports_encrypted_codes_only_in_mock_mode(self):
         from product_admin import ProductAdmin
 

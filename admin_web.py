@@ -357,6 +357,10 @@ def payments_page(shop, page=1, *, page_size=50, filters=None, csrf=""):
     query_values = {key: value for key, value in {
         "date_from": date_from, "date_to": date_to, "owner": owner, "search": search, "status": status,
     }.items() if value}
+    export_query = urlencode(query_values)
+    export_links = (f'<p><a href="/payments/export.csv?{export_query}">Xuất CSV sổ tài chính</a> · '
+                    f'<a href="/payments/export.xlsx?{export_query}">Xuất XLSX sổ tài chính</a> · '
+                    f'Tối đa {FINANCIAL_EXPORT_LIMIT:,} sự kiện mỗi tệp.</p>')
     links = []
     if page > 1:
         links.append(f'<a href="/payments?{urlencode({**query_values, "page": page - 1})}">Trang trước</a>')
@@ -398,7 +402,7 @@ def payments_page(shop, page=1, *, page_size=50, filters=None, csrf=""):
             '<label>Bằng chứng/ghi chú <input name="evidence" maxlength="500" required></label>'
             '<button>Ghi khoản chi</button></form>'
         )
-    return admin_page("Thanh toán", form + table +
+    return admin_page("Thanh toán", form + export_links + table +
                       f'<p>Sổ tài chính: {escape(ledger_summary or "chưa có dữ liệu")} · '
                       f'{ledger_count} sự kiện</p>' + expense_form + ledger_table +
                       f'<p>Trang {page}/{pages} · {total} hồ sơ {" ".join(links)}</p>')
@@ -924,6 +928,98 @@ def export_wallet_xlsx(rows):
                            for key in ("id", "customer_id", "credit_type", "operation", "amount",
                                        "requested_amount", "balance_before", "balance_after", "order_id",
                                        "reason", "actor", "idempotency_key", "created_at")))
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+FINANCIAL_EXPORT_LIMIT = 10_000
+FINANCIAL_EXPORT_COLUMNS = (
+    "id", "idempotency_key", "order_id", "owner", "product", "event_type", "amount", "currency",
+    "source", "reference", "actor", "evidence", "created_at",
+)
+NON_LEDGER_PAYMENT_STATUSES = {
+    "ĐÃ XÁC NHẬN GIẢ LẬP", "ĐÃ HOÀN", "HOÀN CẦN ĐỐI SOÁT", "ĐANG HOÀN TIỀN",
+    "ĐÃ THANH TOÁN", "CHỜ THANH TOÁN", "MOCK CONFIRMED", "REFUNDED",
+    "REFUND REQUIRES RECONCILIATION", "REFUND IN PROGRESS", "PAID", "AWAITING PAYMENT",
+}
+
+
+def financial_ledger_export_rows(shop, *, filters=None, limit=FINANCIAL_EXPORT_LIMIT):
+    """Return a bounded, owner-admin view of immutable financial events."""
+    filters = filters or {}
+    parsed = export_filters(
+        date_from=str(filters.get("date_from", ""))[:10],
+        date_to=str(filters.get("date_to", ""))[:10],
+    )
+    owner = str(filters.get("owner", ""))[:20]
+    search = str(filters.get("search", ""))[:100].strip()
+    event_type = str(filters.get("status", ""))[:40].upper()
+    allowed_types = {"SALE", "REFUND", "SUPPLIER_EXPENSE", "PAYMENT_FEE",
+                     "WARRANTY_EXPENSE", "OPERATING_EXPENSE", "BALANCE_ADJUSTMENT"}
+    if owner and (not owner.isascii() or not owner.isdigit() or len(owner) > 19):
+        raise ValueError("Mã khách phải là số.")
+    if event_type and event_type not in allowed_types:
+        # The payment page also includes payment-rail states. Those have no
+        # matching ledger event type and should export no financial rows.
+        if event_type in NON_LEDGER_PAYMENT_STATUSES:
+            return []
+        raise ValueError("Loại sự kiện tài chính không hợp lệ.")
+    clauses, params = [], []
+    if parsed.date_from:
+        clauses.append("substr(f.created_at,1,10)>=?")
+        params.append(parsed.date_from)
+    if parsed.date_to:
+        clauses.append("substr(f.created_at,1,10)<=?")
+        params.append(parsed.date_to)
+    if owner:
+        clauses.append("CAST(o.owner AS TEXT)=?")
+        params.append(owner)
+    if event_type:
+        clauses.append("f.event_type=?")
+        params.append(event_type)
+    if search:
+        clauses.append("(CAST(f.order_id AS TEXT) LIKE ? OR p.name LIKE ? OR f.source LIKE ? OR f.reference LIKE ?)")
+        params.extend((f"%{search}%", f"%{search}%", f"%{search}%", f"%{search}%"))
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    safe_limit = max(1, min(int(limit), FINANCIAL_EXPORT_LIMIT))
+    with closing(shop.connect()) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "financial_events" not in tables:
+            return []
+        rows = db.execute(
+            "SELECT f.id,CASE WHEN f.source LIKE 'TELEGRAM_STARS%' THEN '[redacted]' ELSE f.idempotency_key END AS idempotency_key,"
+            "f.order_id,o.owner,p.name AS product,f.event_type,f.amount,f.currency,"
+            "f.source,CASE WHEN f.source LIKE 'TELEGRAM_STARS%' THEN NULL ELSE f.reference END AS reference,"
+            "f.actor,f.evidence,f.created_at FROM financial_events f "
+            "LEFT JOIN orders o ON o.id=f.order_id LEFT JOIN products p ON p.id=o.product"
+            + where + " ORDER BY f.id DESC LIMIT ?", (*params, safe_limit + 1),
+        ).fetchall()
+    if len(rows) > safe_limit:
+        raise ValueError(f"Báo cáo vượt quá {safe_limit:,} sự kiện; hãy lọc theo ngày hoặc loại sự kiện.")
+    return rows
+
+
+def export_financial_ledger_csv(rows):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(FINANCIAL_EXPORT_COLUMNS)
+    for row in rows:
+        writer.writerow(tuple(spreadsheet_text(row[key]) if isinstance(row[key], str) else row[key]
+                              for key in FINANCIAL_EXPORT_COLUMNS))
+    return output.getvalue().encode("utf-8-sig")
+
+
+def export_financial_ledger_xlsx(rows):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Financial ledger"
+    sheet.append(FINANCIAL_EXPORT_COLUMNS)
+    for row in rows:
+        sheet.append(tuple(spreadsheet_text(row[key]) if isinstance(row[key], str) else row[key]
+                           for key in FINANCIAL_EXPORT_COLUMNS))
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = sheet.dimensions
     output = io.BytesIO()
@@ -2632,6 +2728,35 @@ def handler_for(shop, password, *, mode="MOCK", telegram_call=None, notify_custo
                         self.respond(400, admin_page("Thanh toán", f"<p>{escape(str(error))}</p>"))
                         return
                     self.respond(200, html)
+                elif parsed.path in ("/payments/export.csv", "/payments/export.xlsx"):
+                    format_name = parsed.path.rsplit(".", 1)[-1]
+                    if format_name not in ("csv", "xlsx"):
+                        self.respond(400)
+                        return
+                    export_values = {key: query.get(key, [""])[0]
+                                     for key in ("date_from", "date_to", "owner", "search", "status")}
+                    if (len(export_values["owner"]) > 19 or len(export_values["search"]) > 100
+                            or len(export_values["status"]) > 64):
+                        self.respond(400)
+                        return
+                    try:
+                        rows = financial_ledger_export_rows(shop, filters=export_values)
+                        if format_name == "csv":
+                            data = export_financial_ledger_csv(rows)
+                            mime_type = "text/csv; charset=utf-8"
+                            filename = "bwd-financial-ledger.csv"
+                        else:
+                            data = export_financial_ledger_xlsx(rows)
+                            mime_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                            filename = "bwd-financial-ledger.xlsx"
+                    except ValueError as error:
+                        self.respond(400, admin_page("Thanh toán", f"<p>{escape(str(error))}</p>"))
+                        return
+                    self.respond(200, data, (
+                        ("Content-Disposition", f'attachment; filename="{filename}"'),
+                        ("X-Content-Type-Options", "nosniff"),
+                        ("Cache-Control", "no-store"),
+                    ), content_type=mime_type)
                 elif parsed.path.startswith("/warranty-attachments/"):
                     if shop.warranty_attachments is None:
                         self.respond(404)
