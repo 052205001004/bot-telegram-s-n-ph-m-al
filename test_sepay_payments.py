@@ -22,7 +22,7 @@ class SePayPaymentsTests(unittest.TestCase):
         self.secret = "fixture-webhook-secret"
         self.config = SePayConfig(
             enabled=True, mode="SANDBOX", bank_code="OCB", account_number="0123456789",
-            virtual_account="VA123456", account_name="TEST ACCOUNT", webhook_secret=self.secret,
+            virtual_account="SBSEPAYX9KA2B7MN4QR", account_name="TEST ACCOUNT", webhook_secret=self.secret,
             event_encryption_key=bytes(range(32)),
         )
         self.payments = SePayPayments(self.path, self.config)
@@ -39,7 +39,7 @@ class SePayPaymentsTests(unittest.TestCase):
             "gateway": "OCB",
             "transactionDate": "2027-01-01 19:00:00",
             "accountNumber": "0123456789",
-            "subAccount": "VA123456",
+            "subAccount": "SBSEPAYX9KA2B7MN4QR",
             "code": "ORDER123",
             "content": "ORDER123",
             "transferType": "in",
@@ -70,7 +70,7 @@ class SePayPaymentsTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row[0], "6789")
         self.assertNotIn(b"0123456789", row[1])
-        self.assertNotIn(b"VA123456", row[1])
+        self.assertNotIn(b"SBSEPAYX9KA2B7MN4QR", row[1])
         self.assertEqual(len(row[2]), 64)
 
     def test_same_provider_id_with_changed_payload_is_rejected(self):
@@ -173,13 +173,13 @@ class SePayPaymentsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "configuration is incomplete"):
             SePayPayments(self.path, SePayConfig(
                 enabled=True, mode="SANDBOX", bank_code="OCB", account_number="0123456789",
-                virtual_account="VA123456", account_name="TEST ACCOUNT", webhook_secret="",
+                virtual_account="SBSEPAYX9KA2B7MN4QR", account_name="TEST ACCOUNT", webhook_secret="",
                 event_encryption_key=bytes(range(32)),
             ))
         with self.assertRaisesRegex(ValueError, "configuration is incomplete"):
             SePayPayments(self.path, SePayConfig(
                 enabled=True, mode="LIVE_VERIFIED", bank_code="OCB", account_number="0123456789",
-                virtual_account="VA123456", account_name="TEST ACCOUNT", webhook_secret=self.secret,
+                virtual_account="SBSEPAYX9KA2B7MN4QR", account_name="TEST ACCOUNT", webhook_secret=self.secret,
                 event_encryption_key=bytes(range(32)),
             ))
 
@@ -190,13 +190,13 @@ class SePayPaymentsTests(unittest.TestCase):
 
     def test_sepay_configuration_defaults_to_disabled_mock_and_masks_account_values(self):
         config = SePayConfig(enabled=True, mode="SANDBOX", bank_code="OCB",
-                             account_number="0123456789", virtual_account="VA123456",
+                             account_number="0123456789", virtual_account="SBSEPAYX9KA2B7MN4QR",
                              account_name="PRIVATE NAME", webhook_secret="PRIVATE SECRET",
                              event_encryption_key=bytes(range(32)))
         status = config.safe_status()
         self.assertEqual(status["mode"], "SANDBOX")
         self.assertEqual(status["account_last4"], "6789")
-        self.assertEqual(status["virtual_account_last4"], "3456")
+        self.assertEqual(status["virtual_account_last4"], "N4QR")
         self.assertNotIn("PRIVATE NAME", repr(config))
         self.assertNotIn("PRIVATE SECRET", repr(config))
 

@@ -29,7 +29,7 @@ function sandboxEnv(overrides = {}) {
     SUPPLIER_MODE: "MOCK",
     CHECKOUT_ENABLED: "0",
     OCB_ACCOUNT_NUMBER: "1234567890",
-    OCB_VIRTUAL_ACCOUNT: "SBX12345",
+    OCB_VIRTUAL_ACCOUNT: "SBSEPAYX9KA2B7MN4QR",
     SEPAY_WEBHOOK_SECRET: secret,
     WEBHOOK_EVENT_ENCRYPTION_KEY: "2".repeat(64),
     SUPABASE_URL: "https://db.example.invalid",
@@ -65,9 +65,14 @@ test("checkout is disabled by default and rejects LIVE mode", async () => {
 });
 
 test("VietQR renderer creates a dynamic local PNG from mock account settings", async () => {
-  const env = { VIETQR_BANK_BIN: "970448", VIETQR_ACCOUNT_NUMBER: "1234567890", VIETQR_ACCOUNT_NAME: "LHB SANDBOX TEST" };
-  env.OCB_ACCOUNT_NUMBER = env.VIETQR_ACCOUNT_NUMBER;
+  const env = {
+    VIETQR_BANK_BIN: "970448", VIETQR_ACCOUNT_NUMBER: "1234567890", VIETQR_ACCOUNT_NAME: "LHB SANDBOX TEST",
+    OCB_ACCOUNT_NUMBER: "1234567890", OCB_VIRTUAL_ACCOUNT: "SBSEPAYX9KA2B7MN4QR",
+  };
   assert.equal(__test.dynamicVietQrReady(env), true);
+  assert.equal(__test.vietQrInput(env, { amount_vnd: 180000, reference: "TEST1234567890ABCDEF" }).accountNo, env.OCB_VIRTUAL_ACCOUNT);
+  assert.equal(__test.vietQrInput(env, { amount_vnd: 180000, reference: "TEST1234567890ABCDEF" }).amount, 180000);
+  assert.equal(__test.dynamicVietQrReady({ ...env, OCB_VIRTUAL_ACCOUNT: "123456" }), false, "OCB sandbox QR requires an official Test Mode VA");
   const qr = await __test.buildVietQr(env, { amount_vnd: 180000, reference: "TEST1234567890ABCDEF" });
   assert.match(qr, /^data:image\/png;base64,/);
   const invalid = await __test.buildVietQr(env, { amount_vnd: 180000, reference: "TOO-LONG-REFERENCE-12345678901234567890" });
@@ -81,7 +86,7 @@ test("checkout stays disabled when no dedicated sandbox payment destination is c
     SEPAY_PAYMENT_REFERENCE_PREFIX: "TEST",
     STORE_TERMS_VERSION: "v1", STORE_TERMS_URL: "https://shop.example/terms",
     SUPABASE_URL: "https://db.example.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture",
-    OCB_ACCOUNT_NUMBER: "1234567890", OCB_VIRTUAL_ACCOUNT: "SBX12345",
+    OCB_ACCOUNT_NUMBER: "1234567890", OCB_VIRTUAL_ACCOUNT: "SBSEPAYX9KA2B7MN4QR",
   }, { mode: "MOCK", checkout_enabled: true, payment_code_prefix: "TEST" });
   assert.equal(__test.dynamicVietQrReady({ LOCAL_QR_RENDERER_READY: "1" }), false);
   assert.equal(config.checkout_enabled, false);
@@ -266,7 +271,7 @@ test("authenticated webhook calls the atomic RPC and returns SePay's exact deliv
       gateway: "OCB",
       transactionDate: "2026-12-11 12:00:00",
       accountNumber: "1234567890",
-      subAccount: "SBX12345",
+      subAccount: "SBSEPAYX9KA2B7MN4QR",
       code: "TESTORDER123",
       transferType: "in",
       transferAmount: 180000,
@@ -311,7 +316,7 @@ test("durably recorded unmatched payments are acknowledged without confirming an
   try {
     const event = {
       id: 8124, gateway: "OCB", transactionDate: "2026-12-11 12:00:00", accountNumber: "1234567890",
-      subAccount: "SBX12345", code: "TESTORDER123", transferType: "in", transferAmount: 1000,
+      subAccount: "SBSEPAYX9KA2B7MN4QR", code: "TESTORDER123", transferType: "in", transferAmount: 1000,
     };
     const body = new TextEncoder().encode(JSON.stringify(event));
     const timestamp = String(Math.floor(Date.now() / 1000));

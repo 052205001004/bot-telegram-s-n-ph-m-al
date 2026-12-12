@@ -1,5 +1,9 @@
 # Owner actions required — V10 staging gates
 
+## V11 Task 13 SePay update — 2026-12-12
+
+The SePay MCP is available in the current session and was used read-only for official docs only. It was not used to read bank/transaction data or to test the masked Test Mode API key. The existing Test Mode key remains masked. No `SEPAY_TEST_API_TOKEN` encrypted Worker binding or source API client exists, so there is no safe configured field to receive it yet. Do not create a duplicate key or paste it into chat/repository. The final **Thử kết nối API** step and authenticated Test Mode transaction query remain unverified. Once a reviewed read-only adapter and secret binding are added, enter the existing Test Mode key only into that encrypted staging secret field.
+
 Updated 2026-12-11. Owner authorized use of the already verified private Telegram identity for staging administration and notifications. Cloudflare shows `TELEGRAM_ADMIN_IDS` and `TELEGRAM_OWNER_CHAT_ID` as encrypted Secrets on the Production environment of the staging-named Worker. Source commit `bcf0d3f0963ea6dcabd2963b5117d51ec44241ce` is deployed as Ready version `44f448c6`; the later docs-only build created no Worker version. The active panel shows `0ad56112` at 0% traffic and 0 requests/sec; version-specific and canonical `/api/config` remain MOCK with checkout and payments disabled. This does not establish Telegram traffic. The numeric value is intentionally not recorded here or in source. A live owner fixture create/archive and `/admin` help reply were verified in the earlier `e5fa53c5` checkpoint; service/order workflows and notification delivery still need implementation or a safe trigger. No real payment, supplier purchase, refund, or sale was performed.
 
 ## Credential and permission inventory

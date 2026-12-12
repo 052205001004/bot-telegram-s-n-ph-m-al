@@ -37,7 +37,7 @@ const dbKey = "local-integration-fixture-only";
 const adapterErrors = [];
 const webhookSecret = "local-webhook-fixture-only";
 const ocAccount = "1234567890";
-const virtualAccount = "SBX12345";
+const virtualAccount = "SBSEPAYX9KA2B7MN4QR";
 const serviceEnv = {
   PAYMENT_MODE: "SANDBOX",
   SUPPLIER_MODE: "MOCK",
@@ -465,6 +465,58 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     const duplicateResponse = await worker.fetch(webhookRequest(), env);
     assert.equal(duplicateResponse.status, 200, JSON.stringify(adapterErrors));
     assert.deepEqual(await duplicateResponse.json(), { success: true }, JSON.stringify(adapterErrors));
+
+    // Exercise amount mismatches, late money, conflicting provider-id replays,
+    // and a second payment through the same Worker→PostgreSQL RPC boundary.
+    psql("update public.web_store_products set stock_on_hand=20 where id='" + fixtureId + "'");
+    async function createPaymentOrder(idempotencyKey) {
+      const response = await worker.fetch(new Request("https://shop.example.invalid/api/orders", {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": idempotencyKey },
+        body: JSON.stringify({ locale: "en", lines: [{ product_id: fixtureId, quantity: 1 }], access_token: accessToken,
+          terms_version: env.STORE_TERMS_VERSION, terms_accepted: true }),
+      }), env);
+      assert.equal(response.status, 201);
+      return response.json();
+    }
+    async function sendFakeSePayEvent(fakeEvent) {
+      const eventBody = new TextEncoder().encode(JSON.stringify(fakeEvent));
+      const sentAt = String(Math.floor(Date.now() / 1000));
+      return worker.fetch(new Request("https://shop.example.invalid/webhooks/sepay", {
+        method: "POST", headers: { "x-sepay-timestamp": sentAt, "x-sepay-signature": await hmac(sentAt, eventBody) }, body: eventBody,
+      }), env);
+    }
+    const underpaidOrder = await createPaymentOrder("local-e2e-underpay-001");
+    for (const [id, amount] of [[910000010, underpaidOrder.payment.amount_vnd - 1], [910000011, underpaidOrder.payment.amount_vnd + 1]]) {
+      const response = await sendFakeSePayEvent({ id, gateway: "OCB", transactionDate: vietnamTime(new Date(Date.now() + 1000)),
+        accountNumber: ocAccount, subAccount: virtualAccount, code: underpaidOrder.payment.reference,
+        transferType: "in", transferAmount: amount, referenceCode: `FAKE-LOCAL-${id}` });
+      assert.equal(response.status, 200, "under/overpayment is durably reviewed and acknowledged to SePay");
+      assert.deepEqual(await response.json(), { success: true });
+    }
+    assert.equal(psql(`select state from public.web_store_orders where id='${underpaidOrder.id}'::uuid`), "pending_payment");
+    assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${underpaidOrder.id}'::uuid`), "0", "wrong amounts do not post payment or fulfillment ledger entries");
+    assert.equal(psql(`select count(*)::text from public.web_store_review_events where reason='amount_mismatch'`), "2");
+
+    const lateOrder = await createPaymentOrder("local-e2e-late-payment-001");
+    psql(`update public.web_store_payment_intents set created_at=now()-interval '1 hour', expires_at=now()-interval '10 seconds' where order_id='${lateOrder.id}'::uuid`);
+    assert.equal(psql(`select (expires_at<now())::text from public.web_store_payment_intents where order_id='${lateOrder.id}'::uuid`), "true", "late-payment fixture is already expired before delivery");
+    const lateResponse = await sendFakeSePayEvent({ id: 910000012, gateway: "OCB", transactionDate: vietnamTime(new Date()),
+      accountNumber: ocAccount, subAccount: virtualAccount, code: lateOrder.payment.reference,
+      transferType: "in", transferAmount: lateOrder.payment.amount_vnd, referenceCode: "FAKE-LOCAL-LATE" });
+    assert.equal(lateResponse.status, 200);
+    assert.equal(psql(`select state from public.web_store_orders where id='${lateOrder.id}'::uuid`), "expired", psql(`select json_build_object('intent',(select status from public.web_store_payment_intents where order_id='${lateOrder.id}'::uuid),'event',(select json_build_object('outcome',outcome,'reason',reason,'transaction_at',transaction_at) from public.web_store_payment_events where transaction_id=910000012))::text`));
+    assert.equal(psql(`select status from public.web_store_payment_intents where order_id='${lateOrder.id}'::uuid`), "expired");
+    assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${lateOrder.id}'::uuid`), "0", "late payment remains review-only");
+
+    const changedReplay = await sendFakeSePayEvent({ ...event, transferAmount: event.transferAmount - 1 });
+    assert.equal(changedReplay.status, 200, "changed duplicate is durably quarantined");
+    assert.equal(psql("select count(*)::text from public.web_store_review_events where reason='transaction_id_payload_conflict'"), "1");
+    const secondPayment = await sendFakeSePayEvent({ ...event, id: 910000013, referenceCode: "FAKE-LOCAL-SECOND" });
+    assert.equal(secondPayment.status, 200);
+    assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${order.id}'::uuid and entry_type='customer_payment'`), "1", "a second transfer never records a second sale");
+    assert.equal(psql(`select count(*)::text from public.web_store_fulfillment_jobs where order_id='${order.id}'::uuid`), "1", "a second transfer never creates a second fulfillment job");
+    psql("update public.web_store_products set stock_on_hand=2,stock_reserved=2 where id='" + fixtureId + "'");
 
     const telegramSecret = "local-telegram-secret-fixture-only";
     const telegramEnv = { ...env, TELEGRAM_WEBHOOK_SECRET: telegramSecret, TELEGRAM_BOT_TOKEN: "local-mock-telegram-token-only", TELEGRAM_ADMIN_IDS: "88001" };

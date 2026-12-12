@@ -1,5 +1,9 @@
 # SePay OCB integration — V10 continuation
 
+## V11 Task 13 superseding checkpoint — 2026-12-12
+
+The historical notes below describe earlier sessions and may say the SePay MCP was unavailable, no local QR renderer existed, or the Worker used a different runtime configuration. For the current Task 13 evidence, use [V11 Task 13 report](V11_TASK13_SEPAY_OCB_SANDBOX.md): SePay MCP is available for read-only developer documentation, the OCB VietQR source now uses the documented Test Mode VA, and API-key/HMAC/live Sandbox acceptance remains explicitly unverified. No account or transaction data was fetched through MCP, and no production or staging configuration was changed.
+
 ## Fresh Test Mode / Telegram 503 check — 2026-12-12
 
 - SePay Skill v1.0.4 is loaded. No SePay MCP is connected and the `sepay` CLI is not installed. No package or MCP was installed.

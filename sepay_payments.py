@@ -62,7 +62,8 @@ class SePayConfig:
     def validate(self):
         if (not self.enabled or self.mode not in {"MOCK", "SANDBOX"}
                 or self.bank_code.upper() != "OCB" or not self.account_number.isdigit()
-                or not self.virtual_account or not self.account_name or not self.webhook_secret
+                or not re.fullmatch(r"SBSEPAY[A-Z0-9]{12}", self.virtual_account)
+                or not self.account_name or not self.webhook_secret
                 or len(self.event_encryption_key) != 32):
             raise ValueError("SePay mock/sandbox is disabled or its OCB configuration is incomplete.")
 

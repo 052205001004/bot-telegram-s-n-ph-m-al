@@ -31,22 +31,32 @@ function dynamicVietQrReady(env) {
     env?.VIETQR_BANK_BIN === "970448"
     && /^[0-9]{6,19}$/.test(env?.VIETQR_ACCOUNT_NUMBER || "")
     && env.VIETQR_ACCOUNT_NUMBER === env.OCB_ACCOUNT_NUMBER
+    // SePay Test Mode OCB requires its official SBSEPAY virtual account in
+    // the VietQR receiver field. The linked bank account is only a consistency
+    // check; using it as the QR account would bypass the required OCB VA.
+    && /^SBSEPAY[A-Z0-9]{12}$/.test(env.OCB_VIRTUAL_ACCOUNT || "")
     && /^[A-Z0-9 ]{5,50}$/.test(env?.VIETQR_ACCOUNT_NAME || "")
   );
 }
 
-async function buildVietQr(env, payment) {
+function vietQrInput(env, payment) {
   if (!dynamicVietQrReady(env) || !payment || !Number.isSafeInteger(payment.amount_vnd)
       || payment.amount_vnd < 1 || typeof payment.reference !== "string"
       || !/^[A-Z0-9]{3,9}[A-F0-9]{16}$/.test(payment.reference)) return null;
-  const result = await generateQR({
+  return {
     acqId: env.VIETQR_BANK_BIN,
-    accountNo: env.VIETQR_ACCOUNT_NUMBER,
+    accountNo: env.OCB_VIRTUAL_ACCOUNT,
     accountName: env.VIETQR_ACCOUNT_NAME,
     amount: payment.amount_vnd,
     addInfo: payment.reference,
     media: "png",
-  });
+  };
+}
+
+async function buildVietQr(env, payment) {
+  const input = vietQrInput(env, payment);
+  if (!input) return null;
+  const result = await generateQR(input);
   const qr = result?.data?.qrDataURL;
   return result?.code === "00" && typeof qr === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(qr) ? qr : null;
 }
@@ -1447,4 +1457,4 @@ export default {
   },
 };
 
-export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, buildVietQr, supabaseApiHeaders, privateTelegramStart, privateTelegramCommand, privateTelegramCallback, telegramUpdateRequestKey, telegramAdminAllowed, ensureTelegramWebhook, sendOwnerNotificationOne, sendCustomerServiceNotificationOne, verifyTelegramLoginPayload, createAdminSession, verifyAdminSession, ADMIN_SESSION_COOKIE };
+export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, vietQrInput, buildVietQr, supabaseApiHeaders, privateTelegramStart, privateTelegramCommand, privateTelegramCallback, telegramUpdateRequestKey, telegramAdminAllowed, ensureTelegramWebhook, sendOwnerNotificationOne, sendCustomerServiceNotificationOne, verifyTelegramLoginPayload, createAdminSession, verifyAdminSession, ADMIN_SESSION_COOKIE };

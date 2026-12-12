@@ -1,4 +1,14 @@
 
+## V11 Task 13 — SePay OCB sandbox backend — 2026-12-12
+
+- [x] Read official SePay docs through the connected read-only SePay MCP. Confirmed Test Mode API v2 base, Bearer authentication, the `/bank-accounts` connection check, OCB Test Mode official VA format, OCB VA requirement for VietQR, and HMAC timestamp/raw-body contract. No SePay account data or transactions were read through MCP; no write tool or permission expansion was used.
+- [x] Fixed OCB QR receiver selection: local VietQR now uses the official Test Mode `SBSEPAY` + 12-character virtual account, not the linked bank account number. Exact amount, payment code, OCB BIN, and root-account consistency checks remain server-owned. Python mock adapter rejects non-OCB sandbox VA shapes.
+- [x] Worker webhook fixtures cover missing/invalid/stale signature rejection, documented HMAC over raw body, durable RPC acknowledgment, and failure retry. PostgreSQL harness covers exact verified payment, under/overpayment review, late payment expiry, duplicate and changed-payload transaction IDs, VND ledger, one-time MOCK fulfillment, and cost ledger.
+- [x] Local tests: SePay Python unit suite 13/13; Worker suite 51/51; `npm run check` passed; isolated PostgreSQL 16 Worker E2E 1/1 passed with exact, under/over, late, duplicate, ledger and mock fulfillment assertions.
+- [ ] BLOCKED / NOT VERIFIED: the existing Test Mode API key remains masked and no `SEPAY_TEST_API_TOKEN` encrypted field or read-only SePay API client exists. SePay API auth/query and checklist step **Thử kết nối API** were not executed. The configured HMAC value's match to the Test Mode webhook is also unverified. No sandbox transaction/webhook was triggered.
+- [ ] No migration, staging change, deploy, real transfer, refund, purchase, or checkout enablement. Preserve `PAYMENT_MODE=MOCK` and checkout disabled. Task 14 criteria have not yet been supplied.
+- Report: [reports/V11_TASK13_SEPAY_OCB_SANDBOX.md](reports/V11_TASK13_SEPAY_OCB_SANDBOX.md).
+
 ## V11 Task 12 — Financial ledger, warranty, and customer support — 2026-12-12
 
 - [x] Reuse the existing append-only financial ledger and keep VND, XTR, and USD events separate. Existing finance views already expose per-order/day/month/product contribution only when revenue and cost are paired, and mark net profit unavailable while costs are incomplete.
@@ -77,6 +87,8 @@ See [Task 07 report](reports/V11_TASK07_HYBRID_PRODUCTS.md) and [overnight progr
 - [ ] Remaining Telegram journeys not included in this slice: customer cart/orders/account, warranty request/history, and richer owner controls. Direct support link works. Do not label the full V10.7 Telegram feature set complete.
 
 ## SePay Test Mode / Telegram 503 verification — 2026-12-12
+
+Historical checkpoint from the earlier Codex session. Its statement that no SePay MCP was connected is superseded by V11 Task 13 below, where this session used the now-available read-only MCP for official documentation only.
 
 - [x] SePay Skill v1.0.4 loaded. No SePay MCP is connected and the `sepay` CLI is unavailable; no package/MCP was installed.
 - [x] Owner dashboard shows one active Test Mode API Access entry named `LHBAppPremiumAI Shop test mode`; only the masked value was observed. The setup checklist remains 7/8. Clicking **Thử kết nối API** returns to API Access and does not perform or display an authentication result.

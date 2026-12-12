@@ -6,7 +6,7 @@ Task 11 adds an accessible 430px left-opening Admin drawer, fixes logout failure
 
 ## Run contract
 
-This run continues V10.1–V10.9 on `main` without changing the customer-website branch. Detailed acceptance criteria have been supplied through Task 12. Tasks 13–15 remain TODO until their criteria are supplied. No requirements or pass states are inferred.
+This run continues V10.1–V10.9 on `main` without changing the customer-website branch. Detailed acceptance criteria have been supplied through Task 13. Tasks 14–15 remain TODO until their criteria are supplied. No requirements or pass states are inferred.
 
 Exit predicate for each numbered task: its actual requested behavior is implemented or verified at the requested environment, the relevant checks pass, evidence is linked here, and any commit/deploy is identified. For live bot or cloud claims, a local test or static asset response alone is not sufficient.
 
@@ -26,7 +26,7 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 | 10 — Telegram Admin | PARTIAL / SOURCE TESTED / STAGING APPLIED | Owner-only `/admin`, bounded read screens, audited publish/hide, forged callback rejection. Unit tests 51/51; PostgreSQL 16 integration 1/1; check passes. Migration `20261212023617` verified. Wrangler auth expired blocks deploy/live acceptance. Product/category forms and customer/warranty/refund/credit/notification/supplier workflows remain gaps; see [Task 10 report](V11_TASK10_TELEGRAM_ADMIN.md). |
 | 11 — Approved Admin Command Center integration | PARTIAL / SOURCE TESTED / LIVE STAGING BLOCKED | Existing Admin backend reused. Local Playwright fixture check at 430×932, 768×1024 and 1440×900 verifies no viewport overflow, table-local scrolling, left drawer, keyboard close and catalog navigation. Worker 51/51; PostgreSQL 16 integration 1/1; `npm run check` and Admin JS syntax pass. ZIP UI is bundled with customer/demo app and mock adapter; exact approved visual import, missing API areas, authenticated staging browser acceptance and deploy remain open. See [Task 11 report](V11_TASK11_ADMIN_INTEGRATION.md). |
 | 12 — Financial ledger, warranty and customer support | PARTIAL / SOURCE TESTED | Existing Python append-only finance, separated VND/XTR/USD, isolated compensation credit, owner-approved refunds, explicit warranty eligibility, and owner support were verified. Added authenticated filtered CSV/XLSX export; focused suites 94/94. Shared Worker/Supabase admin still lacks full ledger, warranty/customer ownership, export and complete net-profit integration. See [Task 12 report](V11_TASK12_FINANCIAL_WARRANTY_SUPPORT.md). |
-| 13 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 13 — SePay OCB sandbox backend | TESTED / SANDBOX BLOCKED | Read-only SePay docs confirmed the sandbox/API/HMAC/OCB VA contracts. Fixed OCB QR generation to use the official Test Mode VA. Python 13/13, Worker 51/51, syntax check, and isolated PostgreSQL Worker E2E 1/1 pass, including exact, under/over, late, and duplicate events plus one-time ledger/fulfillment. SePay API key auth, actual Test Mode delivery, and HMAC match remain blocked; see [Task 13 report](V11_TASK13_SEPAY_OCB_SANDBOX.md). |
 | 14 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 | 15 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
 
