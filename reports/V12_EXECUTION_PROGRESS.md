@@ -37,13 +37,15 @@ Baseline `bbb1cabf50cbf3e29005e52a1b71fad778852b3f` matched `origin/main` on 12 
 - Python regression: `.venv\Scripts\python.exe -m unittest` — 456 tests passed.
 - Worker unit/proxy suite: `npm test` — 56 passed. Worker/test syntax checks and Admin JS syntax check passed; `git diff --check` passed.
 - Isolated PostgreSQL 16 Worker E2E: 1 passed. Fixtures covered invoice creation and checkout lock, invalid payload/amount/currency/owner, pre-checkout timeout, transactional ledger rollback and retry, late `successful_payment` acceptance after lock, concurrent duplicate/conflicting charge IDs, XTR ledger idempotency, MOCK inventory delivery, refund adapter hard-off, owner refund review/reconciliation idempotency and audit, signed fake OCB unknown-reference matching, checkout-off SANDBOX reconciliation, and backup/restore. Synthetic events stayed inside temporary PostgreSQL; no external payment, refund or purchase occurred.
-- Supabase staging currently records `telegram_stars_payment_engine` as `20261212122208` and `sepay_manual_reconciliation` as `20261212122242`. Preflight before applying the lock/reconciliation safety migration confirmed `20261212037000` is absent and database settings remain `mode=MOCK`, `checkout_enabled=false`. Source rollout and migration `20261212037000_payment_lock_and_reconciliation_safety.sql` are pending push.
-- Cloudflare secrets were checked by name only; no secret values were read. Existing `/api/config` returned `MOCK`, `checkout_enabled=false`, `payments_enabled=false`. Before this source rollout, Worker version `9b312220-dcfe-4be5-a7af-bf4866554e57` had 100% staging traffic.
+- Supabase staging records `telegram_stars_payment_engine` as `20261212122208`, `sepay_manual_reconciliation` as `20261212122242`, and `payment_lock_and_reconciliation_safety` as `20261212125811`. Postflight confirmed the new capacity helper and both reconciliation RPCs exist; `service_role` can execute required payment/reconciliation RPCs, `anon` cannot, and database settings remain `mode=MOCK`, `checkout_enabled=false`.
+- Commit `7b247009d4862bc06db092938b3c5807c7187a9b` was pushed to `main`. GitHub Actions run `48976874763` passed Python, Worker, and PostgreSQL mock jobs.
+- Wrangler deployed Worker version `2884901c-1a4f-4b25-a667-0539043da3cb`; Cloudflare reports 100% staging traffic on that version. Public `/api/config` returned `MOCK`, `checkout_enabled=false`, and `payments_enabled=false`. The Admin page and updated script returned HTTP 200 and included the new reconciliation wording. A short error-filtered Wrangler tail during the smoke check showed no Worker errors.
+- Cloudflare secret names were checked without reading values. No keys or secret values were changed or printed.
 
 ### Acceptance gates
 
 - `STARS_MOCK_INTEGRATION_VERIFIED`: PASS in disposable local PostgreSQL only.
-- `STARS_IMPLEMENTATION_COMPLETE`: pending migration 37000, source push, staging Worker rollout and runtime postflight.
+- `STARS_IMPLEMENTATION_COMPLETE`: PASS for source, migration, CI, staging rollout and runtime configuration. This does not claim a live payment.
 - `STARS_LIVE_PAYMENT_NOT_TESTED`: true. Owner does not use Telegram Test Server; no Stars were charged and no invoice was created on the real bot.
 - `SEPAY_HMAC_VERIFIED`: prior 1,000 VND Test Mode evidence remains historical. The real staging 1,000 VND event still has no accepted order match. `SEPAY_ORDER_RECONCILIATION_VERIFIED`: local fixture only; no real staging event was reconciled.
 - Staging remains `PAYMENT_MODE=MOCK`, `SUPPLIER_MODE=MOCK`, `CHECKOUT_ENABLED=0`; Stars and refund feature flags are `0`. No sale, real purchase, real refund or cost was created.
