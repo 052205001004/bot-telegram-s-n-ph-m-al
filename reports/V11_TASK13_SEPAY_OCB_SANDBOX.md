@@ -6,6 +6,8 @@
 
 The SePay MCP is available in this Codex session. It was used only for official developer documentation (`list_docs` / `fetch_content`); no account/transaction data was fetched and no write tool, webhook replay, or permission change was used. This read-only MCP connection does not run requests with the owner's separate Test Mode API Access token.
 
+Source checkpoint `9f0d8ee845606e0c9506f3ec2049ab15b16c0192` was pushed to `main`; the fetched remote branch SHA matches. Exact-SHA GitHub Actions run [48925725188](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48925725188) passed both the Worker/PostgreSQL mock job and Python test job.
+
 Official SePay documentation establishes:
 
 - Test Mode API v2 uses `https://userapi-sandbox.sepay.vn/v2`; the documented connection check is `GET /bank-accounts` with `Authorization: Bearer <Test Mode token>`. Test and live tokens/hosts are isolated. The token must not be copied into chat or GitHub. Sources: [Sandbox API v2](https://developer.sepay.vn/vi/sepay-api/v2/sandbox), [Test Mode API Access](https://developer.sepay.vn/vi/tien-ich-khac/test-mode/api-access).

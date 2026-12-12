@@ -449,6 +449,15 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 - [ ] Cloudflare deployment/version/traffic and fresh Telegram menu replies remain unverified in this session. Wrangler, Cloudflare token, dashboard/log connector are unavailable. Do not report `TELEGRAM_MENU_VERIFIED` or Admin live acceptance as PASS.
 - [ ] SePay MCP is read-only; this does not verify Test Mode API authentication or complete the 7/8 API setup checklist. No sandbox key was read or used.
 
+## V11 Task 13 — SePay OCB sandbox backend — 2026-12-12
+
+- [x] Used the connected SePay MCP only for official developer documentation. Confirmed sandbox v2 auth/check endpoint, OCB Test Mode VA contract, VietQR receiver requirement, and webhook HMAC/timestamp contract. The dashboard API key remains masked; no key or HMAC was read.
+- [x] Corrected OCB VietQR generation to use the OCB Test Mode virtual account rather than the numeric root account; malformed VA fails closed. Payment mode remains MOCK and checkout disabled.
+- [x] Verification: Python SePay suite 13/13, Worker 51/51, `npm run check`, isolated PostgreSQL 16 Worker-to-DB E2E 1/1; `git diff --check` passed. The integration uses only fake OCB VA, fake HMAC and mock fulfillment.
+- [x] Source commit `9f0d8ee845606e0c9506f3ec2049ab15b16c0192` is pushed and matches `origin/main`; exact-SHA GitHub Actions [48925725188](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48925725188) passed.
+- [ ] Sandbox API authentication, transaction query, actual SePay Test Mode webhook/HMAC, and dashboard checklist step 8 remain NOT VERIFIED. No reviewed API adapter or encrypted token field exists; do not paste the existing key into chat, logs, plaintext config or GitHub. See [Task 13 report](reports/V11_TASK13_SEPAY_OCB_SANDBOX.md).
+- Task 14 requirements have not been supplied; it remains TODO. No live payment, production change, cloud deploy or secret mutation was performed.
+
 Feature checkpoint: `56ae9d41a6b4ea42c2138c93139acf014c611545` is pushed to `main`; `origin/main` matches. GitHub Actions run [48882657360](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48882657360) passed for this SHA. See [V10.9 checkpoint report](reports/V10_9_CHECKPOINT.md) for local test results and the remaining staging/live gates.
 ## V11.0 Task 01 — overnight orchestration checkpoint — 2026-12-12
 
