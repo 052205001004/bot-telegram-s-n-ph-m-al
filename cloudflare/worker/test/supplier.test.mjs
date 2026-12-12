@@ -80,7 +80,7 @@ test("verified read-only mode is pinned to documented GET endpoints and caches c
   assert.equal(requests[0].url.pathname, "/api/v2/telegram-buyer/products");
   assert.equal(requests[0].url.search, "", "buyer key never appears in the upstream URL");
   assert.equal(requests[0].init.method, "GET");
-  assert.equal(requests[0].init.redirect, "error");
+  assert.equal(requests[0].init.redirect, "manual");
   assert.equal(requests[0].init.headers["x-buyer-key"], "fixture-key");
 });
 
@@ -122,7 +122,7 @@ test("supplier HTTP rejection reports only status and does not retry authenticat
       return new Response("sensitive upstream response fixture", { status: 401 });
     },
   });
-  assert.deepEqual(await adapter.get("balance"), { status: "unavailable", error_code: "SUPPLIER_HTTP_ERROR", upstream_status: 401 });
+  assert.deepEqual(await adapter.get("balance"), { status: "unavailable", error_code: "SUPPLIER_AUTH_REJECTED", upstream_status: 401 });
   assert.equal(calls, 1);
 });
 
@@ -134,7 +134,7 @@ test("MOCK profile reads use the selected key and pin the outbound request", asy
     calls++;
     assert.equal(url.href, "https://canboso.com/api/v2/telegram-buyer/balance");
     assert.equal(options.method, "GET");
-    assert.equal(options.redirect, "error");
+    assert.equal(options.redirect, "manual");
     assert.equal(options.headers["x-buyer-key"], "profile-fixture");
     return Response.json({ success: true, lang: "vi", currency: "VND", balance: 170000, updatedAt: null });
   };
@@ -142,5 +142,19 @@ test("MOCK profile reads use the selected key and pin the outbound request", asy
   assert.equal((await adapter.get("balance")).data?.balance, 170000);
   assert.equal((await adapter.get("purchase")).status, "unsupported_operation");
   assert.equal((await createSupplierAdapter({ env: { ...env, CHECKOUT_ENABLED: "1" }, profileReadKey: "profile-fixture", fetcher }).get("balance")).status, "BLOCKED_WALLET_VERIFICATION");
+  assert.equal(calls, 1);
+});
+
+test("supplier redirects are reported without following or returning the destination", async () => {
+  __resetSupplierAdapterForTest();
+  let calls = 0;
+  const adapter = createSupplierAdapter({
+    env: { SUPPLIER_MODE: "MOCK", CHECKOUT_ENABLED: "0" }, profileReadKey: "fixture",
+    fetcher: async () => {
+      calls++;
+      return new Response(null, { status: 302, headers: { location: "https://example.invalid/" } });
+    },
+  });
+  assert.deepEqual(await adapter.get("balance"), { status: "unavailable", error_code: "SUPPLIER_REDIRECT_BLOCKED", upstream_status: 302 });
   assert.equal(calls, 1);
 });

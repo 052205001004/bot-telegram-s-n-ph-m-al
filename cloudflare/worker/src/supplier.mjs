@@ -160,12 +160,6 @@ function status(env) {
   return { state: "READ_ONLY_VERIFIED", supplier_mode: "LIVE_READ_ONLY", purchase_enabled: false, checkout_enabled: false };
 }
 
-function sanitizedError(error) {
-  if (error?.name === "AbortError") return "SUPPLIER_TIMEOUT";
-  if (error?.message === "SUPPLIER_SCHEMA_INVALID") return "SUPPLIER_SCHEMA_INVALID";
-  return "SUPPLIER_UPSTREAM_UNAVAILABLE";
-}
-
 async function cacheScopeForKey(key) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
   return [...digest].map(byte => byte.toString(16).padStart(2, "0")).join("");
@@ -194,16 +188,24 @@ export function createSupplierAdapter({ env, profileReadKey, fetcher = fetch, no
 
     const url = new URL(PATHS[resource], API_ORIGIN);
     let lastError = null;
+    let upstreamStatus;
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      upstreamStatus = undefined;
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 8_000);
       try {
         const response = await fetcher(url, {
           method: "GET",
-          redirect: "error",
+          redirect: "manual",
+          cache: "no-store",
           signal: controller.signal,
           headers: { accept: "application/json", "x-buyer-key": buyerKey },
         });
+        upstreamStatus = response.status;
+        if (response.status >= 300 && response.status < 400) {
+          await response.body?.cancel().catch(() => {});
+          return { status: "unavailable", error_code: "SUPPLIER_REDIRECT_BLOCKED", upstream_status: response.status };
+        }
         if (response.status === 429) {
           const header = response.headers.get("retry-after");
           const parsedRetry = header && /^\d+$/.test(header) ? Number(header) : NaN;
@@ -219,7 +221,8 @@ export function createSupplierAdapter({ env, profileReadKey, fetcher = fetch, no
         }
         if (!response.ok) {
           await response.body?.cancel().catch(() => {});
-          return { status: "unavailable", error_code: "SUPPLIER_HTTP_ERROR", upstream_status: response.status };
+          return { status: "unavailable", error_code: response.status === 401 || response.status === 403
+            ? "SUPPLIER_AUTH_REJECTED" : "SUPPLIER_HTTP_ERROR", upstream_status: response.status };
         }
         const maxBytes = resource === "products" ? 2 * 1024 * 1024 : 8_192;
         const reader = response.body?.getReader();
@@ -239,9 +242,8 @@ export function createSupplierAdapter({ env, profileReadKey, fetcher = fetch, no
         const bytes = new Uint8Array(size);
         let offset = 0;
         for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-        const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
         let raw;
-        try { raw = JSON.parse(text); }
+        try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
         catch { throw new Error("SUPPLIER_SCHEMA_INVALID"); }
         const data = resource === "products" ? parseSupplierProducts(raw)
           : resource === "balance" ? parseSupplierBalance(raw) : raw;
@@ -250,8 +252,10 @@ export function createSupplierAdapter({ env, profileReadKey, fetcher = fetch, no
         catalogCache.set(cacheKey, { data, expiresAt: now() + cacheTtl });
         return { status: "ok", data };
       } catch (error) {
-        lastError = sanitizedError(error);
-        if (attempt === 0 && lastError !== "SUPPLIER_SCHEMA_INVALID") {
+        lastError = controller.signal.aborted ? "SUPPLIER_TIMEOUT"
+          : error?.message === "SUPPLIER_SCHEMA_INVALID" ? "SUPPLIER_SCHEMA_INVALID"
+          : upstreamStatus === undefined ? "SUPPLIER_CONNECTION_FAILED" : "SUPPLIER_RESPONSE_READ_FAILED";
+        if (attempt === 0 && lastError === "SUPPLIER_CONNECTION_FAILED") {
           await sleep(250);
           continue;
         }
@@ -262,7 +266,8 @@ export function createSupplierAdapter({ env, profileReadKey, fetcher = fetch, no
     }
     const failures = circuit.failures + 1;
     circuits.set(cacheKey, { failures, openUntil: failures >= FAILURE_LIMIT ? now() + CIRCUIT_MS : 0 });
-    return { status: "unavailable", error_code: lastError || "SUPPLIER_UPSTREAM_UNAVAILABLE" };
+    return { status: "unavailable", error_code: lastError || "SUPPLIER_CONNECTION_FAILED",
+      ...(upstreamStatus === undefined ? {} : { upstream_status: upstreamStatus }) };
   }
 
   return Object.freeze({ status: () => status(env), get });
