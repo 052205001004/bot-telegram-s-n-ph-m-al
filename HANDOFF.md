@@ -1,7 +1,7 @@
 
 ## V11 Task 15 — final acceptance checkpoint — 2026-12-12
 
-Current source checkpoint: see `reports/V11_FINAL_ACCEPTANCE.md` and `reports/V11_MORNING_SUMMARY.md`. Strict final gate register: 2/15 scoped PASS, 13/15 not passed; production is not ready. Exact main SHA `e8221f26710cb18882bbc3053762536e7ab88485` matches origin and GitHub Actions run `48927544185` passed 454 Python, 51 Worker and 1 PostgreSQL integration test. These tests do not prove current Cloudflare traffic, live Telegram replies, authenticated staging Admin, HitMeow, Stars or SePay sandbox. Wrangler auth expired. Preserve MOCK/checkout-off, `work/`, `UNIVERSAL_CHATGPT_SKILL_BRIDGE/`, and the separate website branch boundary. Owner actions: `reports/OWNER_ACTION_REQUIRED.md`.
+Current source checkpoint: see `reports/V11_FINAL_ACCEPTANCE.md` and `reports/V11_MORNING_SUMMARY.md`. Strict final gate register: 2/15 scoped PASS, 13/15 not passed; production is not ready. Tested main SHA `15cc260e5fa42b092d5c6229c3917a4cab7f14d0` matches origin and GitHub Actions run `48928547103` passed 454 Python, 51 Worker and 1 PostgreSQL integration test. These tests do not prove current Cloudflare traffic, live Telegram replies, authenticated staging Admin, HitMeow, Stars or SePay sandbox. Wrangler auth expired. Preserve MOCK/checkout-off, `work/`, `UNIVERSAL_CHATGPT_SKILL_BRIDGE/`, and the separate website branch boundary. Owner actions: `reports/OWNER_ACTION_REQUIRED.md`.
 
 ## V11 Task 12 checkpoint — 2026-12-12
 

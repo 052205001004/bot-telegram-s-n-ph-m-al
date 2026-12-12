@@ -470,7 +470,7 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 ## V11 Task 15 — final acceptance and morning handoff — 2026-12-12
 
 - [x] Reconciled the 15 requested final gates and kept blockers inside the denominator. Final gate register: **2 scoped PASS / 15 (13.3%)**, 13 not passed. Task checkpoints: Task 01 VERIFIED; 14 checkpoints are not fully accepted.
-- [x] Exact-SHA GitHub Actions full source regression: Python 454/454, Worker 51/51, PostgreSQL integration 1/1; `npm run check` passed. Separate Playwright static Admin layout check at 430×932, 768×1024 and 1440×900 found no document/body horizontal overflow, but login/API were not authenticated.
+- [x] Exact-SHA GitHub Actions full source regression at `15cc260e5fa42b092d5c6229c3917a4cab7f14d0`, run [48928547103](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48928547103): Python 454/454, Worker 51/51, PostgreSQL integration 1/1; `npm run check` passed. Separate Playwright static Admin layout check at 430×932, 768×1024 and 1440×900 found no document/body horizontal overflow, but login/API were not authenticated.
 - [x] Added final acceptance, morning summary and current owner actions. Updated GOAL, HANDOFF, progress register and Admin/Hybrid/Website source contracts.
 - [ ] NOT PASSED: current Cloudflare deployment/traffic, fresh Telegram replies, authenticated Admin staging, HitMeow account/key linkage, official Stars sandbox, SePay OCB sandbox, cloud backup and legal/privacy approval remain unverified or incomplete. Keep checkout MOCK and disabled; production is not ready.
 - Reports: [Final Acceptance](reports/V11_FINAL_ACCEPTANCE.md), [Morning Summary](reports/V11_MORNING_SUMMARY.md), [Owner Actions](reports/OWNER_ACTION_REQUIRED.md).

@@ -10,8 +10,8 @@ V11 final acceptance is **not production ready**. Source CI, mock contracts, rea
 2. **Live on staging:** latest read-only evidence confirms schema/migration history, RLS/RPC boundaries, and the last observed MOCK/checkout-off settings. No user-facing business function is marked live-verified by this final run.
 3. **Mock/local only:** catalog/callback, product/admin RPC, fake payment/webhook, supplier, inventory, manual-service, ledger, idempotency and backup/restore fixtures. No real payment, purchase, delivery or refund.
 4. **Tests:** exact-SHA Actions: 454 Python + 51 Worker + 1 PostgreSQL integration = **506 PASS / 0 FAIL**. `npm run check` passed. Playwright local static Admin check at 430×932, 768×1024 and 1440×900 found matching document/body widths; it did not authenticate or reach Worker APIs.
-5. **Final source SHA:** `e8221f26710cb18882bbc3053762536e7ab88485`; local `HEAD` and `origin/main` match.
-6. **GitHub Actions:** [48927544185](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48927544185) succeeded on that SHA.
+5. **Tested source/handoff SHA:** `15cc260e5fa42b092d5c6229c3917a4cab7f14d0`; local `HEAD` and `origin/main` matched at verification.
+6. **GitHub Actions:** [48928547103](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48928547103) succeeded on that SHA.
 7. **Cloudflare active version:** unknown; Wrangler authorization expired.
 8. **Traffic allocation:** unknown; Cloudflare control plane unavailable.
 9. **Telegram bot:** source/mock tested; fresh runtime reply after the no-response report is **not verified**.

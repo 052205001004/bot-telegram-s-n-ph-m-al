@@ -38,7 +38,7 @@ The task execution register has 15 numbered tasks: Task 01 orchestration is VERI
 
 ## Final regression evidence
 
-Exact checkpoint `e8221f26710cb18882bbc3053762536e7ab88485` matches `origin/main`. GitHub Actions [48927544185](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48927544185) passed both jobs:
+The tested source/handoff checkpoint `15cc260e5fa42b092d5c6229c3917a4cab7f14d0` matched `origin/main`. GitHub Actions [48928547103](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48928547103) passed both jobs:
 
 | Suite | Result |
 |---|---:|
