@@ -196,17 +196,25 @@ function supplierProfilesView() {
       <label class="field">Tên nhà cung cấp<input name="name" required maxlength="80"></label>
       <label class="field">URL API (HTTPS)<input name="base_url" type="url" required maxlength="512" placeholder="https://canboso.com"></label>
       <label class="field">API key<input name="api_key" type="password" required maxlength="1000" autocomplete="new-password"></label>
+      <label class="field" id="supplier-adapter-field" hidden>Adapter<select name="adapter"><option value="UNSUPPORTED">Chờ hỗ trợ</option><option value="CANBOSO_BUYER">CanBoSo Buyer API</option></select></label>
       <button class="btn" type="submit">Lưu nhà cung cấp</button>
+      <button class="btn secondary" type="button" id="supplier-profile-cancel" hidden>Hủy chỉnh sửa</button>
     </form><p id="supplier-profile-status" role="status"></p>
     </details><h3>Hồ sơ đã lưu</h3><div id="supplier-profile-list" aria-live="polite"></div></section>`;
 }
 
-async function loadSupplierProfiles(list) {
+async function loadSupplierProfiles(list, onEdit, onArchive) {
   try {
     const { profiles } = await api("/api/admin/supplier/profiles");
     list.innerHTML = profiles.length
-      ? `<ul>${profiles.map(profile => `<li><strong>${esc(profile.name)}</strong> · ${esc(profile.base_url)} · Đã lưu key mã hóa · Chờ liên kết</li>`).join("")}</ul>`
+      ? `<ul>${profiles.map((profile, index) => `<li><strong>${esc(profile.name)}</strong> · ${esc(profile.base_url)} · ${esc(profile.adapter || "UNSUPPORTED")} · ${profile.archived_at ? "Đã lưu trữ" : `Chờ liên kết <button type="button" class="btn secondary" data-profile-edit="${index}">Sửa</button> <button type="button" class="btn secondary" data-profile-archive="${index}">Lưu trữ</button>`}</li>`).join("")}</ul>`
       : "<p>Chưa có hồ sơ nhà cung cấp.</p>";
+    list.querySelectorAll("[data-profile-edit]").forEach(button => {
+      button.onclick = () => onEdit(profiles[Number(button.dataset.profileEdit)]);
+    });
+    list.querySelectorAll("[data-profile-archive]").forEach(button => {
+      button.onclick = () => onArchive(profiles[Number(button.dataset.profileArchive)]);
+    });
   } catch { list.textContent = "Chưa tải được hồ sơ nhà cung cấp."; }
 }
 
@@ -214,19 +222,50 @@ function bindSupplierProfiles(form) {
   const list = $("#supplier-profile-list");
   const status = $("#supplier-profile-status");
   const button = form.querySelector("button");
-  loadSupplierProfiles(list);
+  const cancel = $("#supplier-profile-cancel");
+  const adapterField = $("#supplier-adapter-field");
+  let editing = null;
+  const reset = () => {
+    form.reset();
+    editing = null;
+    form.elements.api_key.required = true;
+    adapterField.hidden = cancel.hidden = true;
+  };
+  cancel.onclick = reset;
+  const reload = () => loadSupplierProfiles(list, profile => {
+    editing = profile.id;
+    form.closest("details").open = true;
+    form.elements.name.value = profile.name;
+    form.elements.base_url.value = profile.base_url;
+    form.elements.adapter.value = profile.adapter || "UNSUPPORTED";
+    form.elements.api_key.value = "";
+    form.elements.api_key.required = false;
+    adapterField.hidden = cancel.hidden = false;
+    form.elements.name.focus();
+  }, async profile => {
+    if (!window.confirm(`Lưu trữ nhà cung cấp ${profile.name}?`)) return;
+    try {
+      await api("/api/admin/supplier/profiles", {
+        method: "PATCH", body: JSON.stringify({ ...profile, archive: true }),
+      });
+      if (editing === profile.id) reset();
+      await reload();
+    } catch { status.textContent = "Chưa lưu trữ được nhà cung cấp."; }
+  });
+  reload();
   form.addEventListener("submit", async event => {
     event.preventDefault();
     button.disabled = true;
     try {
       await api("/api/admin/supplier/profiles", {
-        method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(form))),
+        method: editing ? "PATCH" : "POST",
+        body: JSON.stringify({ ...Object.fromEntries(new FormData(form)), ...(editing ? { id: editing } : {}) }),
       });
-      form.reset();
+      reset();
       status.textContent = "Đã lưu hồ sơ và key mã hóa. Hồ sơ chưa được kích hoạt để đồng bộ.";
-      await loadSupplierProfiles(list);
+      await reload();
     } catch {
-      status.textContent = "Chưa lưu được. Kiểm tra URL HTTPS và API key.";
+      status.textContent = "Chưa lưu được. Khi đổi URL, hãy nhập key mới cho URL đó.";
     } finally { button.disabled = false; }
   });
 }
@@ -243,7 +282,7 @@ async function checkSupplierConnectivity(event) {
   try {
     const { probes } = await api("/api/admin/supplier/connectivity", { method: "POST" });
     result.textContent = probes.map(probe =>
-      `${probe.resource}: ${probe.http_status ? "HTTP " + probe.http_status : probe.error} (${probe.elapsed_ms} ms)`)
+      `${probe.resource}: ${probe.status}${probe.http_status ? " · HTTP " + probe.http_status : ""} (${probe.elapsed_ms} ms)`)
       .join(" · ");
   } catch (error) {
     result.textContent = `Không kiểm tra được kết nối: ${error.message}`;

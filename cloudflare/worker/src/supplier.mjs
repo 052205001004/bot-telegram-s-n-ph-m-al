@@ -16,9 +16,10 @@ export async function probeSupplierConnectivity() {
           headers: { accept: "application/json" },
         });
         await response.body?.cancel().catch(() => {});
-        return { resource, http_status: response.status, elapsed_ms: Date.now() - start };
+        return { resource, status: response.status === 429 ? "RATE_LIMITED" : "HTTP_RESPONSE_RECEIVED",
+          http_status: response.status, elapsed_ms: Date.now() - start };
       } catch {
-        return { resource, error: signal.aborted ? "timeout" : "transport_error", elapsed_ms: Date.now() - start };
+        return { resource, status: signal.aborted ? "TIMEOUT" : "CONNECTION_FAILED", elapsed_ms: Date.now() - start };
       }
     }));
     probeCache = { results, expires: Date.now() + 300_000 };
