@@ -147,3 +147,7 @@ Phase One is Telegram + Admin-only on `main`; the separate customer website rema
 - [ ] SePay MCP is read-only; this does not verify Test Mode API authentication or complete the 7/8 API setup checklist. No sandbox key was read or used.
 
 Feature checkpoint: `56ae9d41a6b4ea42c2138c93139acf014c611545` is pushed to `main`; `origin/main` matches. GitHub Actions run [48882657360](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48882657360) passed for this SHA. See [V10.9 checkpoint report](reports/V10_9_CHECKPOINT.md) for local test results and the remaining staging/live gates.
+
+## V11 Task 10 checkpoint
+
+Owner-only Telegram `/admin` menu and backend read screens have been added; callback authorization uses numeric `TELEGRAM_ADMIN_IDS`, and product state writes use the existing audited Admin RPC. Staging migration `telegram_admin_control_center` is applied as `20261212023617`; MOCK/checkout-disabled settings are unchanged. Local Worker tests (51/51), PostgreSQL 16 integration (1/1), and syntax checks passed. Cloudflare deployment/live Telegram acceptance are blocked by expired Wrangler authentication. Product/category forms and customer, warranty, refund/credit, notification, supplier, and inventory mutation workflows remain incomplete. See [Task 10 report](reports/V11_TASK10_TELEGRAM_ADMIN.md).

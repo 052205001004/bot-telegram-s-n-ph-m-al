@@ -418,13 +418,14 @@ function privateTelegramCallback(update) {
       || message.chat.id < 1 || message.chat.id !== query.from.id) return null;
   const match = /^(shop:(?:home|products|featured|categories|search|language|orders|checkout)|shop:order(?::cancel)?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:category:[a-z0-9][a-z0-9_-]{0,45}(?::[1-9][0-9]{0,3})?|shop:c:[a-z0-9][a-z0-9_-]{0,45}:[1-9][0-9]{0,3}|shop:page:(?:products|featured|categories):[1-9][0-9]{0,3}|shop:language:(?:vi|en)|shop:cart(?::(?:(?:add|remove):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|qty:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:0|[1-9]|10)|clear(?::(?:yes|no))?))?)$/i.exec(query.data);
   const adminServiceMatch = /^admin:service:([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):(accepted|processing|awaiting_customer|completed|rejected)$/i.exec(query.data);
-  if (!match && !adminServiceMatch) return null;
+  const adminActionMatch = /^admin:(home|overview|products|products:[1-9][0-9]{0,3}|product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|categories|orders|services|inventory|finance|audit|state:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:draft|published|hidden|archived))$/i.exec(query.data);
+  if (!match && !adminServiceMatch && !adminActionMatch) return null;
   return {
     updateId: update.update_id, chatId: message.chat.id, actorId: query.from.id,
     username: typeof query.from.username === "string" ? query.from.username.slice(0, 64) : null,
     firstName: typeof query.from.first_name === "string" ? query.from.first_name.slice(0, 128) : null,
     lastName: typeof query.from.last_name === "string" ? query.from.last_name.slice(0, 128) : null,
-    queryId: query.id, data: match ? match[1] : adminServiceMatch[0], locale: "vi",
+    queryId: query.id, data: match ? match[1] : adminServiceMatch ? adminServiceMatch[0] : adminActionMatch[0], locale: "vi",
   };
 }
 
@@ -726,6 +727,36 @@ async function handleTelegram(request, env, ctx) {
     // Acknowledge taps as soon as they arrive; database rendering can continue
     // while Telegram clears the client's callback spinner.
     const callbackAck = telegramApi(env, "answerCallbackQuery", { callback_query_id: callback.queryId }).catch(() => null);
+    const adminAction = /^admin:(home|overview|products|products:([1-9][0-9]{0,3})|product:([0-9a-f-]{36})|categories|orders|services|inventory|finance|audit|state:([0-9a-f-]{36}):(draft|published|hidden|archived))$/i.exec(data);
+    if (adminAction) {
+      if (!telegramAdminAllowed(callback.actorId, env.TELEGRAM_ADMIN_IDS)) {
+        await callbackAck;
+        return json({ ok: true, status: "forbidden" });
+      }
+      const stateMatch = /^admin:state:([0-9a-f-]{36}):(draft|published|hidden|archived)$/i.exec(data);
+      const productMatch = /^admin:product:([0-9a-f-]{36})$/i.exec(data);
+      const pageMatch = /^admin:products:([1-9][0-9]{0,3})$/i.exec(data);
+      const action = stateMatch ? "state" : productMatch ? "product" : pageMatch ? "products"
+        : data === "admin:products" ? "products" : data.slice(6);
+      try {
+        const result = await rpc(env, "accept_telegram_admin_action", {
+          p_update_id: callback.updateId, p_actor_telegram_id: callback.actorId, p_chat_id: callback.chatId,
+          p_locale: callback.locale, p_action: action,
+          p_target_id: stateMatch?.[1] || productMatch?.[1] || null,
+          p_value: stateMatch?.[2] || null, p_page: Number(pageMatch?.[1] || 1),
+        });
+        const outcome = Array.isArray(result) ? result[0] : result;
+        await callbackAck;
+        if (!outcome || !["queued", "duplicate"].includes(outcome.status)) return json({ error: "admin_unavailable" }, 503);
+        if (outcome.status === "queued") ctx?.waitUntil?.(sendTelegramOutboxOne(env));
+        console.info("telegram", { event: "admin_action", outcome: outcome.status, action });
+        return json({ ok: true, status: outcome.status });
+      } catch {
+        await callbackAck;
+        console.warn("telegram", { event: "admin_action", outcome: "rpc_failed" });
+        return json({ error: "admin_unavailable" }, 503);
+      }
+    }
     const manualAction = /^admin:service:([0-9a-f-]{36}):(accepted|processing|awaiting_customer|completed|rejected)$/.exec(data);
     if (manualAction) {
       if (!telegramAdminAllowed(callback.actorId, env.TELEGRAM_ADMIN_IDS)) {
@@ -942,7 +973,7 @@ async function handleTelegram(request, env, ctx) {
     }
     return json({ ok: true, ignored: true });
   }
-  const adminProductCommand = ["admin_product_add", "admin_product_state"].includes(command.command);
+  const adminProductCommand = ["admin", "admin_product_add", "admin_product_state"].includes(command.command);
   if (adminProductCommand && !telegramAdminAllowed(command.actorId, env.TELEGRAM_ADMIN_IDS)) {
     // Do not leak whether an administrator allowlist exists or which IDs it contains.
     return json({ ok: true, ignored: true });
@@ -1004,7 +1035,8 @@ async function handleTelegram(request, env, ctx) {
     const startParams = {
       p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
     };
-    const procedure = acceptedCommand === "start" || acceptedCommand === "menu" || acceptedCommand === "catalog"
+    const procedure = acceptedCommand === "admin" ? "accept_telegram_admin_action"
+      : acceptedCommand === "start" || acceptedCommand === "menu" || acceptedCommand === "catalog"
       ? "accept_telegram_store_screen"
       : acceptedCommand === "language" ? "accept_telegram_language_preference"
       : acceptedCommand === "product_query" ? "accept_telegram_product_query"
@@ -1013,7 +1045,10 @@ async function handleTelegram(request, env, ctx) {
         : ["admin", "language", "menu"].includes(acceptedCommand) ? "accept_telegram_command"
       : acceptedCommand === "admin_product_add" ? "create_hybrid_product"
       : acceptedCommand === "admin_product_state" ? "set_hybrid_product_state" : "accept_telegram_start";
-    const params = ["start", "menu", "catalog"].includes(acceptedCommand) ? {
+    const params = acceptedCommand === "admin" ? {
+      p_update_id: command.updateId, p_actor_telegram_id: command.actorId, p_chat_id: command.chatId,
+      p_locale: command.locale, p_action: "home", p_target_id: null, p_value: null, p_page: 1,
+    } : ["start", "menu", "catalog"].includes(acceptedCommand) ? {
       p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
       p_screen: acceptedCommand === "catalog" ? "products" : "home", p_page: 1, p_category_key: null,
     } : acceptedCommand === "language" ? {

@@ -477,3 +477,12 @@ Report: [reports/TELEGRAM_CUSTOMER_INTERFACE.md](reports/TELEGRAM_CUSTOMER_INTER
 - [ ] Cloudflare Worker deployment/active traffic and actual Telegram interaction are not verified; do not mark runtime acceptance as live.
 - [ ] Variant/duration selection has no validated catalog/cart-line schema yet; coupon Admin UI and automatic-expiry Telegram notice are not implemented.
 - Task 06 criteria have not been supplied in the current conversation. Continue with Task 06 when its scope is provided; do not invent it.
+
+## V11.0 Task 10 — Telegram Admin
+
+- [ ] Complete conversational product/category create and edit forms and remaining owner workflows (customer, transaction, warranty, refund/credit, notices, supplier status and inventory mutation); do not add placeholder buttons.
+- [x] Pass PostgreSQL integration for migration `20261212030000_telegram_admin_control_center.sql`, apply it once to authorized MOCK staging (recorded version `20261212023617`), and verify RLS/RPC grants.
+- [ ] Deploy the Worker to staging and verify active version/traffic, then test `/admin` and callbacks in the real bot. Wrangler authorization is expired.
+- [ ] Keep live Telegram runtime acceptance separate; local tests do not prove fresh bot replies.
+
+Current source slice and evidence: [Task 10 report](reports/V11_TASK10_TELEGRAM_ADMIN.md). Task 11 is TODO until its requirements are provided.

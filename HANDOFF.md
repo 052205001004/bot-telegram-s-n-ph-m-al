@@ -366,3 +366,7 @@ Local checks: Worker 49/49, `npm run check`, Admin JS syntax, PostgreSQL 16 inte
 Cloudflare Worker deployment was not possible: `npx wrangler whoami` reported the saved auth token expired in this non-interactive environment. Active Worker version/traffic and actual Telegram display remain unverified. Promo price is not yet applied by Telegram cart/order calculations; checkout stays disabled until unified pricing is implemented. See `reports/V11_TASK07_HYBRID_PRODUCTS.md` and `reports/V11_OVERNIGHT_PROGRESS.md`.
 
 V11 Task 07 checkpoint: source commit `39fa5523dc418daa1d4f89d33be5344ee56886ce` is pushed to `main` and matches `origin/main`; exact-SHA GitHub Actions run `48906671577` passed. Staging migration version is `20261212003108`. Cloudflare deploy is still blocked by expired Wrangler auth; see the Task 07 report for limits.
+
+## V11 Task 10 — Telegram Admin
+
+Current source checkpoint: [V11 Task 10 report](reports/V11_TASK10_TELEGRAM_ADMIN.md). Owner-only `/admin` menu/read screens and audited product publish/hide use the shared Worker/Supabase backend. Staging migration `telegram_admin_control_center` is applied (version `20261212023617`); staging remains MOCK and checkout disabled. Worker unit and PostgreSQL 16 integration pass locally. Wrangler auth expired, so this Worker revision is not deployed and live Telegram Admin is not verified. Conversational create/edit, customer, warranty, refund/credit, notification, supplier and inventory write flows remain open.

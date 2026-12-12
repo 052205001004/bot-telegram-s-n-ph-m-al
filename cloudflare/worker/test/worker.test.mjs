@@ -528,7 +528,7 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
     assert.deepEqual(await group.json(), { ok: true, ignored: true });
     const otherCommand = await worker.fetch(telegramRequest(telegramStart({ text: "/admin" })), telegramEnv());
     assert.equal(otherCommand.status, 200);
-    assert.deepEqual(await otherCommand.json(), { ok: true, status: "queued" });
+    assert.deepEqual(await otherCommand.json(), { ok: true, ignored: true }, "admin command fails closed without an owner allowlist");
     const otherBotCommand = await worker.fetch(telegramRequest(telegramStart({ text: "/start@SomeOtherBot" })), telegramEnv());
     assert.equal(otherBotCommand.status, 200, "commands for other bots are acknowledged without processing");
     assert.deepEqual(await otherBotCommand.json(), { ok: true, ignored: true });
@@ -551,9 +551,9 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
     assert.equal(privateStart.status, 200);
     assert.deepEqual(await privateStart.json(), { ok: true, status: "queued" });
     const rpcCalls = calls.filter((call) => call.url.includes("/rpc/"));
-    assert.equal(rpcCalls.length, 2);
-    assert.match(rpcCalls[1].url, /\/rpc\/accept_telegram_store_screen$/);
-    assert.deepEqual(rpcCalls[1].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi", p_screen: "home", p_page: 1, p_category_key: null });
+    assert.equal(rpcCalls.length, 1);
+    assert.match(rpcCalls[0].url, /\/rpc\/accept_telegram_store_screen$/);
+    assert.deepEqual(rpcCalls[0].body, { p_update_id: 101, p_chat_id: 5001, p_locale: "vi", p_screen: "home", p_page: 1, p_category_key: null });
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -620,6 +620,40 @@ test("Telegram manual-service callback buttons require owner and route to the pr
     const denied = await worker.fetch(telegramRequest(update(701, 5002)), env);
     assert.deepEqual(await denied.json(), { ok: true, status: "forbidden" });
     assert.equal(calls.filter((call) => call.target.endsWith("/rpc/admin_set_manual_service_state_v2")).length, 1);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Telegram Admin command and callbacks are owner-only and use the durable Admin RPC", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, options = {}) => {
+    const target = String(input); const body = options.body ? JSON.parse(options.body) : null; calls.push({ target, body });
+    if (target.endsWith("/answerCallbackQuery")) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    if (target.endsWith("/rpc/accept_telegram_admin_action")) return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+    if (target.endsWith("/rpc/claim_telegram_outbox")) return new Response("null", { status: 200 });
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const env = telegramEnv({ TELEGRAM_ADMIN_IDS: "5001", TELEGRAM_BOT_TOKEN: "admin-fixture", SUPABASE_URL: "https://supabase.example", SUPABASE_SERVICE_ROLE_KEY: "fixture-only" });
+    const denied = await worker.fetch(telegramRequest(telegramStart({ text: "/admin", chatId: 5002 })), env);
+    assert.deepEqual(await denied.json(), { ok: true, ignored: true });
+    assert.equal(calls.some((call) => call.target.endsWith("/rpc/accept_telegram_admin_action")), false);
+
+    const owner = await worker.fetch(telegramRequest(telegramStart({ text: "/admin" })), env);
+    assert.deepEqual(await owner.json(), { ok: true, status: "queued" });
+    const ctx = { waitUntil(promise) { this.tasks ||= []; this.tasks.push(promise); } };
+    const callback = { update_id: 881, callback_query: { id: "admin-callback-fixture", from: { id: 5001 }, data: "admin:products", message: { chat: { id: 5001, type: "private" } } } };
+    const forbiddenCallback = { ...callback, update_id: 882, callback_query: { ...callback.callback_query, from: { id: 5002 }, message: { chat: { id: 5002, type: "private" } } } };
+    assert.deepEqual(await (await worker.fetch(telegramRequest(forbiddenCallback), env)).json(), { ok: true, status: "forbidden" });
+    const allowed = await worker.fetch(telegramRequest(callback), env, ctx);
+    assert.deepEqual(await allowed.json(), { ok: true, status: "queued" });
+    await Promise.all(ctx.tasks);
+    const adminCalls = calls.filter((call) => call.target.endsWith("/rpc/accept_telegram_admin_action"));
+    assert.equal(adminCalls.length, 2);
+    assert.equal(adminCalls[0].body.p_actor_telegram_id, 5001);
+    assert.equal(adminCalls[0].body.p_action, "home");
+    assert.equal(adminCalls[1].body.p_action, "products");
+    assert.equal(calls.some((call) => call.target.endsWith("/rpc/admin_set_manual_service_state_v2") && call.body?.p_actor_telegram_id === 5002), false);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -721,17 +755,17 @@ test("Telegram menu, search, product, identity, admin, and language commands rou
   };
   try {
     for (const [updateId, text] of [[201, "/catalog"], [202, "/admin"], [203, "/language"], [204, "/unsupported"], [205, "/menu"], [206, "/search V10 Test"], [207, "/product V10-MOCK-159K"], [208, "/myid"]]) {
-      const response = await worker.fetch(telegramRequest(telegramStart({ updateId, text })), telegramEnv());
+      const response = await worker.fetch(telegramRequest(telegramStart({ updateId, text })), telegramEnv({ TELEGRAM_ADMIN_IDS: "5001" }));
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { ok: true, status: "queued" });
     }
-    const replay = await worker.fetch(telegramRequest(telegramStart({ updateId: 203, text: "/language" })), telegramEnv());
+    const replay = await worker.fetch(telegramRequest(telegramStart({ updateId: 203, text: "/language" })), telegramEnv({ TELEGRAM_ADMIN_IDS: "5001" }));
     assert.equal(replay.status, 200);
     assert.deepEqual(await replay.json(), { ok: true, status: "duplicate" });
     assert.equal(calls.length, 9);
     assert.match(calls[0].url, /\/rpc\/accept_telegram_store_screen$/);
-    assert.match(calls[1].url, /\/rpc\/accept_telegram_command$/);
-    assert.deepEqual(calls[1].body, { p_update_id: 202, p_chat_id: 5001, p_locale: "vi", p_command: "admin" });
+    assert.match(calls[1].url, /\/rpc\/accept_telegram_admin_action$/);
+    assert.deepEqual(calls[1].body, { p_update_id: 202, p_actor_telegram_id: 5001, p_chat_id: 5001, p_locale: "vi", p_action: "home", p_target_id: null, p_value: null, p_page: 1 });
     assert.match(calls[2].url, /\/rpc\/accept_telegram_language_preference$/);
     assert.deepEqual(calls[2].body, { p_update_id: 203, p_chat_id: 5001, p_fallback_locale: "vi", p_selection: "" });
     assert.match(calls[3].url, /\/rpc\/accept_telegram_store_screen$/);

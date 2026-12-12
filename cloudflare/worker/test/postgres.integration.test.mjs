@@ -30,6 +30,7 @@ const telegramCustomerUiMigration = resolve(root, "supabase/migrations/202612120
 const telegramCustomerOrdersMigration = resolve(root, "supabase/migrations/20261212000800_telegram_customer_orders.sql");
 const hybridProductManagementMigration = resolve(root, "supabase/migrations/20261212000900_hybrid_product_management_v2.sql");
 const ownerManualServiceMigration = resolve(root, "supabase/migrations/20261212004000_owner_manual_service_management.sql");
+const telegramAdminCenterMigration = resolve(root, "supabase/migrations/20261212030000_telegram_admin_control_center.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
@@ -173,6 +174,9 @@ function rpc(name, params) {
       break;
     case "admin_set_manual_service_state_v2":
       sql = `select public.admin_set_manual_service_state_v2(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_state")},${sqlLiteral("p_note")})::text`;
+      break;
+    case "accept_telegram_admin_action":
+      sql = `select public.accept_telegram_admin_action(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_action")},nullif(${sqlLiteral("p_target_id")},'null')::uuid,nullif(${sqlLiteral("p_value")},'null'),${sqlLiteral("p_page")}::integer)::text`;
       break;
     case "claim_web_store_customer_service_notification": sql = "select coalesce(public.claim_web_store_customer_service_notification(),'null'::jsonb)::text"; break;
     case "finish_web_store_customer_service_notification":
@@ -343,6 +347,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/hybrid-product-management.sql"]);
     docker(["cp", ownerManualServiceMigration, `${container}:/tmp/owner-manual-service-management.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/owner-manual-service-management.sql"]);
+    docker(["cp", telegramAdminCenterMigration, `${container}:/tmp/telegram-admin-control-center.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-admin-control-center.sql"]);
     assert.equal(psql(`select case when
       has_function_privilege('service_role','public.admin_list_product_audit()','execute')
       and not has_function_privilege('anon','public.admin_list_product_audit()','execute')
@@ -461,7 +467,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.deepEqual(await duplicateResponse.json(), { success: true }, JSON.stringify(adapterErrors));
 
     const telegramSecret = "local-telegram-secret-fixture-only";
-    const telegramEnv = { ...env, TELEGRAM_WEBHOOK_SECRET: telegramSecret, TELEGRAM_BOT_TOKEN: "local-mock-telegram-token-only" };
+    const telegramEnv = { ...env, TELEGRAM_WEBHOOK_SECRET: telegramSecret, TELEGRAM_BOT_TOKEN: "local-mock-telegram-token-only", TELEGRAM_ADMIN_IDS: "88001" };
     const telegramUpdate = {
       update_id: 77001,
       message: { chat: { id: 88001, type: "private" }, from: { id: 88001, language_code: "vi" }, text: "/start" },
@@ -479,6 +485,26 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(psql("select count(*)::text from public.telegram_outbox where update_id=77001"), "1");
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77001"), /Mọi ứng dụng Premium/);
     assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77001"), /shop:featured[\s\S]*shop:cart/);
+
+    const adminRequest = (updateId, text = "/admin") => new Request("https://shop.example.invalid/webhooks/telegram", {
+      method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": telegramSecret },
+      body: JSON.stringify({ update_id: updateId, message: { chat: { id: 88001, type: "private" }, from: { id: 88001, language_code: "vi" }, text } }),
+    });
+    assert.deepEqual(await (await worker.fetch(adminRequest(77016), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.deepEqual(await (await worker.fetch(adminRequest(77016), telegramEnv)).json(), { ok: true, status: "duplicate" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77016"), /LHBAppPremiumAI Shop · Admin/);
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77016"), /admin:overview[\s\S]*admin:products[\s\S]*admin:services/);
+    assert.equal(psql("select case when has_function_privilege('service_role','public.accept_telegram_admin_action(bigint,bigint,bigint,text,text,uuid,text,integer)','execute') and not has_function_privilege('anon','public.accept_telegram_admin_action(bigint,bigint,bigint,text,text,uuid,text,integer)','execute') and not has_function_privilege('authenticated','public.accept_telegram_admin_action(bigint,bigint,bigint,text,text,uuid,text,integer)','execute') then 'ok' else 'bad' end"), "ok");
+    psql("update public.telegram_outbox set status='sent',chat_id=null,locale=null where update_id=77016");
+    const adminCallbackRequest = (updateId, actorId = 88001) => new Request("https://shop.example.invalid/webhooks/telegram", {
+      method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": telegramSecret },
+      body: JSON.stringify({ update_id: updateId, callback_query: { id: `admin-${updateId}`, from: { id: actorId }, data: "admin:products", message: { message_id: updateId, chat: { id: actorId, type: "private" } } } }),
+    });
+    assert.deepEqual(await (await worker.fetch(adminCallbackRequest(77017), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77017"), /admin:product:/);
+    assert.deepEqual(await (await worker.fetch(adminCallbackRequest(77018, 88002), telegramEnv)).json(), { ok: true, status: "forbidden" });
+    assert.equal(psql("select count(*)::text from public.telegram_update_receipts where update_id=77018"), "0", "forged non-owner callback has no database side effect");
+    psql("update public.telegram_outbox set status='sent',chat_id=null,locale=null where update_id=77017");
 
     const catalogUpdate = {
       update_id: 77003,
@@ -518,7 +544,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77040"), /shop:c:test-category:1/);
 
     for (const [updateId, text, locale, expected] of [
-      [77004, "/admin", "vi", "/admin_product_add"],
+      [77004, "/admin", "vi", "Chọn nghiệp vụ đã kết nối"],
       [77005, "/language", "vi", "Chọn ngôn ngữ cửa hàng"],
       [77006, "/menu", "vi", "Chọn mục bạn cần"],
       [77007, "/search V10", "vi", "V10 Test Product"],
@@ -789,7 +815,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
         } else if (telegramSends === 2) {
           assert.match(sent.text, /V10 Test Product[\s\S]*Hết hàng[\s\S]*180000 VND/);
         } else if (telegramSends === 3) {
-          assert.match(sent.text, /\/admin_product_add/);
+          assert.match(sent.text, /LHBAppPremiumAI Shop · Admin/);
+          assert.match(JSON.stringify(sent.reply_markup), /admin:overview[\s\S]*admin:products[\s\S]*admin:services/);
         } else if (telegramSends === 4) {
           assert.match(sent.text, /Chọn ngôn ngữ cửa hàng/);
           assert.match(JSON.stringify(sent.reply_markup), /shop:language:vi[\s\S]*shop:language:en/);
