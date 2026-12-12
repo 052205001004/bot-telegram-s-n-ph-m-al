@@ -58,3 +58,7 @@ The separate PostgreSQL run also exercised a fake signed webhook and one-time MO
 4. Exercise Admin product changes and owner service actions through the deployed Telegram bot. Do not equate fixture/PostgreSQL tests with live acceptance.
 
 No customer website code, website branch, production project, checkout setting, credentials, payment, supplier purchase, refund or deployment was changed.
+
+## Source checkpoint
+
+The implementation is committed on `main` as `d5f83f5a8ec0d85c012fd367f246f8ad28f6de70`; `origin/main` matched this SHA. Exact-SHA GitHub Actions [48922450985](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48922450985) completed successfully for Python and Worker/PostgreSQL jobs. The earlier UI checkpoint `a620bdf218106f304a05853d81badf406d68f936` also passed exact-SHA run [48922135429](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48922135429); the final checkpoint includes the additional 768px overflow correction.
