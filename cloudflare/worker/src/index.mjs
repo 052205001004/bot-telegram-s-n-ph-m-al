@@ -426,7 +426,7 @@ function privateTelegramCallback(update) {
       || !Number.isSafeInteger(query.from?.id) || query.from.id < 1
       || message?.chat?.type !== "private" || !Number.isSafeInteger(message.chat.id)
       || message.chat.id < 1 || message.chat.id !== query.from.id) return null;
-  const match = /^(shop:(?:home|products|featured|categories|search|language|orders|checkout)|shop:order(?::cancel)?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:category:[a-z0-9][a-z0-9_-]{0,45}(?::[1-9][0-9]{0,3})?|shop:c:[a-z0-9][a-z0-9_-]{0,45}:[1-9][0-9]{0,3}|shop:page:(?:products|featured|categories):[1-9][0-9]{0,3}|shop:language:(?:vi|en)|shop:cart(?::(?:(?:add|remove):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|qty:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:0|[1-9]|10)|clear(?::(?:yes|no))?))?)$/i.exec(query.data);
+  const match = /^(shop:(?:home|products|featured|categories|search|language|orders|checkout|account)|shop:order(?::cancel)?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:category:[a-z0-9][a-z0-9_-]{0,45}(?::[1-9][0-9]{0,3})?|shop:c:[a-z0-9][a-z0-9_-]{0,45}:[1-9][0-9]{0,3}|shop:page:(?:products|featured|categories):[1-9][0-9]{0,3}|shop:language:(?:vi|en)|shop:cart(?::(?:(?:add|remove):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|qty:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:0|[1-9]|10)|clear(?::(?:yes|no))?))?)$/i.exec(query.data);
   const adminServiceMatch = /^admin:service:([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):(accepted|processing|awaiting_customer|completed|rejected)$/i.exec(query.data);
   const adminActionMatch = /^admin:(home|overview|products|products:[1-9][0-9]{0,3}|product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|categories|orders|services|inventory|finance|audit|state:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:draft|published|hidden|archived))$/i.exec(query.data);
   if (!match && !adminServiceMatch && !adminActionMatch) return null;
@@ -805,7 +805,8 @@ async function handleTelegram(request, env, ctx) {
     const categoryPageMatch = /^shop:category:([a-z0-9][a-z0-9_-]{0,45})(?::([1-9][0-9]{0,3}))?$/.exec(data);
     const shortCategoryPageMatch = /^shop:c:([a-z0-9][a-z0-9_-]{0,45}):([1-9][0-9]{0,3})$/.exec(data);
     const pageMatch = /^shop:page:(products|featured|categories):([1-9][0-9]{0,3})$/.exec(data);
-    const storeScreen = data === "shop:home" ? "home"
+    const storeScreen = data === "shop:account" ? "account"
+      : data === "shop:home" ? "home"
       : data === "shop:products" ? "products"
         : data === "shop:featured" ? "featured"
           : data === "shop:categories" ? "categories"
@@ -1031,7 +1032,7 @@ async function handleTelegram(request, env, ctx) {
     && (command.command !== "product" || /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(command.args.trim()));
   const supported = command.command === "start" && !command.args
     || catalogCommand
-    || ["admin", "menu"].includes(command.command) && !command.args
+    || ["admin", "menu", "account", "support"].includes(command.command) && !command.args
     || validLanguageCommand
     || command.command === "myid" && !command.args
     || validQuery
@@ -1046,7 +1047,7 @@ async function handleTelegram(request, env, ctx) {
       p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
     };
     const procedure = acceptedCommand === "admin" ? "accept_telegram_admin_action"
-      : acceptedCommand === "start" || acceptedCommand === "menu" || acceptedCommand === "catalog"
+      : ["start", "menu", "catalog", "account", "support"].includes(acceptedCommand)
       ? "accept_telegram_store_screen"
       : acceptedCommand === "language" ? "accept_telegram_language_preference"
       : acceptedCommand === "product_query" ? "accept_telegram_product_query"
@@ -1058,9 +1059,11 @@ async function handleTelegram(request, env, ctx) {
     const params = acceptedCommand === "admin" ? {
       p_update_id: command.updateId, p_actor_telegram_id: command.actorId, p_chat_id: command.chatId,
       p_locale: command.locale, p_action: "home", p_target_id: null, p_value: null, p_page: 1,
-    } : ["start", "menu", "catalog"].includes(acceptedCommand) ? {
+    } : ["start", "menu", "catalog", "account", "support"].includes(acceptedCommand) ? {
       p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
-      p_screen: acceptedCommand === "catalog" ? "products" : "home", p_page: 1, p_category_key: null,
+      p_screen: acceptedCommand === "catalog" ? "products"
+        : ["account", "support"].includes(acceptedCommand) ? acceptedCommand : "home",
+      p_page: 1, p_category_key: null,
     } : acceptedCommand === "language" ? {
       p_update_id: command.updateId,
       p_chat_id: command.chatId,

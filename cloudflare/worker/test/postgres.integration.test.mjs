@@ -30,6 +30,7 @@ const telegramCustomerUiMigration = resolve(root, "supabase/migrations/202612120
 const telegramCustomerOrdersMigration = resolve(root, "supabase/migrations/20261212000800_telegram_customer_orders.sql");
 const hybridProductManagementMigration = resolve(root, "supabase/migrations/20261212000900_hybrid_product_management_v2.sql");
 const telegramPromoPriceMigration = resolve(root, "supabase/migrations/20261212031000_telegram_promotional_price_consistency.sql");
+const telegramCustomerAccountMigration = resolve(root, "supabase/migrations/20261212032000_telegram_customer_account.sql");
 const ownerManualServiceMigration = resolve(root, "supabase/migrations/20261212004000_owner_manual_service_management.sql");
 const telegramAdminCenterMigration = resolve(root, "supabase/migrations/20261212030000_telegram_admin_control_center.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
@@ -348,6 +349,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/hybrid-product-management.sql"]);
     docker(["cp", telegramPromoPriceMigration, `${container}:/tmp/telegram-promotional-price-consistency.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-promotional-price-consistency.sql"]);
+    docker(["cp", telegramCustomerAccountMigration, `${container}:/tmp/telegram-customer-account.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-customer-account.sql"]);
     docker(["cp", ownerManualServiceMigration, `${container}:/tmp/owner-manual-service-management.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/owner-manual-service-management.sql"]);
     docker(["cp", telegramAdminCenterMigration, `${container}:/tmp/telegram-admin-control-center.sql`]);
@@ -796,6 +799,22 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.deepEqual(await (await worker.fetch(customerCommandRequest(77050, "/checkout SAVE10"), telegramEnv)).json(), { ok: true, status: "duplicate" }, "same Telegram update cannot create a second order");
 
     const ordersAfterCouponCheckout = psql("select count(*)::text from public.web_store_orders where channel='TELEGRAM'");
+    assert.deepEqual(await (await worker.fetch(customerCommandRequest(77170, "/menu"), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77170"), /shop:account/);
+    const accountCallback = inlineUpdate(77171, "shop:account");
+    assert.deepEqual(await (await worker.fetch(callbackRequest(accountCallback), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.deepEqual(await (await worker.fetch(callbackRequest(accountCallback), telegramEnv)).json(), { ok: true, status: "duplicate" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77171"), /Số đơn Telegram: 1$/);
+    assert.deepEqual(await (await worker.fetch(customerCommandRequest(77172, "/account", 88004), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77172"), /Số đơn Telegram: 0$/);
+    assert.deepEqual(await (await worker.fetch(customerCommandRequest(77173, "/support"), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77173"), /https:\/\/t.me\/Lehoaibao09/);
+    assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77174, "shop:language:en")), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.deepEqual(await (await worker.fetch(customerCommandRequest(77175, "/menu"), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.equal(psql("select locale from public.telegram_outbox where update_id=77175"), "en");
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77175"), /My orders.*Account/);
+    psql("update public.telegram_user_preferences set locale='vi' where chat_id=88001");
+    psql("update public.telegram_outbox set status='review',chat_id=null,locale=null,reply_markup=null where update_id between 77170 and 77175");
     psql("insert into public.telegram_mock_cart_items(chat_id,product_id,quantity,expires_at) values(88003,'" + inlineProductId + "',1,now()+interval '1 day')");
     assert.deepEqual(await (await worker.fetch(customerCommandRequest(77062, "/checkout SAVE10", 88003), telegramEnv)).json(), { ok: true, status: "queued" });
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77062"), /Mã giảm giá không còn hiệu lực/);
