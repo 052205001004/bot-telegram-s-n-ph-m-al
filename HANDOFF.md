@@ -1,4 +1,8 @@
 
+## Session migration package — 2026-12-12
+
+The consolidated continuation package is in [docs/session-handoff/00_START_HERE.md](docs/session-handoff/00_START_HERE.md). It verifies main/origin at `c9c5d608df6358165b440332edd3ab649fe93be8`, records the untracked work directories and historical worktrees, and includes a bootstrap prompt for the next chat in the same `bot telegram` project. The package does not authorize new business work; the owner will provide V11.1 after loading it.
+
 ## V11 Task 15 — final acceptance checkpoint — 2026-12-12
 
 Latest tested source checkpoint: `6c8f6bbd03a5e45d7e4b335d5e1e02ef4e201a1b`; exact-SHA Actions [48931671511](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48931671511) passed 456 Python, 51 Worker and 1 PostgreSQL integration test (508 total, zero failures). The latest main handoff checkpoint is a documentation-only refresh after that source commit. Strict final gate register remains 2/15 scoped PASS, 13/15 not passed; production is not ready. Tests do not prove current Cloudflare traffic, live Telegram replies, authenticated staging Admin, HitMeow, Stars or SePay sandbox. Wrangler auth expired. Preserve MOCK/checkout-off, `work/`, `UNIVERSAL_CHATGPT_SKILL_BRIDGE/`, and separate website branch boundary. Owner actions: `reports/OWNER_ACTION_REQUIRED.md`.
