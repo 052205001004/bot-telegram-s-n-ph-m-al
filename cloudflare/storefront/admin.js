@@ -28,7 +28,14 @@ window.onTelegramAuth = async (user) => {
 };
 
 async function load(view) {
-  if (view === "overview") state.overview = await api("/api/admin/overview");
+  if (view === "overview") {
+    const [overview, orders] = await Promise.all([
+      api("/api/admin/overview"),
+      api("/api/admin/orders").catch(() => null),
+    ]);
+    state.overview = overview;
+    state.overviewOrders = orders?.orders ?? null;
+  }
   if (view === "products") {
     const [products, categories] = await Promise.all([api("/api/admin/products"), api("/api/admin/categories")]);
     state.products = products.products || [];
@@ -42,13 +49,28 @@ async function load(view) {
   if (view === "finance") state.ledger = (await api("/api/admin/ledger")).entries || [];
 }
 
+function orderActivityView(orders) {
+  if (!orders) return '<p role="status">Chưa tải được hoạt động đơn hàng.</p>';
+  const orderStates = new Map();
+  for (const order of orders) {
+    const state = order.state || "—";
+    orderStates.set(state, (orderStates.get(state) || 0) + 1);
+  }
+  if (!orderStates.size) return '<p>Chưa có đơn hàng trong danh sách gần đây.</p>';
+  const bars = Array.from(orderStates, ([state, count]) => `
+    <div class="activity-bar"><span>${esc(state)}</span>
+      <meter min="0" max="${orders.length}" value="${count}" aria-label="${esc(state)}">${count}</meter>
+      <strong>${count}</strong></div>`);
+  return `<p>Phân bố trạng thái của ${orders.length} đơn trong danh sách gần đây.</p>${bars.join("")}`;
+}
+
 function overviewView() {
   const d = state.overview || {};
   const cards = [["Sản phẩm", d.products], ["Đơn hàng", d.orders], ["Chờ owner review", d.orders_needing_review], ["Doanh thu ghi nhận", money(d.gross_revenue_vnd)]];
   return `<div class="stats">${cards.map(([title,value]) => `<article class="stat"><span>${title}</span><strong>${value ?? "—"}</strong><small>Supabase staging</small></article>`).join("")}</div>
     <section class="panel"><div class="panel-head"><h2>Financial snapshot</h2><span class="pill gold">MOCK · checkout tắt</span></div><div class="stats">
       <article class="stat"><span>Giá vốn mock</span><strong>${money(d.supplier_cost_vnd)}</strong></article><article class="stat"><span>Hoàn tiền</span><strong>${money(d.refunds_vnd)}</strong></article><article class="stat"><span>Bồi thường</span><strong>${money(d.compensation_vnd)}</strong></article><article class="stat"><span>Danh mục hoạt động</span><strong>${d.categories ?? 0}</strong></article></div></section>
-    <section class="panel"><div class="panel-head"><h2>Backend status</h2><span class="pill green">Shared Worker + Supabase</span></div><p>Admin và Telegram đọc cùng catalog. Nhà cung cấp, thanh toán và checkout thật vẫn bị khóa. Refund, warranty, customer PII, import kho và supplier balance đang chờ RPC riêng.</p></section>`;
+    <section class="panel"><div class="panel-head"><h2>Hoạt động đơn hàng</h2><button id="overview-orders" class="btn secondary" type="button">Xem đơn hàng</button></div>${orderActivityView(state.overviewOrders)}</section>`;
 }
 
 function productsView() {
@@ -141,13 +163,30 @@ function auditView() {
 }
 
 async function render() {
-  $("#page-title").textContent = labels[state.view];
-  document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("active",b.dataset.view===state.view));
+  const view = state.view;
+  $("#page-title").textContent = labels[view];
+  document.querySelectorAll(".nav-item").forEach(button => {
+    const current = button.dataset.view === view;
+    button.classList.toggle("active", current);
+    button.setAttribute("aria-pressed", String(current));
+  });
   status("Đang tải dữ liệu từ backend…");
-  try { await load(state.view); $("#view").innerHTML = state.view==="overview"?overviewView():state.view==="products"?productsView():state.view==="categories"?categoriesView():state.view==="orders"?ordersView():state.view==="manual"?manualServicesView():state.view==="audit"?auditView():state.view==="inventory"?inventoryView():state.view==="finance"?financeView():placeholderView(state.view); status(""); bind(); }
-  catch (error) { $("#view").innerHTML = `<section class="panel"><h2>Dữ liệu chưa khả dụng</h2><p>${esc(error.message)}</p><p>Worker/API hoặc migration Admin chưa sẵn sàng. Không dùng dữ liệu mock trong trình duyệt.</p></section>`; status("Không tải được dữ liệu Admin.",true); }
+  try {
+    await load(view);
+    if (state.view !== view) return;
+    const views = { overview: overviewView, products: productsView, categories: categoriesView, orders: ordersView, manual: manualServicesView, audit: auditView, inventory: inventoryView, finance: financeView };
+    $("#view").innerHTML = views[view]?.() ?? placeholderView(view);
+    status("");
+    bind();
+  }
+  catch (error) {
+    if (state.view !== view) return;
+    $("#view").innerHTML = `<section class="panel"><h2>Dữ liệu chưa khả dụng</h2><p>${esc(error.message)}</p><p>Worker/API hoặc migration Admin chưa sẵn sàng.</p></section>`;
+    status("Không tải được dữ liệu Admin.", true);
+  }
 }
 function bind() {
+  $("#overview-orders")?.addEventListener("click", () => openView("orders"));
   $("#new-product")?.addEventListener("click",()=>productForm());
   document.querySelectorAll("[data-edit]").forEach(b=>b.addEventListener("click",()=>productForm(state.products.find(p=>p.id===b.dataset.edit))));
   document.querySelectorAll("[data-copy]").forEach(b=>b.addEventListener("click",()=>{const product={...state.products.find(p=>p.id===b.dataset.copy)};delete product.id;product.sku=`${product.sku}-COPY`.slice(0,80);product.publication_state="draft";productForm(product)}));
@@ -185,9 +224,56 @@ function trapMenuFocus(event) {
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 }
 menuToggle.addEventListener("click", () => setMenuOpen(sidebar.dataset.open !== "true"));
+$("#menu-close").addEventListener("click", () => setMenuOpen(false, true));
 backdrop.addEventListener("click", () => setMenuOpen(false, true));
 document.addEventListener("keydown", trapMenuFocus);
 window.addEventListener("resize", () => setMenuOpen(false));
-$("#nav").addEventListener("click",e=>{const button=e.target.closest("[data-view]");if(!button)return;state.view=button.dataset.view;render();setMenuOpen(false,true)});
+function openView(view) {
+  state.view = view;
+  setMenuOpen(false, sidebar.dataset.open === "true");
+  render();
+}
+
+$("#nav").addEventListener("click", event => {
+  const button = event.target.closest("[data-view]");
+  if (button) openView(button.dataset.view);
+});
+
+const searchDialog = $("#dash-search-dialog");
+const searchInput = $("#dash-search-input");
+const searchResults = $("#dash-search-results");
+
+function menuSearchText(text) {
+  return text.toLocaleLowerCase("vi").normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d");
+}
+
+function showMenuResults() {
+  const query = menuSearchText(searchInput.value.trim());
+  const matches = Object.entries(labels).filter(([, label]) => menuSearchText(label).includes(query));
+  searchResults.replaceChildren();
+  if (!matches.length) {
+    searchResults.textContent = "Không tìm thấy mục phù hợp.";
+    return;
+  }
+  for (const [view, label] of matches) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "nav-item";
+    button.textContent = label;
+    button.addEventListener("click", () => {
+      searchDialog.close();
+      openView(view);
+    });
+    searchResults.append(button);
+  }
+}
+
+$("#dash-search").addEventListener("click", () => {
+  searchInput.value = "";
+  showMenuResults();
+  searchDialog.showModal();
+});
+searchInput.addEventListener("input", showMenuResults);
+setMenuOpen(false);
 $("#logout").addEventListener("click",async()=>{try{await api("/api/admin/session",{method:"DELETE"});showLogin("Phiên Admin đã kết thúc.")}catch(error){status(`Không thể kết thúc phiên: ${error.message}`,true)}});
 api("/api/admin/session").then(showApp).catch(()=>showLogin(""));
