@@ -676,6 +676,18 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(psql("select telegram_user_id::text||':'||first_name||':'||username from public.telegram_customer_profiles where chat_id=88001"), "88001:Fixture:fixture_customer");
     assert.deepEqual(await (await worker.fetch(customerCommandRequest(77050, "/checkout SAVE10"), telegramEnv)).json(), { ok: true, status: "duplicate" }, "same Telegram update cannot create a second order");
 
+    const ordersAfterCouponCheckout = psql("select count(*)::text from public.web_store_orders where channel='TELEGRAM'");
+    psql("insert into public.telegram_mock_cart_items(chat_id,product_id,quantity,expires_at) values(88003,'" + inlineProductId + "',1,now()+interval '1 day')");
+    assert.deepEqual(await (await worker.fetch(customerCommandRequest(77062, "/checkout SAVE10", 88003), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77062"), /Mã giảm giá không còn hiệu lực/);
+    assert.equal(psql("select count(*)::text from public.web_store_orders where channel='TELEGRAM'"), ordersAfterCouponCheckout, "coupon max-use limit prevents another order");
+    psql("delete from public.telegram_mock_cart_items where chat_id=88003");
+    psql("insert into public.telegram_test_coupons(code,discount_type,discount_value,max_uses,product_ids) values('NOFIT','fixed',10000,1,array[gen_random_uuid()]); insert into public.telegram_mock_cart_items(chat_id,product_id,quantity,expires_at) values(88003,'" + inlineProductId + "',1,now()+interval '1 day')");
+    assert.deepEqual(await (await worker.fetch(customerCommandRequest(77063, "/checkout NOFIT", 88003), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77063"), /Mã giảm giá không áp dụng/);
+    assert.equal(psql("select count(*)::text from public.web_store_orders where channel='TELEGRAM'"), ordersAfterCouponCheckout, "product allowlist prevents an ineligible coupon order");
+    psql("delete from public.telegram_mock_cart_items where chat_id=88003; update public.telegram_outbox set status='review',chat_id=null,locale=null,reply_markup=null,updated_at=now() where update_id in(77062,77063) and status='queued'");
+
     assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77052, `shop:order:${telegramOrderId}`, 88002)), telegramEnv)).json(), { ok: true, status: "queued" });
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77052"), /Không tìm thấy đơn hàng/, "another customer cannot read order details");
     assert.deepEqual(await (await worker.fetch(customerCommandRequest(77053, "/orders"), telegramEnv)).json(), { ok: true, status: "queued" }, JSON.stringify(adapterErrors));
@@ -684,6 +696,13 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(psql("select state from public.web_store_orders where id='" + telegramOrderId + "'"), "cancelled");
     assert.equal(psql("select stock_reserved::text from public.web_store_products where id='" + inlineProductId + "'"), "0", "cancel releases its reservation");
     assert.equal(psql("select uses::text from public.telegram_test_coupons where code='SAVE10'"), "0", "cancel releases the limited-use coupon");
+
+    psql("insert into public.telegram_test_coupons(code,discount_type,discount_value,max_uses,product_ids) values('FREE100','percent',10000,1,array['" + inlineProductId + "'::uuid]); insert into public.telegram_mock_cart_items(chat_id,product_id,quantity,expires_at) values(88001,'" + inlineProductId + "',1,now()+interval '1 day')");
+    assert.deepEqual(await (await worker.fetch(customerCommandRequest(77064, "/checkout FREE100"), telegramEnv)).json(), { ok: true, status: "queued" });
+    const floorDiscountOrder = psql("select id::text from public.web_store_orders where channel='TELEGRAM' and coupon_code='FREE100'");
+    assert.equal(psql("select amount_vnd::text||':'||discount_vnd::text from public.web_store_orders where id='" + floorDiscountOrder + "'"), "1:199999", "100% coupon cannot reduce a positive order total to zero");
+    assert.deepEqual(await (await worker.fetch(customerCommandRequest(77065, `/cancel_order ${floorDiscountOrder}`), telegramEnv)).json(), { ok: true, status: "queued" });
+    psql("update public.telegram_outbox set status='review',chat_id=null,locale=null,reply_markup=null,updated_at=now() where update_id in(77064,77065) and status='queued'");
 
     psql("update public.web_store_products set price_vnd=180000 where id='" + inlineProductId + "'");
     psql("insert into public.telegram_test_coupons(code,discount_type,discount_value,max_uses,product_ids) values('FIX50','fixed',50000,1,array['" + inlineProductId + "'::uuid])");
