@@ -485,4 +485,4 @@ Report: [reports/TELEGRAM_CUSTOMER_INTERFACE.md](reports/TELEGRAM_CUSTOMER_INTER
 - [ ] Deploy the Worker to staging and verify active version/traffic, then test `/admin` and callbacks in the real bot. Wrangler authorization is expired.
 - [ ] Keep live Telegram runtime acceptance separate; local tests do not prove fresh bot replies.
 
-Current source slice and evidence: [Task 10 report](reports/V11_TASK10_TELEGRAM_ADMIN.md). Task 11 is TODO until its requirements are provided.
+Source commit `959438bb05e343b6ce57d620775fc4313a4995d0` is pushed and remote-matched; exact-SHA Actions run [48920404531](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48920404531) passed. Details: [Task 10 report](reports/V11_TASK10_TELEGRAM_ADMIN.md). Task 11 is TODO until its requirements are provided.

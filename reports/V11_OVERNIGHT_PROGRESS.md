@@ -2,7 +2,7 @@
 
 Updated: 2026-12-12 (Asia/Bangkok)
 
-Task 10 source slice and staging migration are verified on `main` pending commit/push. Worker tests pass **51/51**, PostgreSQL 16 integration **1/1**, `npm run check` and `git diff --check` pass. Migration `20261212023617` is applied; staging remains MOCK/checkout disabled. Wrangler auth is expired, so cloud deployment/live Telegram proof are blocked. Product/category forms and several owner operations remain open; see [Task 10 report](V11_TASK10_TELEGRAM_ADMIN.md).
+Task 10 source slice commit `959438bb05e343b6ce57d620775fc4313a4995d0` is pushed and remote-matched; exact-SHA Actions [48920404531](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48920404531) passed. Worker tests pass **51/51**, PostgreSQL 16 integration **1/1**, `npm run check` and `git diff --check` pass. Migration `20261212023617` is applied; staging remains MOCK/checkout disabled. Wrangler auth is expired, so cloud deployment/live Telegram proof are blocked. Product/category forms and several owner operations remain open; see [Task 10 report](V11_TASK10_TELEGRAM_ADMIN.md).
 
 ## Run contract
 

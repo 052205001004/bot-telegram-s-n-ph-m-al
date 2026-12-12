@@ -4,6 +4,8 @@
 
 The tested source slice is applied to Supabase staging. Telegram live acceptance and Cloudflare deployment are blocked because Wrangler reports expired authentication and no usable Cloudflare control-plane connection is exposed in this session. The existing staging Worker was not changed.
 
+Source commit `959438bb05e343b6ce57d620775fc4313a4995d0` is pushed to `main` and matched `origin/main`. Exact-SHA GitHub Actions run [48920404531](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48920404531) passed Python and Worker/PostgreSQL jobs.
+
 ## Implemented slice
 
 - `/admin` now requires a numeric Telegram ID in `TELEGRAM_ADMIN_IDS`; username is not used. The command goes through a dedicated Admin RPC and durable outbox.
@@ -22,7 +24,7 @@ The tested source slice is applied to Supabase staging. Telegram live acceptance
 | PostgreSQL 16 full integration | PASS | 1/1; disposable DB applied this migration, exercised owner `/admin`, product callback, forged non-owner callback (no receipt), RPC grants, and existing Worker checkout/ledger/mock-delivery/backup coverage. |
 | Supabase staging target | VERIFIED | Connected staging history ends at `20261212020123:owner_manual_service_management`; staging reports `MOCK`, checkout disabled. Existing Admin RPC prerequisites are present. |
 | Staging migration | APPLIED / VERIFIED | Applied once as `20261212023617:telegram_admin_control_center`; RPC is `SECURITY DEFINER`, executable by `service_role`, denied to `anon` and `authenticated`; core products/receipts/outbox retain RLS. Staging remains `MOCK` with checkout disabled. |
-| Cloudflare deployment / traffic | BLOCKED | `npx wrangler whoami` reports the saved authorization expired; no token was read or replaced. |
+| Cloudflare deployment / traffic | BLOCKED | `npx wrangler whoami` reports the saved authorization expired; no token was read or replaced. The available Chrome windows did not expose an operable Cloudflare dashboard; no deploy was attempted. |
 | Live Telegram commands/buttons | NOT VERIFIED | No live command was sent. Local fixture tests are not a live Telegram acceptance. |
 
 ## Remaining Task 10 gaps
