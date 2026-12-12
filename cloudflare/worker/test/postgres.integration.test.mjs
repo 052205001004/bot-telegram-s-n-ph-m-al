@@ -1507,7 +1507,9 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       } }), starsEnabledEnv);
       assert.deepEqual(await rejectWrongOwner.json(), { ok: true, status: "wrong_owner" });
 
-      const successfulPayment = { update_id: 77297, message: { date: Math.floor(Date.now() / 1000),
+      const postInvoiceMessageDate = Number(psql(`select (ceil(extract(epoch from created_at))+1)::bigint::text
+        from public.telegram_stars_payment_intents where invoice_payload='${starsPayload}'`));
+      const successfulPayment = { update_id: 77297, message: { date: postInvoiceMessageDate,
         chat: { id: 88100, type: "private" }, from: { id: 88100 }, successful_payment: {
           invoice_payload: starsPayload, telegram_payment_charge_id: "local-stars-charge-77296", currency: "XTR", total_amount: 37,
         } } };
