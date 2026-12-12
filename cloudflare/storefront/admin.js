@@ -1,7 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 const money = (value) => new Intl.NumberFormat("vi-VN").format(Number(value || 0)) + " ₫";
-const state = { view: "overview", products: [], categories: [], orders: [], manualJobs: [], inventory: [], inventoryBatches: [], inventoryUnits: [], audit: [], ledger: [], starsPrices: [], starsRefunds: [], canReconcileStarsRefunds: false, sepayEvents: [], canReconcileSePay: false, overview: null };
+const state = { view: "overview", products: [], categories: [], orders: [], fulfillmentJobs: [], manualJobs: [], inventory: [], inventoryBatches: [], inventoryUnits: [], inventoryMovements: [], audit: [], ledger: [], starsPrices: [], starsRefunds: [], canReconcileStarsRefunds: false, sepayEvents: [], canReconcileSePay: false, overview: null };
 const labels = { overview: "Tổng quan", products: "Sản phẩm", categories: "Danh mục", orders: "Đơn hàng", manual: "Dịch vụ xử lý thủ công", inventory: "Kho riêng", supplier: "Nguồn hàng", finance: "Báo cáo tài chính", audit: "Audit log" };
 const status = (message, bad = false) => { const el = $("#status"); el.textContent = message || ""; el.className = `status-line${bad ? " error" : ""}`; };
 
@@ -43,13 +43,18 @@ async function load(view) {
     state.categories = categories.categories || [];
   }
   if (view === "categories") state.categories = (await api("/api/admin/categories")).categories || [];
-  if (view === "orders") state.orders = (await api("/api/admin/orders")).orders || [];
+  if (view === "orders") {
+    const [orders, fulfillment] = await Promise.all([api("/api/admin/orders"), api("/api/admin/fulfillment")]);
+    state.orders = orders.orders || [];
+    state.fulfillmentJobs = fulfillment.jobs || [];
+  }
   if (view === "manual") state.manualJobs = (await api("/api/admin/manual-services")).jobs || [];
   if (view === "inventory") {
     const result = await api("/api/admin/inventory");
     state.inventory = result.products || [];
     state.inventoryBatches = result.batches || [];
     state.inventoryUnits = result.units || [];
+    state.inventoryMovements = result.movements || [];
   }
   if (view === "audit") state.audit = (await api("/api/admin/audit")).entries || [];
   if (view === "finance") {
@@ -139,7 +144,8 @@ function categoriesView() {
 
 function ordersView() {
   const rows=state.orders.map(o=>`<tr><td><code>${esc(o.id)}</code></td><td><span class="pill ${o.state==='fulfilled'?'green':'gold'}">${esc(o.state)}</span></td><td>${esc(o.sales_channel)}</td><td>${money(o.amount_vnd)}</td><td>${new Date(o.created_at).toLocaleString("vi-VN")}</td><td>${(o.items||[]).map(i=>`${esc(i.sku)} × ${i.quantity}`).join("<br>")}</td></tr>`).join("");
-  return `<section class="panel"><div class="panel-head"><div><h2>Lịch sử đơn hàng</h2><p>Không có email, token truy cập hoặc thông tin giao hàng trong danh sách Admin.</p></div></div><div class="table-wrap"><table><thead><tr><th>Mã đơn</th><th>Trạng thái</th><th>Kênh</th><th>Tổng</th><th>Tạo lúc</th><th>Sản phẩm</th></tr></thead><tbody>${rows||"<tr><td colspan='6'>Chưa có đơn hàng.</td></tr>"}</tbody></table></div></section>`;
+  const jobs=state.fulfillmentJobs.map(job=>`<tr><td><code>${esc(job.order_id)}</code></td><td>${esc(job.source_type||"—")}</td><td>${esc(job.fulfillment_state||"—")} · ${Number(job.fulfillment_attempts||0)}</td><td>${esc(job.supplier_state||"—")} · ${Number(job.supplier_attempts||0)}</td><td>${esc(job.delivery_state||"—")} · ${Number(job.delivery_attempts||0)}</td><td>${job.delivery_next_attempt_at?esc(new Date(job.delivery_next_attempt_at).toLocaleString("vi-VN")):"—"}</td><td>${esc(job.delivery_error_code||"—")}</td></tr>`).join("");
+  return `<section class="panel"><div class="panel-head"><div><h2>Lịch sử đơn hàng</h2><p>Không có email, token truy cập hoặc thông tin giao hàng trong danh sách Admin.</p></div></div><div class="table-wrap"><table><thead><tr><th>Mã đơn</th><th>Trạng thái</th><th>Kênh</th><th>Tổng</th><th>Tạo lúc</th><th>Sản phẩm</th></tr></thead><tbody>${rows||"<tr><td colspan='6'>Chưa có đơn hàng.</td></tr>"}</tbody></table></div></section><section class="panel"><div class="panel-head"><div><h2>Fulfillment & delivery outbox</h2><p>Trạng thái, lần thử tiếp theo và mã lỗi an toàn; không hiển thị payload giao hàng.</p></div></div><div class="table-wrap"><table><thead><tr><th>Mã đơn</th><th>Nguồn</th><th>Fulfillment · lần thử</th><th>Supplier · lần thử</th><th>Delivery · lần thử</th><th>Thử tiếp theo</th><th>Mã lỗi</th></tr></thead><tbody>${jobs||"<tr><td colspan='7'>Chưa có job fulfillment.</td></tr>"}</tbody></table></div></section>`;
 }
 
 function manualServicesView() {
@@ -215,9 +221,10 @@ function inventoryView() {
   const batches=state.inventoryBatches.map(b=>`<tr><td><code>${esc(b.sku)}</code></td><td>${esc(b.title)}</td><td>${money(b.unit_cost_vnd)}</td><td>${esc(b.state)}</td><td>${Number(b.available_count||0)} / ${Number(b.reserved_count||0)} / ${Number(b.delivered_count||0)} / ${Number(b.quarantined_count||0)}</td><td>${b.expires_at?esc(new Date(b.expires_at).toLocaleString("vi-VN")):"Không hết hạn"}</td><td>${esc(new Date(b.created_at).toLocaleString("vi-VN"))}</td></tr>`).join("");
   const products=state.inventory.map(p=>`<option value="${esc(p.id)}">${esc(p.sku)} · ${esc(p.title)}</option>`).join("");
   const units=state.inventoryUnits.map(u=>`<tr><td><code>${esc(u.sku)}</code></td><td><code>${esc(u.id)}</code></td><td>${esc(u.state)}</td><td>${u.expires_at?esc(new Date(u.expires_at).toLocaleString("vi-VN")):"Không hết hạn"}</td><td>${["available","quarantined"].includes(u.state)?`<button class="btn secondary" data-inventory-unit="${esc(u.id)}" data-quarantine="${u.state==="available"}">${u.state==="available"?"Cách ly":"Khôi phục"}</button>`:"—"}</td></tr>`).join("");
+  const movements=state.inventoryMovements.map(m=>`<tr><td>${esc(m.sku)}</td><td>${esc(m.movement_type)}</td><td><code>${esc(m.unit_id||"—")}</code></td><td><code>${esc(m.batch_id||"—")}</code></td><td><code>${esc(m.order_id||"—")}</code></td><td>${esc(m.actor_telegram_id||"—")}</td><td>${esc(new Date(m.created_at).toLocaleString("vi-VN"))}</td></tr>`).join("");
   return `<section class="panel"><div class="panel-head"><div><h2>Tồn kho riêng · payload được mã hóa</h2><p>Nhập thủ công từng mã hoặc import CSV/XLSX một cột <code>payload</code>/<code>code</code>; tối đa 250 mã, 4 KB mỗi mã. Preview chỉ trả số lượng; payload được mã hóa trước khi lưu và không ghi vào log.</p></div><button class="btn secondary" id="inventory-refresh">Làm mới</button></div><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Sản phẩm</th><th>Trong kho</th><th>Đã giữ</th><th>Khả dụng</th><th>Cập nhật</th></tr></thead><tbody>${rows||"<tr><td colspan='6'>Chưa có sản phẩm kho riêng.</td></tr>"}</tbody></table></div></section>
     <section class="panel"><h3>Nhập lô kho nội bộ</h3><form id="inventory-import-form" class="form-grid"><label class="field">Sản phẩm kho<select name="product_id" required><option value="">Chọn sản phẩm</option>${products}</select></label><label class="field">Giá vốn mỗi đơn vị (VND)<input name="cost_vnd" type="number" min="0" step="1" required value="0"></label><label class="field">Hết hạn (tùy chọn)<input name="expires_at" type="datetime-local"></label><label class="field">Tệp CSV/XLSX<input name="file" type="file" accept=".csv,.xlsx"></label><label class="field">Hoặc dán mã thủ công, mỗi dòng một mã<textarea name="manual_payloads" rows="5" maxlength="1100000" placeholder="Chỉ nhập mã hàng được phép phân phối"></textarea></label><div class="checks"><button class="btn secondary" type="button" id="inventory-preview">Xem trước</button><button class="btn" type="button" id="inventory-import" disabled>Nhập lô đã xem trước</button></div><p id="inventory-preview-result" role="status" aria-live="polite"></p></form></section>
-    <section class="panel"><h3>Lịch sử lô</h3><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Sản phẩm</th><th>Giá vốn/đv</th><th>Trạng thái</th><th>Khả dụng / giữ / giao / cách ly</th><th>Hết hạn</th><th>Nhập lúc</th></tr></thead><tbody>${batches||"<tr><td colspan='7'>Chưa có lô.</td></tr>"}</tbody></table></div></section><section class="panel"><h3>Đơn vị kho · không hiển thị payload</h3><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Unit ID</th><th>Trạng thái</th><th>Hết hạn</th><th>Thao tác</th></tr></thead><tbody>${units||"<tr><td colspan='5'>Chưa có đơn vị kho.</td></tr>"}</tbody></table></div></section>`;
+    <section class="panel"><h3>Lịch sử lô</h3><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Sản phẩm</th><th>Giá vốn/đv</th><th>Trạng thái</th><th>Khả dụng / giữ / giao / cách ly</th><th>Hết hạn</th><th>Nhập lúc</th></tr></thead><tbody>${batches||"<tr><td colspan='7'>Chưa có lô.</td></tr>"}</tbody></table></div></section><section class="panel"><h3>Đơn vị kho · không hiển thị payload</h3><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Unit ID</th><th>Trạng thái</th><th>Hết hạn</th><th>Thao tác</th></tr></thead><tbody>${units||"<tr><td colspan='5'>Chưa có đơn vị kho.</td></tr>"}</tbody></table></div></section><section class="panel"><h3>Lịch sử movement kho</h3><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Thao tác</th><th>Unit ID</th><th>Batch ID</th><th>Order ID</th><th>Owner</th><th>Thời gian</th></tr></thead><tbody>${movements||"<tr><td colspan='7'>Chưa có movement.</td></tr>"}</tbody></table></div></section>`;
 }
 
 function auditView() {
@@ -225,7 +232,10 @@ function auditView() {
   return `<section class="panel"><div class="panel-head"><div><h2>Product audit log</h2><p>Tối đa 200 thay đổi sản phẩm gần nhất. Chỉ đọc; không chứa thông tin khách hàng hay payload giao hàng.</p></div></div><div class="table-wrap"><table><thead><tr><th>Thời gian</th><th>SKU</th><th>Sản phẩm</th><th>Thao tác</th><th>Nguồn</th></tr></thead><tbody>${rows||"<tr><td colspan='5'>Chưa có thay đổi được ghi nhận.</td></tr>"}</tbody></table></div></section>`;
 }
 
+let renderGeneration = 0;
+
 async function render() {
+  const generation = ++renderGeneration;
   const view = state.view;
   $("#page-title").textContent = labels[view];
   document.querySelectorAll(".nav-item").forEach(button => {
@@ -233,17 +243,19 @@ async function render() {
     button.classList.toggle("active", current);
     button.setAttribute("aria-pressed", String(current));
   });
+  const panel = $("#view");
+  panel.innerHTML = '<p role="status">Đang tải dữ liệu…</p>';
   status("Đang tải dữ liệu từ backend…");
   try {
     await load(view);
-    if (state.view !== view) return;
+    if (generation !== renderGeneration) return;
     const views = { overview: overviewView, products: productsView, categories: categoriesView, orders: ordersView, manual: manualServicesView, audit: auditView, inventory: inventoryView, finance: financeView, supplier: supplierView };
     $("#view").innerHTML = views[view]();
     status("");
     bind();
   }
   catch (error) {
-    if (state.view !== view) return;
+    if (generation !== renderGeneration) return;
     $("#view").innerHTML = `<section class="panel"><h2>Dữ liệu chưa khả dụng</h2><p>${esc(error.message)}</p><p>Worker/API hoặc migration Admin chưa sẵn sàng.</p></section>`;
     status("Không tải được dữ liệu Admin.", true);
   }

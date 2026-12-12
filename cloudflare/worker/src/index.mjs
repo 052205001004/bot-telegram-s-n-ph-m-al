@@ -809,15 +809,20 @@ async function handleAdminApi(request, env, url, ctx) {
   }
   if (request.method === "GET" && url.pathname === "/api/admin/inventory") {
     try {
-      const [products, batches, units] = await Promise.all([
+      const [products, batches, units, movements] = await Promise.all([
         rpc(env, "admin_list_hybrid_products", {}), rpc(env, "admin_list_inventory_batches", {}),
-        rpc(env, "admin_list_inventory_units", {}),
+        rpc(env, "admin_list_inventory_units", {}), rpc(env, "admin_list_inventory_movements", {}),
       ]);
       return json({ products: (Array.isArray(products) ? products : []).filter((product) => product.source_type === "LOCAL_INVENTORY")
         .map(({ id, sku, title, stock_on_hand, stock_reserved, updated_at }) => ({
           id, sku, title, stock_on_hand, stock_reserved, available_stock: Math.max(0, Number(stock_on_hand || 0) - Number(stock_reserved || 0)), updated_at,
-        })), batches: Array.isArray(batches) ? batches : [], units: Array.isArray(units) ? units : [] });
+        })), batches: Array.isArray(batches) ? batches : [], units: Array.isArray(units) ? units : [],
+        movements: Array.isArray(movements) ? movements : [] });
     } catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  if (request.method === "GET" && url.pathname === "/api/admin/fulfillment") {
+    try { return json({ jobs: await rpc(env, "admin_list_fulfillment_jobs", {}) }); }
+    catch { return json({ error: "admin_data_unavailable" }, 503); }
   }
   if (request.method === "POST" && ["/api/admin/inventory/preview", "/api/admin/inventory/import",
     "/api/admin/inventory/manual-preview", "/api/admin/inventory/manual-import"].includes(url.pathname)) {
@@ -1664,6 +1669,33 @@ async function sendCustomerServiceNotificationOne(env) {
   try { await rpc(env, "finish_web_store_customer_service_notification", { p_id: item.id, p_sent: sent }); } catch { /* stale sending remains review-only */ }
 }
 
+async function sendTelegramCustomerDelivery(env, payload) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload), signal: controller.signal,
+    });
+    if (response.status >= 500) return { outcome: "uncertain", error_code: "TELEGRAM_SERVER_UNCERTAIN", retry_after_seconds: null };
+    let result;
+    try { result = await response.json(); } catch { return { outcome: "uncertain", error_code: "TELEGRAM_RESPONSE_INVALID", retry_after_seconds: null }; }
+    if (response.ok && result?.ok === true) return { outcome: "sent", error_code: null, retry_after_seconds: null };
+    if (response.status === 429 || result?.error_code === 429) {
+      const retryAfter = parseInteger(result?.parameters?.retry_after, { min: 1, max: 86400 });
+      return retryAfter === null
+        ? { outcome: "uncertain", error_code: "TELEGRAM_RATE_LIMIT_UNVERIFIED", retry_after_seconds: null }
+        : { outcome: "rejected", error_code: "TELEGRAM_RATE_LIMITED", retry_after_seconds: retryAfter };
+    }
+    if ((response.status >= 400 && response.status < 500) || (response.ok && result?.ok === false)) {
+      return { outcome: "rejected", error_code: "TELEGRAM_REJECTED", retry_after_seconds: null };
+    }
+    return { outcome: "uncertain", error_code: "TELEGRAM_OUTCOME_UNKNOWN", retry_after_seconds: null };
+  } catch {
+    return { outcome: "uncertain", error_code: "TELEGRAM_TRANSPORT_UNCERTAIN", retry_after_seconds: null };
+  } finally { clearTimeout(timeout); }
+}
+
 async function sendCustomerDeliveryOne(env) {
   if (env.PAYMENT_MODE !== "MOCK" || env.SUPPLIER_MODE !== "MOCK" || env.CHECKOUT_ENABLED !== "0"
       || !env.INVENTORY_ENCRYPTION_KEY || !env.TELEGRAM_BOT_TOKEN
@@ -1693,17 +1725,19 @@ async function sendCustomerDeliveryOne(env) {
     }
     if (message.length > 3800) throw new Error("delivery_message_too_large");
   } catch {
-    try { await rpc(env, "finish_web_store_customer_delivery", { p_order_id: item.order_id, p_sent: false }); } catch { /* stale claim is moved to review */ }
+    try { await rpc(env, "finish_web_store_customer_delivery_v2", {
+      p_order_id: item.order_id, p_outcome: "uncertain", p_error_code: "DELIVERY_VALIDATION_FAILED", p_retry_after_seconds: null,
+    }); } catch { /* stale claim is moved to review */ }
     console.warn("telegram", { event: "customer_delivery", outcome: "review", kind: item.delivery_kind });
     return;
   }
 
-  let sent = false;
-  try { sent = (await telegramApi(env, "sendMessage", { chat_id: item.chat_id, text: message }, { timeoutMs: 8000 })) !== null; }
-  catch { /* Uncertain acceptance is never automatically resent. */ }
-  console.info("telegram", { event: "customer_delivery", outcome: sent ? "sent" : "review", kind: item.delivery_kind });
-  try { await rpc(env, "finish_web_store_customer_delivery", { p_order_id: item.order_id, p_sent: sent }); }
-  catch { /* A stale sending claim is marked needs_review by the database. */ }
+  const delivery = await sendTelegramCustomerDelivery(env, { chat_id: item.chat_id, text: message });
+  console.info("telegram", { event: "customer_delivery", outcome: delivery.outcome, kind: item.delivery_kind });
+  try { await rpc(env, "finish_web_store_customer_delivery_v2", {
+    p_order_id: item.order_id, p_outcome: delivery.outcome, p_error_code: delivery.error_code,
+    p_retry_after_seconds: delivery.retry_after_seconds,
+  }); } catch { /* A stale sending claim is marked needs_review by the database. */ }
 }
 
 async function sendTelegramStarsOwnerNotificationOne(env) {

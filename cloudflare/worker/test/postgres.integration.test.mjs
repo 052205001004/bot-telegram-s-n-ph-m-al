@@ -135,6 +135,9 @@ function rpc(name, params) {
     case "finish_web_store_customer_delivery":
       sql = `select public.finish_web_store_customer_delivery(${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_sent")}::boolean)::text`;
       break;
+    case "finish_web_store_customer_delivery_v2":
+      sql = `select public.finish_web_store_customer_delivery_v2(${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_outcome")},nullif(${sqlLiteral("p_error_code")},'null'),nullif(${sqlLiteral("p_retry_after_seconds")},'null')::integer)::text`;
+      break;
     case "cancel_web_store_order":
       sql = `select public.cancel_web_store_order(${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_access_token")}::text)::text`;
       break;
@@ -196,6 +199,8 @@ function rpc(name, params) {
     case "admin_list_hybrid_products": sql = "select public.admin_list_hybrid_products()::text"; break;
     case "admin_list_inventory_batches": sql = "select public.admin_list_inventory_batches()::text"; break;
     case "admin_list_inventory_units": sql = "select public.admin_list_inventory_units()::text"; break;
+    case "admin_list_inventory_movements": sql = "select public.admin_list_inventory_movements()::text"; break;
+    case "admin_list_fulfillment_jobs": sql = "select public.admin_list_fulfillment_jobs()::text"; break;
     case "admin_preview_local_inventory_import":
       sql = `select public.admin_preview_local_inventory_import(${sqlLiteral("p_product_id")}::uuid,${sqlLiteral("p_fingerprints")}::jsonb)::text`;
       break;
@@ -1338,17 +1343,40 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     globalThis.fetch = async (input, options = {}) => {
       if (String(input).includes("api.telegram.org")) {
         supplierDeliveryMessages.push(JSON.parse(options.body));
-        return new Response(JSON.stringify({ ok: true, result: { message_id: supplierDeliveryMessages.length } }), { status: 200 });
+        return supplierDeliveryMessages.length === 1
+          ? new Response(JSON.stringify({ ok: false, error_code: 429, parameters: { retry_after: 7 } }), { status: 429 })
+          : new Response(JSON.stringify({ ok: true, result: { message_id: supplierDeliveryMessages.length } }), { status: 200 });
       }
       return dbFetch(input, options);
     };
-    await __test.sendCustomerDeliveryOne({ ...env, PAYMENT_MODE: "MOCK", SUPPLIER_MODE: "MOCK", CHECKOUT_ENABLED: "0",
-      TELEGRAM_BOT_TOKEN: "local-mock-telegram-token-only", INVENTORY_ENCRYPTION_KEY: "9b".repeat(32) });
+    const supplierDeliveryEnv = { ...env, PAYMENT_MODE: "MOCK", SUPPLIER_MODE: "MOCK", CHECKOUT_ENABLED: "0",
+      TELEGRAM_BOT_TOKEN: "local-mock-telegram-token-only", INVENTORY_ENCRYPTION_KEY: "9b".repeat(32) };
+    await __test.sendCustomerDeliveryOne(supplierDeliveryEnv);
+    assert.equal(psql(`select status||':'||attempts||':'||last_error_code||':'||(next_attempt_at>now())::text from public.web_store_customer_delivery_outbox where order_id='${supplierOrder.id}'::uuid`),
+      "queued:1:TELEGRAM_RATE_LIMITED:true", "Telegram 429 schedules a bounded retry instead of delivery review");
+    assert.equal(psql(`select round(extract(epoch from (next_attempt_at-now())))::integer::text from public.web_store_customer_delivery_outbox where order_id='${supplierOrder.id}'::uuid`), "7",
+      "429 retry follows Telegram retry_after exactly");
+    psql(`update public.web_store_customer_delivery_outbox set next_attempt_at=now()-interval '1 second' where order_id='${supplierOrder.id}'::uuid`);
+    await __test.sendCustomerDeliveryOne(supplierDeliveryEnv);
+    await __test.sendCustomerDeliveryOne(supplierDeliveryEnv);
     globalThis.fetch = fetchBeforeSupplierDelivery;
-    assert.equal(supplierDeliveryMessages.length, 1);
+    assert.equal(supplierDeliveryMessages.length, 2, "one explicit rate-limit rejection is retried once, then success is not duplicated");
     assert.match(supplierDeliveryMessages[0].text, /MOCK phục vụ kiểm thử/);
+    assert.equal(supplierDeliveryMessages[1].text, supplierDeliveryMessages[0].text);
     assert.equal(psql(`select status from public.web_store_customer_delivery_outbox where order_id='${supplierOrder.id}'::uuid`), "sent");
-    psql(`update public.web_store_customer_delivery_outbox set status='needs_review',updated_at=now() where order_id='${supplierOrder.id}'::uuid`);
+    const fulfillmentAdminResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/fulfillment", { headers: adminHeaders }), adminEnv);
+    const fulfillmentAdmin = await fulfillmentAdminResponse.json();
+    assert.equal(fulfillmentAdminResponse.status, 200);
+    const supplierJobProjection = fulfillmentAdmin.jobs.find(job => job.order_id === supplierOrder.id);
+    assert.equal(supplierJobProjection.delivery_state, "sent");
+    assert.equal(supplierJobProjection.delivery_attempts, 2);
+    assert.equal(JSON.stringify(fulfillmentAdmin).includes("MOCK phục vụ kiểm thử"), false, "Admin fulfillment view excludes delivery payload");
+    assert.equal(Object.keys(supplierJobProjection).some(key => /payload|ciphertext|token|secret/i.test(key)), false);
+    psql(`update public.web_store_customer_delivery_outbox set status='sending',lease_until=now()+interval '1 minute',updated_at=now() where order_id='${supplierOrder.id}'::uuid`);
+    const uncertainDeliveryResult = rpc("finish_web_store_customer_delivery_v2", {
+      p_order_id: supplierOrder.id, p_outcome: "uncertain", p_error_code: "TELEGRAM_TRANSPORT_UNCERTAIN", p_retry_after_seconds: null,
+    });
+    assert.equal(uncertainDeliveryResult.status, "needs_review", "transport uncertainty is never auto-retried");
     assert.equal(psql(`select count(*)::text from public.web_store_owner_notifications where order_id='${supplierOrder.id}'::uuid and kind='fulfillment_review'`), "1",
       "uncertain delivery enqueues one owner reconciliation alert");
     const ownerDeliveryReviewSends = [];
@@ -1365,6 +1393,14 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(ownerDeliveryReviewSends.length, 1);
     assert.match(ownerDeliveryReviewSends[0].text, /Giao hàng Telegram cần owner kiểm tra/);
     assert.equal(psql(`select status from public.web_store_owner_notifications where order_id='${supplierOrder.id}'::uuid and kind='fulfillment_review'`), "sent");
+    psql(`update public.web_store_customer_delivery_outbox set status='sending',attempts=3,lease_until=now()+interval '1 minute',updated_at=now() where order_id='${supplierOrder.id}'::uuid`);
+    const finalDeliveryRejection = rpc("finish_web_store_customer_delivery_v2", {
+      p_order_id: supplierOrder.id, p_outcome: "rejected", p_error_code: "TELEGRAM_RATE_LIMITED", p_retry_after_seconds: 7,
+    });
+    assert.equal(finalDeliveryRejection.status, "dead_letter", "the bounded third rate-limit rejection is terminal");
+    assert.equal(psql(`select status from public.web_store_customer_delivery_outbox where order_id='${supplierOrder.id}'::uuid`), "dead_letter");
+    const terminalFulfillment = rpc("admin_list_fulfillment_jobs", {}).find(job => job.order_id === supplierOrder.id);
+    assert.equal(terminalFulfillment.delivery_state, "dead_letter", "Admin projection exposes safe dead-letter state");
 
     const inventoryKey = "9b".repeat(32);
     const createEncryptedProduct = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", {
@@ -1435,6 +1471,9 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(inventoryProjectionResponse.status, 200);
     assert.ok(inventoryProjection.units.every(unit => !Object.keys(unit).some(key => /payload|fingerprint|token/i.test(key))));
     assert.equal(JSON.stringify(inventoryProjection).includes("qa-local-"), false, "inventory projection never returns payload or fingerprint");
+    assert.ok(inventoryProjection.movements.some(movement => movement.product_id === encryptedProduct.id && movement.movement_type === "imported"),
+      "Admin inventory view includes safe import movement history");
+    assert.equal(Object.keys(inventoryProjection.movements[0] || {}).some(key => /payload|ciphertext|fingerprint|token/i.test(key)), false);
 
     const cancelInventoryToken = "8".repeat(64);
     const cancelInventoryOrderResponse = await worker.fetch(new Request("https://shop.example.invalid/api/orders", {

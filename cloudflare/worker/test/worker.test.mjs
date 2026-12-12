@@ -998,6 +998,40 @@ test("manual service owner notification is fail-closed and marked once after sen
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("customer delivery honors Telegram retry_after and sends uncertain transport results to review", async () => {
+  const originalFetch = globalThis.fetch;
+  const outcomes = [];
+  let telegramMode = "rate-limited";
+  globalThis.fetch = async (url, options = {}) => {
+    const value = String(url);
+    if (value.endsWith("/rpc/claim_web_store_customer_delivery")) {
+      return new Response(JSON.stringify({ order_id: "00000000-0000-4000-8000-000000000321", chat_id: 5001,
+        delivery_kind: "MOCK_SUPPLIER", payload_ciphertexts: [] }));
+    }
+    if (value.includes("api.telegram.org")) {
+      if (telegramMode === "transport-failure") throw new TypeError("fixture network reset");
+      return new Response(JSON.stringify({ ok: false, error_code: 429, parameters: { retry_after: 11 } }), { status: 429 });
+    }
+    if (value.endsWith("/rpc/finish_web_store_customer_delivery_v2")) {
+      outcomes.push(JSON.parse(options.body));
+      return new Response(JSON.stringify({ status: "recorded" }));
+    }
+    throw new Error("unexpected request");
+  };
+  const env = { PAYMENT_MODE: "MOCK", SUPPLIER_MODE: "MOCK", CHECKOUT_ENABLED: "0",
+    TELEGRAM_BOT_TOKEN: "fixture-token-only", INVENTORY_ENCRYPTION_KEY: "aa".repeat(32),
+    SUPABASE_URL: "https://db.fixture.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture-service-key-only" };
+  try {
+    await __test.sendCustomerDeliveryOne(env);
+    telegramMode = "transport-failure";
+    await __test.sendCustomerDeliveryOne(env);
+    assert.deepEqual(outcomes, [
+      { p_order_id: "00000000-0000-4000-8000-000000000321", p_outcome: "rejected", p_error_code: "TELEGRAM_RATE_LIMITED", p_retry_after_seconds: 11 },
+      { p_order_id: "00000000-0000-4000-8000-000000000321", p_outcome: "uncertain", p_error_code: "TELEGRAM_TRANSPORT_UNCERTAIN", p_retry_after_seconds: null },
+    ]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Telegram update replay is acknowledged without creating another queued reply", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;

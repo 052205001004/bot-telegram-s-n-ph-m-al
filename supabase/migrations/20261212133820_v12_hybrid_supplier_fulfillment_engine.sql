@@ -191,9 +191,11 @@ create table public.web_store_customer_delivery_outbox (
   order_id uuid primary key references public.web_store_orders(id),
   delivery_kind text not null check (delivery_kind in ('LOCAL_INVENTORY','MOCK_SUPPLIER')),
   payload_ciphertexts jsonb not null check (jsonb_typeof(payload_ciphertexts)='array'),
-  status text not null default 'queued' check (status in ('queued','sending','sent','needs_review')),
-  attempts integer not null default 0 check (attempts between 0 and 1),
+  status text not null default 'queued' check (status in ('queued','sending','sent','needs_review','dead_letter')),
+  attempts integer not null default 0 check (attempts between 0 and 3),
   lease_until timestamptz,
+  next_attempt_at timestamptz not null default now(),
+  last_error_code text check (last_error_code is null or last_error_code ~ '^[A-Z0-9_]{1,40}$'),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   sent_at timestamptz
@@ -350,6 +352,17 @@ returns jsonb language sql stable security definer set search_path='' as $$
     'created_at',u.created_at) order by u.created_at desc),'[]'::jsonb)
   from (select * from public.web_store_inventory_units order by created_at desc limit 500) u
   join public.web_store_products p on p.id=u.product_id;
+$$;
+
+create function public.admin_list_inventory_movements()
+returns jsonb language sql stable security definer set search_path='' as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id',m.id,'product_id',m.product_id,'sku',p.sku,'title',p.title,'unit_id',m.unit_id,
+    'batch_id',m.batch_id,'order_id',m.order_id,'movement_type',m.movement_type,
+    'actor_telegram_id',m.actor_telegram_id,'created_at',m.created_at
+  ) order by m.id desc),'[]'::jsonb)
+  from (select * from public.web_store_inventory_movements order by id desc limit 500) m
+  join public.web_store_products p on p.id=m.product_id;
 $$;
 
 create function public.admin_quarantine_inventory_unit(p_request_key uuid,p_actor_telegram_id bigint,
@@ -782,8 +795,9 @@ declare item public.web_store_customer_delivery_outbox%rowtype;chat_id_value big
 begin
   update public.web_store_customer_delivery_outbox set status='needs_review',lease_until=null,updated_at=now()
     where status='sending' and lease_until<=now();
-  select * into item from public.web_store_customer_delivery_outbox where status='queued'
-    order by created_at for update skip locked limit 1;
+  select * into item from public.web_store_customer_delivery_outbox
+    where status='queued' and next_attempt_at<=now() and attempts<3
+    order by next_attempt_at,created_at for update skip locked limit 1;
   if not found then return null;end if;
   select telegram_chat_id into chat_id_value from public.web_store_orders
     where id=item.order_id and sales_channel='TELEGRAM';
@@ -791,7 +805,7 @@ begin
     update public.web_store_customer_delivery_outbox set status='needs_review',updated_at=now() where order_id=item.order_id;
     return null;
   end if;
-  update public.web_store_customer_delivery_outbox set status='sending',attempts=1,
+  update public.web_store_customer_delivery_outbox set status='sending',attempts=attempts+1,
     lease_until=now()+interval '45 seconds',updated_at=now() where order_id=item.order_id and status='queued';
   return jsonb_build_object('order_id',item.order_id,'chat_id',chat_id_value,
     'delivery_kind',item.delivery_kind,'payload_ciphertexts',item.payload_ciphertexts);
@@ -813,6 +827,63 @@ begin
   end if;
   return jsonb_build_object('status',case when changed=1 then case when p_sent then 'sent' else 'needs_review' end else 'unchanged' end);
 end;
+$$;
+
+create function public.finish_web_store_customer_delivery_v2(
+  p_order_id uuid,p_outcome text,p_error_code text default null,p_retry_after_seconds integer default null
+)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare delivery public.web_store_customer_delivery_outbox%rowtype;next_state text;delay_seconds integer;
+begin
+  if p_order_id is null or p_outcome is null or p_outcome not in ('sent','rejected','uncertain')
+     or (p_error_code is not null and p_error_code !~ '^[A-Z0-9_]{1,40}$')
+     or (p_retry_after_seconds is not null and p_retry_after_seconds not between 1 and 86400) then
+    return jsonb_build_object('status','invalid_request');
+  end if;
+  select * into delivery from public.web_store_customer_delivery_outbox
+    where order_id=p_order_id and status='sending' and lease_until>now() for update;
+  if not found then return jsonb_build_object('status','unchanged');end if;
+  if p_outcome='sent' then
+    update public.web_store_customer_delivery_outbox set status='sent',lease_until=null,
+      sent_at=now(),last_error_code=null,updated_at=now() where order_id=p_order_id;
+    return jsonb_build_object('status','sent');
+  end if;
+  if p_outcome='rejected' and p_error_code='TELEGRAM_RATE_LIMITED'
+     and p_retry_after_seconds is not null and delivery.attempts<3 then
+    delay_seconds:=p_retry_after_seconds;
+    update public.web_store_customer_delivery_outbox set status='queued',lease_until=null,
+      next_attempt_at=now()+pg_catalog.make_interval(secs=>delay_seconds),
+      last_error_code=p_error_code,updated_at=now()
+      where order_id=p_order_id;
+    return jsonb_build_object('status','retry_scheduled','attempts',delivery.attempts,'retry_after_seconds',delay_seconds);
+  end if;
+  next_state:=case when p_outcome='rejected' then 'dead_letter' else 'needs_review' end;
+  update public.web_store_customer_delivery_outbox set status=next_state,lease_until=null,
+    last_error_code=coalesce(p_error_code,case when p_outcome='uncertain' then 'DELIVERY_OUTCOME_UNKNOWN' else 'TELEGRAM_REJECTED' end),
+    updated_at=now() where order_id=p_order_id;
+  insert into public.web_store_owner_notifications(order_id,kind)
+    values(p_order_id,'fulfillment_review') on conflict(order_id,kind) do nothing;
+  return jsonb_build_object('status',next_state);
+end;
+$$;
+
+create function public.admin_list_fulfillment_jobs()
+returns jsonb language sql stable security definer set search_path='' as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'order_id',o.id,'order_state',o.state,'source_type',src.source_type,
+    'fulfillment_state',f.state,'fulfillment_attempts',f.attempts,
+    'supplier_state',s.state,'supplier_attempts',s.attempts,
+    'delivery_kind',d.delivery_kind,'delivery_state',d.status,'delivery_attempts',d.attempts,
+    'delivery_next_attempt_at',d.next_attempt_at,'delivery_error_code',d.last_error_code,
+    'updated_at',greatest(o.updated_at,f.updated_at,coalesce(s.updated_at,f.updated_at),coalesce(d.updated_at,f.updated_at))
+  ) order by o.updated_at desc),'[]'::jsonb)
+  from (select * from public.web_store_fulfillment_jobs order by updated_at desc limit 200) f
+  join public.web_store_orders o on o.id=f.order_id
+  join lateral (select min(p.source_type) as source_type from public.web_store_order_items i
+    join public.web_store_products p on p.id=i.product_id where i.order_id=o.id) src on true
+  left join public.web_store_supplier_fulfillment_jobs s on s.order_id=o.id
+  left join public.web_store_customer_delivery_outbox d on d.order_id=o.id
+  where src.source_type in ('SUPPLIER_API','LOCAL_INVENTORY');
 $$;
 
 create or replace function public.claim_web_store_owner_notification(p_owner_chat_id bigint)
@@ -859,7 +930,7 @@ $$;
 create function public.enqueue_fulfillment_review_notification()
 returns trigger language plpgsql security definer set search_path='' as $$
 begin
-  if new.status='needs_review' and old.status is distinct from new.status then
+  if new.status in ('needs_review','dead_letter') and old.status is distinct from new.status then
     insert into public.web_store_owner_notifications(order_id,kind)
       values(new.order_id,'fulfillment_review') on conflict(order_id,kind) do nothing;
   end if;
@@ -873,7 +944,7 @@ create trigger web_store_fulfillment_review_notification
 create function public.enqueue_fulfillment_job_review_notification()
 returns trigger language plpgsql security definer set search_path='' as $$
 begin
-  if new.state='review' and old.state is distinct from new.state then
+  if new.state in ('reconciliation_required','dead_letter') and old.state is distinct from new.state then
     insert into public.web_store_owner_notifications(order_id,kind)
       values(new.order_id,'fulfillment_review') on conflict(order_id,kind) do nothing;
   end if;
@@ -956,22 +1027,26 @@ create trigger web_store_release_encrypted_inventory_on_expiry
 
 revoke all on function public.admin_preview_local_inventory_import(uuid,jsonb),
   public.admin_import_inventory_batch(uuid,bigint,uuid,bigint,timestamptz,jsonb),
-  public.admin_list_inventory_batches(),public.admin_list_inventory_units(),public.admin_quarantine_inventory_unit(uuid,bigint,uuid,boolean),
+  public.admin_list_inventory_batches(),public.admin_list_inventory_units(),public.admin_list_inventory_movements(),
+  public.admin_list_fulfillment_jobs(),public.admin_quarantine_inventory_unit(uuid,bigint,uuid,boolean),
   public.admin_record_supplier_sync(bigint,text,text,integer,integer,integer,integer,text),
   public.admin_list_supplier_sync_runs(),public.admin_sync_supplier_catalog(uuid,bigint,jsonb),
   public.expire_local_inventory(),public.record_mock_manual_service_cost(),public.reserve_encrypted_local_inventory(),
   public.release_encrypted_local_inventory_on_expiry(),public.process_web_store_fulfillment(),
   public.claim_web_store_customer_delivery(),public.finish_web_store_customer_delivery(uuid,boolean),
+  public.finish_web_store_customer_delivery_v2(uuid,text,text,integer),
   public.cancel_web_store_order(uuid,text),public.claim_web_store_owner_notification(bigint),
   public.enqueue_fulfillment_review_notification(),public.enqueue_fulfillment_job_review_notification()
   from public,anon,authenticated,service_role;
 grant execute on function public.admin_preview_local_inventory_import(uuid,jsonb),
   public.admin_import_inventory_batch(uuid,bigint,uuid,bigint,timestamptz,jsonb),
-  public.admin_list_inventory_batches(),public.admin_list_inventory_units(),public.admin_quarantine_inventory_unit(uuid,bigint,uuid,boolean),
+  public.admin_list_inventory_batches(),public.admin_list_inventory_units(),public.admin_list_inventory_movements(),
+  public.admin_list_fulfillment_jobs(),public.admin_quarantine_inventory_unit(uuid,bigint,uuid,boolean),
   public.admin_record_supplier_sync(bigint,text,text,integer,integer,integer,integer,text),
   public.admin_list_supplier_sync_runs(),public.admin_sync_supplier_catalog(uuid,bigint,jsonb),
   public.expire_local_inventory(),public.process_web_store_fulfillment(),
   public.claim_web_store_customer_delivery(),public.finish_web_store_customer_delivery(uuid,boolean),
+  public.finish_web_store_customer_delivery_v2(uuid,text,text,integer),
   public.cancel_web_store_order(uuid,text),public.claim_web_store_owner_notification(bigint) to service_role;
 
 commit;
