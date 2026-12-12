@@ -416,6 +416,8 @@ function privateTelegramStart(update, botUsername = "") {
   } : null;
 }
 
+const ORDER_SUPPORT_CALLBACK = /^shop:(help|warranty):([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
+
 function privateTelegramCallback(update) {
   const query = update?.callback_query;
   const message = query?.message;
@@ -429,13 +431,13 @@ function privateTelegramCallback(update) {
   const match = /^(shop:(?:home|products|featured|categories|search|language|orders|checkout|account)|shop:order(?::cancel)?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:category:[a-z0-9][a-z0-9_-]{0,45}(?::[1-9][0-9]{0,3})?|shop:c:[a-z0-9][a-z0-9_-]{0,45}:[1-9][0-9]{0,3}|shop:page:(?:products|featured|categories):[1-9][0-9]{0,3}|shop:language:(?:vi|en)|shop:cart(?::(?:(?:add|remove):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|qty:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:0|[1-9]|10)|clear(?::(?:yes|no))?))?)$/i.exec(query.data);
   const adminServiceMatch = /^admin:service:([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):(accepted|processing|awaiting_customer|completed|rejected)$/i.exec(query.data);
   const adminActionMatch = /^admin:(home|overview|products|products:[1-9][0-9]{0,3}|product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|categories|orders|services|inventory|finance|audit|state:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:draft|published|hidden|archived))$/i.exec(query.data);
-  if (!match && !adminServiceMatch && !adminActionMatch) return null;
+  if (!match && !adminServiceMatch && !adminActionMatch && !ORDER_SUPPORT_CALLBACK.test(query.data)) return null;
   return {
     updateId: update.update_id, chatId: message.chat.id, actorId: query.from.id,
     username: typeof query.from.username === "string" ? query.from.username.slice(0, 64) : null,
     firstName: typeof query.from.first_name === "string" ? query.from.first_name.slice(0, 128) : null,
     lastName: typeof query.from.last_name === "string" ? query.from.last_name.slice(0, 128) : null,
-    queryId: query.id, data: match ? match[1] : adminServiceMatch ? adminServiceMatch[0] : adminActionMatch[0], locale: "vi",
+    queryId: query.id, data: query.data, locale: "vi",
   };
 }
 
@@ -948,6 +950,23 @@ async function handleTelegram(request, env, ctx) {
       }
     }
     const orderDetailMatch = /^shop:order:([0-9a-f-]{36})$/i.exec(data);
+    const supportMatch = ORDER_SUPPORT_CALLBACK.exec(data);
+    if (supportMatch) {
+      try {
+        const result = await rpc(env, "accept_telegram_order_support_request", {
+          p_update_id: callback.updateId, p_chat_id: callback.chatId, p_locale: callback.locale,
+          p_order_id: supportMatch[2], p_kind: supportMatch[1].toLowerCase() === "help" ? "support" : "warranty",
+        });
+        const outcome = Array.isArray(result) ? result[0] : result;
+        if (!["queued", "duplicate"].includes(outcome?.status)) return json({ error: "support_unavailable" }, 503);
+        await callbackAck;
+        if (outcome.status === "queued") ctx?.waitUntil?.(sendTelegramOutboxOne(env));
+        return json({ ok: true, status: outcome.status });
+      } catch {
+        await callbackAck;
+        return json({ error: "support_unavailable" }, 503);
+      }
+    }
     const orderCancelMatch = /^shop:order:cancel:([0-9a-f-]{36})$/i.exec(data);
     const orderAction = data === "shop:checkout" ? "checkout"
       : data === "shop:orders" ? "orders"
@@ -1090,13 +1109,18 @@ async function handleTelegram(request, env, ctx) {
     try { product = JSON.parse(command.args); } catch { return json({ ok: true, status: "rejected" }); }
     if (!product || typeof product !== "object" || Array.isArray(product)) return json({ ok: true, status: "rejected" });
   }
-  const catalogCommand = ["products", "catalog", "categories"].includes(command.command) && !command.args;
+  const storeCommandScreens = {
+    start: "home", menu: "home", catalog: "products", products: "products",
+    categories: "categories", featured: "featured", search: "search",
+    account: "account", support: "support",
+  };
+  const commandScreen = !command.args && Object.hasOwn(storeCommandScreens, command.command)
+    ? storeCommandScreens[command.command] : null;
   const queryCommand = command.command === "search" || command.command === "product";
   const validQuery = queryCommand && command.args.trim().length > 0 && command.args.trim().length <= 80
     && (command.command !== "product" || /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(command.args.trim()));
-  const supported = command.command === "start" && !command.args
-    || catalogCommand
-    || ["admin", "menu", "account", "support"].includes(command.command) && !command.args
+  const supported = Boolean(commandScreen)
+    || command.command === "admin" && !command.args
     || validLanguageCommand
     || command.command === "myid" && !command.args
     || validQuery
@@ -1105,28 +1129,26 @@ async function handleTelegram(request, env, ctx) {
     || command.command === "admin_product_state" && Boolean(productState);
   // The catalog reply needs the separately reviewed hybrid schema. Older
   // staging projects still queue the durable welcome when that RPC is missing.
-  const acceptedCommand = catalogCommand ? "catalog" : queryCommand && validQuery ? "product_query" : customerOrderAction ? "telegram_order" : supported ? command.command : "start";
+  const acceptedCommand = commandScreen ? "store_screen" : queryCommand && validQuery ? "product_query" : customerOrderAction ? "telegram_order" : supported ? command.command : "store_screen";
   try {
     const startParams = {
       p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
     };
     const procedure = acceptedCommand === "admin" ? "accept_telegram_admin_action"
-      : ["start", "menu", "catalog", "account", "support"].includes(acceptedCommand)
+      : acceptedCommand === "store_screen"
       ? "accept_telegram_store_screen"
       : acceptedCommand === "language" ? "accept_telegram_language_preference"
       : acceptedCommand === "product_query" ? "accept_telegram_product_query"
       : acceptedCommand === "telegram_order" ? "telegram_order_action"
       : acceptedCommand === "myid" ? "accept_telegram_identity"
-        : ["admin", "language", "menu"].includes(acceptedCommand) ? "accept_telegram_command"
       : acceptedCommand === "admin_product_add" ? "create_hybrid_product"
       : acceptedCommand === "admin_product_state" ? "set_hybrid_product_state" : "accept_telegram_start";
     const params = acceptedCommand === "admin" ? {
       p_update_id: command.updateId, p_actor_telegram_id: command.actorId, p_chat_id: command.chatId,
       p_locale: command.locale, p_action: "home", p_target_id: null, p_value: null, p_page: 1,
-    } : ["start", "menu", "catalog", "account", "support"].includes(acceptedCommand) ? {
+    } : acceptedCommand === "store_screen" ? {
       p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
-      p_screen: acceptedCommand === "catalog" ? "products"
-        : ["account", "support"].includes(acceptedCommand) ? acceptedCommand : "home",
+      p_screen: commandScreen || "home",
       p_page: 1, p_category_key: null,
     } : acceptedCommand === "language" ? {
       p_update_id: command.updateId,
@@ -1138,11 +1160,6 @@ async function handleTelegram(request, env, ctx) {
       p_chat_id: command.chatId,
       p_actor_telegram_id: command.actorId,
       p_locale: command.locale,
-    } : ["admin", "language", "menu"].includes(acceptedCommand) ? {
-      p_update_id: command.updateId,
-      p_chat_id: command.chatId,
-      p_locale: command.locale,
-      p_command: acceptedCommand,
     } : acceptedCommand === "product_query" ? {
       p_update_id: command.updateId,
       p_chat_id: command.chatId,
@@ -1172,7 +1189,7 @@ async function handleTelegram(request, env, ctx) {
     try {
       result = await rpc(env, procedure, params);
     } catch (error) {
-      if (!["catalog", "product_query", "menu"].includes(acceptedCommand)
+      if (!(acceptedCommand === "product_query" || ["catalog", "products", "categories", "menu"].includes(command.command))
           || !["PGRST202", "42883"].includes(error?.code)) throw error;
       result = await rpc(env, "accept_telegram_start", startParams);
       usedCompatibilityFallback = true;

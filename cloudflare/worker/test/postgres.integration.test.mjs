@@ -31,6 +31,8 @@ const telegramCustomerOrdersMigration = resolve(root, "supabase/migrations/20261
 const hybridProductManagementMigration = resolve(root, "supabase/migrations/20261212000900_hybrid_product_management_v2.sql");
 const telegramPromoPriceMigration = resolve(root, "supabase/migrations/20261212031000_telegram_promotional_price_consistency.sql");
 const telegramCustomerAccountMigration = resolve(root, "supabase/migrations/20261212032000_telegram_customer_account.sql");
+const telegramOrderReplayMigration = resolve(root, "supabase/migrations/20261212033000_telegram_order_replay_identity.sql");
+const telegramSupportMigration = resolve(root, "supabase/migrations/20261212034000_telegram_order_support_requests.sql");
 const ownerManualServiceMigration = resolve(root, "supabase/migrations/20261212004000_owner_manual_service_management.sql");
 const telegramAdminCenterMigration = resolve(root, "supabase/migrations/20261212030000_telegram_admin_control_center.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
@@ -142,6 +144,9 @@ function rpc(name, params) {
       break;
     case "telegram_order_action":
       sql = `select public.telegram_order_action(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_telegram_user_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_action")},nullif(${sqlLiteral("p_order_id")},'null')::uuid,nullif(${sqlLiteral("p_coupon")},'null'),nullif(${sqlLiteral("p_username")},'null'),nullif(${sqlLiteral("p_first_name")},'null'),nullif(${sqlLiteral("p_last_name")},'null'))::text`;
+      break;
+    case "accept_telegram_order_support_request":
+      sql = `select public.accept_telegram_order_support_request(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_kind")})::text`;
       break;
     case "accept_telegram_search_text":
       sql = `select public.accept_telegram_search_text(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_query")})::text`;
@@ -355,6 +360,10 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/owner-manual-service-management.sql"]);
     docker(["cp", telegramAdminCenterMigration, `${container}:/tmp/telegram-admin-control-center.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-admin-control-center.sql"]);
+    docker(["cp", telegramOrderReplayMigration, `${container}:/tmp/telegram-order-replay.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-order-replay.sql"]);
+    docker(["cp", telegramSupportMigration, `${container}:/tmp/telegram-order-support.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-order-support.sql"]);
     assert.equal(psql(`select case when
       has_function_privilege('service_role','public.admin_list_product_audit()','execute')
       and not has_function_privilege('anon','public.admin_list_product_audit()','execute')
@@ -797,6 +806,10 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(psql("select count(*)::text from public.telegram_mock_cart_items where chat_id=88001"), "0");
     assert.equal(psql("select telegram_user_id::text||':'||first_name||':'||username from public.telegram_customer_profiles where chat_id=88001"), "88001:Fixture:fixture_customer");
     assert.deepEqual(await (await worker.fetch(customerCommandRequest(77050, "/checkout SAVE10"), telegramEnv)).json(), { ok: true, status: "duplicate" }, "same Telegram update cannot create a second order");
+    assert.equal(psql("select public.telegram_order_action(77050,88004,88004,'en','orders',null,null,'unexpected',null,null)->>'status'"), "duplicate");
+    assert.equal(psql("select count(*) from public.telegram_customer_profiles where chat_id=88004"), "0", "duplicate receipt cannot create a profile in another chat");
+    assert.equal(psql("select public.telegram_order_action(77050,88001,88001,'en','orders',null,null,'unexpected',null,null)->>'status'"), "duplicate");
+    assert.equal(psql("select username from public.telegram_customer_profiles where chat_id=88001"), "fixture_customer", "duplicate receipt cannot overwrite the original profile");
 
     const ordersAfterCouponCheckout = psql("select count(*)::text from public.web_store_orders where channel='TELEGRAM'");
     assert.deepEqual(await (await worker.fetch(customerCommandRequest(77170, "/menu"), telegramEnv)).json(), { ok: true, status: "queued" });
@@ -828,6 +841,24 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
 
     assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77052, `shop:order:${telegramOrderId}`, 88002)), telegramEnv)).json(), { ok: true, status: "queued" });
     assert.match(psql("select message_text from public.telegram_outbox where update_id=77052"), /Không tìm thấy đơn hàng/, "another customer cannot read order details");
+    const orderSupport = (updateId, action, chatId = 88001) =>
+      worker.fetch(callbackRequest(inlineUpdate(updateId, `shop:${action}:${telegramOrderId}`, chatId)), telegramEnv);
+    assert.equal((await (await orderSupport(77210, "order")).json()).status, "queued");
+    assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77210"), /Yêu cầu hỗ trợ/);
+    assert.equal((await (await orderSupport(77211, "help", 88002)).json()).status, "queued");
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77211"), /Không tìm thấy đơn hàng/);
+    assert.equal((await (await orderSupport(77212, "warranty")).json()).status, "queued");
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77212"), /Chỉ gửi yêu cầu bảo hành cho đơn đã giao/);
+    assert.equal(psql("select count(*) from public.telegram_order_support_requests"), "0");
+    for (const updateId of [77213, 77214]) {
+      assert.equal((await (await orderSupport(updateId, "help")).json()).status, "queued");
+    }
+    assert.equal((await (await orderSupport(77213, "help")).json()).status, "duplicate");
+    assert.equal(psql("select count(*) from public.telegram_order_support_requests where kind='support'"), "1");
+    assert.equal(psql("select count(distinct message_text) from public.telegram_outbox where update_id in (77213,77214)"), "1", "repeat taps return the existing ticket ID");
+    assert.equal(psql("select has_table_privilege('service_role','public.telegram_order_support_requests','SELECT')"), "f");
+    assert.equal(psql("select has_function_privilege('authenticated','public.accept_telegram_order_support_request(bigint,bigint,text,uuid,text)','EXECUTE')"), "f");
+    psql("update public.telegram_outbox set status='review',chat_id=null,locale=null,reply_markup=null where update_id between 77210 and 77214");
     assert.deepEqual(await (await worker.fetch(customerCommandRequest(77053, "/orders"), telegramEnv)).json(), { ok: true, status: "queued" }, JSON.stringify(adapterErrors));
     assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77053"), new RegExp(telegramOrderId), "order history links to the requesting customer's order");
     assert.deepEqual(await (await worker.fetch(customerCommandRequest(77054, `/cancel_order ${telegramOrderId}`), telegramEnv)).json(), { ok: true, status: "queued" }, JSON.stringify(adapterErrors));

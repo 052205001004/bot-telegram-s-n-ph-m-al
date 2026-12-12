@@ -759,7 +759,7 @@ test("Telegram menu, search, product, identity, admin, and language commands rou
     return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
   };
   try {
-    for (const [updateId, text] of [[201, "/catalog"], [202, "/admin"], [203, "/language"], [204, "/unsupported"], [205, "/menu"], [206, "/search V10 Test"], [207, "/product V10-MOCK-159K"], [208, "/myid"]]) {
+    for (const [updateId, text] of [[201, "/catalog"], [202, "/admin"], [203, "/language"], [204, "/unsupported"], [205, "/menu"], [206, "/search V10 Test"], [207, "/product V10-MOCK-159K"], [208, "/myid"], [209, "/categories"], [210, "/search"], [211, "/featured"]]) {
       const response = await worker.fetch(telegramRequest(telegramStart({ updateId, text })), telegramEnv({ TELEGRAM_ADMIN_IDS: "5001" }));
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { ok: true, status: "queued" });
@@ -767,7 +767,7 @@ test("Telegram menu, search, product, identity, admin, and language commands rou
     const replay = await worker.fetch(telegramRequest(telegramStart({ updateId: 203, text: "/language" })), telegramEnv({ TELEGRAM_ADMIN_IDS: "5001" }));
     assert.equal(replay.status, 200);
     assert.deepEqual(await replay.json(), { ok: true, status: "duplicate" });
-    assert.equal(calls.length, 9);
+    assert.equal(calls.length, 12);
     assert.match(calls[0].url, /\/rpc\/accept_telegram_store_screen$/);
     assert.match(calls[1].url, /\/rpc\/accept_telegram_admin_action$/);
     assert.deepEqual(calls[1].body, { p_update_id: 202, p_actor_telegram_id: 5001, p_chat_id: 5001, p_locale: "vi", p_action: "home", p_target_id: null, p_value: null, p_page: 1 });
@@ -782,6 +782,7 @@ test("Telegram menu, search, product, identity, admin, and language commands rou
     assert.deepEqual(calls[6].body, { p_update_id: 207, p_chat_id: 5001, p_locale: "vi", p_action: "product", p_query: "V10-MOCK-159K" });
     assert.match(calls[7].url, /\/rpc\/accept_telegram_identity$/);
     assert.deepEqual(calls[7].body, { p_update_id: 208, p_chat_id: 5001, p_actor_telegram_id: 5001, p_locale: "vi" });
+    assert.deepEqual(calls.slice(8, 11).map(({ body }) => body.p_screen), ["categories", "search", "featured"]);
   } finally { globalThis.fetch = originalFetch; }
 });
 
