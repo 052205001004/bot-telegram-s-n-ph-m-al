@@ -22,6 +22,7 @@ An owner-only queue and Admin actions are available through the existing Worker.
 | Migration | Applied once as `20261212020123:owner_manual_service_management`; source file is `supabase/migrations/20261212004000_owner_manual_service_management.sql` |
 | Staging postflight | PASS — concurrency column and both triggers exist; audit/notification tables have RLS and no direct SELECT to browser or service roles; state RPC execute is denied to anon/authenticated and granted to service_role; payment mode remains `MOCK`, `checkout_enabled=false` |
 | Commit/push and CI | PASS — code checkpoint `6017107e285c7f4afa1787101430e072adb028b1` is pushed to `main` and remote-matched; exact-SHA Actions run [48917215229](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48917215229) passed Python and Worker/PostgreSQL jobs |
+| Customer service intake | PARTIAL — Admin can configure safe required-field names and the queue shows those labels, but there is no customer form/input capture or encrypted value store yet. Owner notices and queue intentionally do not expose submitted customer values. Do not treat this as a complete customer-information intake flow. |
 | Live Worker / Telegram | NOT VERIFIED — Wrangler authentication/deploy control is unavailable in this checkpoint. Local outbox/API fixtures do not prove a message was delivered by the active bot. |
 
 The integration harness initially returned 404 for the new `admin_set_manual_service_state_v2` RPC because its local route matcher did not allow digits in RPC names. The matcher now accepts lowercase letters, digits and underscores. Worker unit and PostgreSQL E2E suites pass after the fix.
@@ -32,4 +33,4 @@ All end-to-end orders and notices were mock fixtures. No supplier request, real 
 
 ## Checkpoint
 
-The source checkpoint is pushed on `main` and exact-SHA CI passed. Cloudflare Worker deployment, active traffic allocation, and real Telegram delivery remain separate gates; do not mark live Telegram acceptance verified from these local tests.
+The source checkpoint is pushed on `main` and exact-SHA CI passed. Customer-value intake remains a separate source gap. Cloudflare Worker deployment, active traffic allocation, and real Telegram delivery remain separate gates; do not mark live Telegram acceptance verified from these local tests.
