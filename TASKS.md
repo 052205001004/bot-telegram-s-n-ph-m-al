@@ -25,6 +25,7 @@ See [Task 06 report](reports/V11_TASK06_TELEGRAM_STARS.md).
 - [x] Kept create/edit/copy, categories, VI/EN, images, sorting, featured, duration, warranty, quantity limits and lifecycle on existing shared Admin/Worker/RPC paths. New items remain drafts; unverified supplier items cannot be published.
 - [x] Local verification: Worker 49/49, Worker/Admin syntax and PostgreSQL 16 Worker integration 1/1. The fixture tests Admin create/publish/update/hide through the same catalog and Telegram RPC and asserts public catalog contains no cost fields.
 - [x] Applied staging migration once as `20261212003108:hybrid_product_management_v2`; postflight verified columns/constraint, RLS, service_role-only Admin RPC and no direct Worker table writes.
+- [x] Source commit `39fa5523dc418daa1d4f89d33be5344ee56886ce` is pushed to `main` and matches `origin/main`; exact-SHA GitHub Actions run [48906671577](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48906671577) passed.
 - [ ] Cloudflare Worker deployment/live Telegram UI remains blocked by expired Wrangler authentication; do not mark live Telegram channel acceptance verified.
 - [ ] Promo price is not yet used in Telegram cart/order calculation; keep checkout disabled until the price rule is consistent end-to-end.
 

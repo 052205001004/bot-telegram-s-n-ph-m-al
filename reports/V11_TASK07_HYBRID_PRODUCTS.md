@@ -23,7 +23,8 @@ Task 07 extends the existing `web_store_products` canonical schema and Admin V2.
 | Staging migration | PASS | Applied once to the connected staging project as migration `20261212003108:hybrid_product_management_v2`. Postflight confirms columns/constraint, products RLS enabled, Admin mutation RPC only executable by service_role, public promo read allowed but costs not selectable, and Worker has no table writes. |
 | Cloudflare staging deployment | BLOCKED | `npx wrangler whoami` returned `Not logged in`: the saved authentication token expired and the environment is non-interactive. No credential was read/changed. |
 | Live Telegram response | NOT VERIFIED | A local outbox/Telegram catalog RPC test is not a real Telegram reply and does not prove active Worker traffic. |
-| Commit/push | PENDING | Source checkpoint will follow this report. |
+| Commit/push | PASS | Source commit `39fa5523dc418daa1d4f89d33be5344ee56886ce` is on `main`; `origin/main` matched. |
+| GitHub Actions | PASS | Exact-SHA run [48906671577](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48906671577) passed Python and Worker/PostgreSQL jobs. |
 
 ## Limits
 

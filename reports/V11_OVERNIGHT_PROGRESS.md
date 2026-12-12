@@ -2,7 +2,7 @@
 
 Updated: 2026-12-12 (Asia/Bangkok)
 
-Latest documentation checkpoint: `4861fa862972107f9f8c1cfba3ce15c8734aeb78`, pushed to `main` and exact-SHA CI passed in run [48885597408](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48885597408).
+Latest Task 07 source checkpoint: `39fa5523dc418daa1d4f89d33be5344ee56886ce`, pushed to `main`; exact-SHA GitHub Actions run [48906671577](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48906671577) passed Python and Worker/PostgreSQL jobs.
 
 ## Run contract
 
@@ -153,5 +153,7 @@ No direct Stripe/SePay/QR/credit path was introduced. The existing Python implem
 | Cloudflare Worker deploy / traffic | BLOCKED | `npx wrangler whoami` reports the saved auth token is expired and the shell is non-interactive. Need owner to reauthenticate Wrangler or provide an authorized staging deploy session. No secret was read or changed. |
 | Real Telegram UI proof | BLOCKED | Local DB outbox proves the shared Telegram RPC catalog sees the published product; it does not prove the active Cloudflare version or a real Telegram message. |
 | Promotion calculation | TODO | Promo is stored and exposed as a public catalog field; Telegram cart/order calculations still use `price_vnd`. Keep checkout disabled until promo pricing is made consistent through checkout. |
+
+Source commit `39fa5523dc418daa1d4f89d33be5344ee56886ce` is pushed and remote-matched. Exact-SHA GitHub Actions run [48906671577](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48906671577) passed all jobs. Staging migration version: `20261212003108`.
 
 See [Task 07 hybrid product report](V11_TASK07_HYBRID_PRODUCTS.md).
