@@ -6,7 +6,7 @@
 - [x] Cover concurrency cap, replay/conflict handling, status transitions, PII redaction, notification dedupe, refund approval with no financial transfer, and browser-role denial in PostgreSQL 16 mock E2E.
 - [x] Worker tests 50/50; `npm run check`, Admin syntax and diff checks pass; PostgreSQL Worker E2E 1/1 passes.
 - [x] Applied staging migration once: `20261212020123:owner_manual_service_management`. RLS, direct-table denial, service-role RPC permission and MOCK/checkout-off were verified.
-- [x] Committed Task 09 source on `main`; push and exact-SHA Actions verification are pending. Cloudflare Worker deploy and real Telegram action/message proof remain separate, unverified gates.
+- [x] Pushed source to `main`; exact-SHA Actions run [48917215229](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48917215229) passed Python and Worker/PostgreSQL jobs. Cloudflare Worker deploy and real Telegram action/message proof remain separate, unverified gates.
 
 See [Task 09 report](reports/V11_TASK09_MANUAL_SERVICES.md) and [V11 progress](reports/V11_OVERNIGHT_PROGRESS.md).
 

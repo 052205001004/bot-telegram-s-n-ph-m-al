@@ -29,7 +29,7 @@ Source SHA `595b45d6bea3fe5bf79da9cce7bb55f8e11d5c0d` is pushed to `main` and ma
 
 ## Latest V11 checkpoint — Task 09 (2026-12-12)
 
-Owner manual services now reuse the shared Admin/Worker/Supabase catalog and order pipeline. Worker tests **50/50** and isolated PostgreSQL 16 end-to-end **1/1** pass. Staging migration `20261212004000_owner_manual_service_management.sql` is applied once and recorded as `20261212020123`; RLS, service-role RPC rights and `MOCK` / checkout-off were verified. No supplier purchase or real refund/payment path was used. Commit/push and exact-SHA CI are pending. Cloudflare rollout and actual Telegram delivery remain unverified. See [Task 09 report](reports/V11_TASK09_MANUAL_SERVICES.md) and [progress register](reports/V11_OVERNIGHT_PROGRESS.md).
+Owner manual services now reuse the shared Admin/Worker/Supabase catalog and order pipeline. Worker tests **50/50** and isolated PostgreSQL 16 end-to-end **1/1** pass. Staging migration `20261212004000_owner_manual_service_management.sql` is applied once and recorded as `20261212020123`; RLS, service-role RPC rights and `MOCK` / checkout-off were verified. No supplier purchase or real refund/payment path was used. Source `6017107e285c7f4afa1787101430e072adb028b1` is pushed and exact-SHA CI [48917215229](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48917215229) passed. Cloudflare rollout and actual Telegram delivery remain unverified. See [Task 09 report](reports/V11_TASK09_MANUAL_SERVICES.md) and [progress register](reports/V11_OVERNIGHT_PROGRESS.md).
 
 # LHBAppPremiumAI Shop — hướng dẫn bắt đầu
 

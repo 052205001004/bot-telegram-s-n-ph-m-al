@@ -1,7 +1,7 @@
 
 ## V11 Task 09 checkpoint — 2026-12-12
 
-Owner manual-service support reuses the canonical product/order/job model. Worker unit tests pass 50/50 and isolated PostgreSQL 16 Worker E2E passes 1/1, including capacity enforcement, owner-only actions, customer notices, idempotency and refund decision without money movement. Migration `20261212004000_owner_manual_service_management.sql` is applied once on staging (migration version `20261212020123`); RLS, service-role-only RPC access and MOCK/checkout-off are verified. See [Task 09 report](reports/V11_TASK09_MANUAL_SERVICES.md). Source commit/push is pending; live Worker rollout and Telegram proof remain unverified. Keep all purchases, refunds and checkout disabled.
+Owner manual-service support reuses the canonical product/order/job model. Worker unit tests pass 50/50 and isolated PostgreSQL 16 Worker E2E passes 1/1, including capacity enforcement, owner-only actions, customer notices, idempotency and refund decision without money movement. Migration `20261212004000_owner_manual_service_management.sql` is applied once on staging (migration version `20261212020123`); RLS, service-role-only RPC access and MOCK/checkout-off are verified. Source commit `6017107e285c7f4afa1787101430e072adb028b1` is pushed and remote-matched; exact-SHA Actions run [48917215229](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48917215229) passed. See [Task 09 report](reports/V11_TASK09_MANUAL_SERVICES.md). Live Worker rollout and Telegram proof remain unverified. Keep all purchases, refunds and checkout disabled.
 
 ## V11 Task 08 checkpoint — 2026-12-12
 
