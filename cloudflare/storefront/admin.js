@@ -72,14 +72,18 @@ function productForm(product = {}) {
     <label class="field">Danh mục<select name="category_key"><option value="">— Chưa phân loại —</option>${categoryOptions}</select></label>
     <label class="field">Nguồn sản phẩm<select name="source_type" ${edit?"disabled":""}>${["MANUAL_SERVICE","LOCAL_INVENTORY","SUPPLIER_API"].map(s=>`<option value="${s}" ${product.source_type===s?"selected":""}>${s}</option>`).join("")}</select></label>
     ${f("price_vnd","Giá bán VND",product.price_vnd||"","number","min=1 step=1 required")}${f("promo_price_vnd","Giá khuyến mãi VND (để trống nếu không dùng)",product.promo_price_vnd||"","number","min=1 step=1")}${f("cost_vnd","Giá vốn VND",product.cost_vnd||0,"number","min=0 step=1 required")}${f("direct_cost_vnd","Chi phí trực tiếp VND",product.direct_cost_vnd||0,"number","min=0 step=1 required")}${f("markup_percent","Markup nguồn API (%)",product.markup_percent??13,"number","min=0 max=500 step=0.01 required")}${f("source_product_key","Supplier product key",product.source_product_key||"","text","maxlength=120")}
-    ${f("duration_label","Thời hạn",product.duration_label||"")}${f("processing_window","Thời gian xử lý",product.processing_window||"")}${f("quantity_limit","Giới hạn số lượng",product.quantity_limit??20,"number","min=1 max=20")}${f("sort_order","Thứ tự hiển thị",product.sort_order??0,"number","min=-100000 max=100000")}
+    ${f("duration_label","Thời hạn",product.duration_label||"")}${f("processing_window","Thời gian xử lý dự kiến",product.processing_window||"")}${f("quantity_limit","Giới hạn số lượng mỗi đơn",product.quantity_limit??20,"number","min=1 max=20")}${f("manual_concurrency_limit","Số đơn dịch vụ đang xử lý tối đa (mặc định 5)",product.manual_concurrency_limit??5,"number","min=1 max=50")}${f("sort_order","Thứ tự hiển thị",product.sort_order??0,"number","min=-100000 max=100000")}
     ${f("image_url","Ảnh HTTPS",product.image_url||"")}<label class="field">Bảo hành<input name="warranty_policy" value="${esc(product.warranty_policy||"")}"></label>
     <label class="field">Mô tả<textarea name="description">${esc(product.description||"")}</textarea></label><label class="field">Description<textarea name="description_en">${esc(product.description_en||"")}</textarea></label></div>
+    <section class="panel"><h3>Thông tin cần thiết từ khách</h3><p>Chỉ chọn thông tin liên hệ cơ bản. Không yêu cầu mật khẩu, OTP, cookie hoặc token phiên đăng nhập.</p><div class="checks">
+      ${[["email","Email"],["display_name","Tên hiển thị"],["order_note","Ghi chú không nhạy cảm"]].map(([key,label])=>`<label><input type="checkbox" name="customer_field" value="${key}" ${(product.customer_fields||[]).includes(key)?"checked":""}> ${label}</label>`).join("")}
+    </div></section>
     <div class="checks"><label>Kênh hiển thị<select name="channel"><option value="BOTH" ${product.show_website!==false&&product.show_telegram!==false?"selected":""}>Website + Telegram</option><option value="WEBSITE" ${product.show_website===true&&product.show_telegram===false?"selected":""}>Website</option><option value="TELEGRAM" ${product.show_website===false&&product.show_telegram===true?"selected":""}>Telegram</option></select></label><label><input name="featured" type="checkbox" ${product.featured?"checked":""}> Nổi bật</label></div><button class="btn" type="submit">Lưu sản phẩm</button></form>`;
   $("#close-editor").onclick = () => { $("#editor").hidden = true; };
   $("#product-form").onsubmit = async (event) => {
     event.preventDefault(); const form = new FormData(event.currentTarget); const data = Object.fromEntries(form);
-    for (const key of ["price_vnd","cost_vnd","direct_cost_vnd","markup_percent","quantity_limit","sort_order"]) data[key] = Number(data[key]);
+    for (const key of ["price_vnd","cost_vnd","direct_cost_vnd","markup_percent","quantity_limit","manual_concurrency_limit","sort_order"]) data[key] = Number(data[key]);
+    data.customer_fields = form.getAll("customer_field");
     data.promo_price_vnd = data.promo_price_vnd === "" ? null : Number(data.promo_price_vnd);
     data.show_website = data.channel !== "TELEGRAM"; data.show_telegram = data.channel !== "WEBSITE"; delete data.channel; data.featured = form.has("featured");
     if (data.category_key === "") data.category_key = null; if (data.image_url === "") data.image_url = null; if (data.source_product_key === "") data.source_product_key = null;
@@ -101,13 +105,18 @@ function ordersView() {
 
 function manualServicesView() {
   const actions = {
-    waiting_owner: [["owner_processing", "Bắt đầu xử lý"], ["rejected", "Từ chối"], ["review", "Cần xem xét"]],
-    owner_processing: [["awaiting_customer", "Chờ khách phản hồi"], ["completed", "Hoàn tất"], ["rejected", "Từ chối"], ["review", "Cần xem xét"]],
-    awaiting_customer: [["owner_processing", "Tiếp tục xử lý"], ["completed", "Hoàn tất"], ["rejected", "Từ chối"], ["review", "Cần xem xét"]],
-    review: [["owner_processing", "Tiếp tục xử lý"], ["rejected", "Từ chối"]],
+    waiting_owner: [["accepted", "Tiếp nhận"], ["rejected", "Từ chối"], ["review", "Cần xem xét"]],
+    accepted: [["processing", "Đang xử lý"], ["rejected", "Từ chối"], ["refund_requested", "Ghi nhận yêu cầu hoàn tiền"]],
+    owner_processing: [["processing", "Đang xử lý"], ["awaiting_customer", "Yêu cầu bổ sung"], ["completed", "Hoàn thành"], ["rejected", "Từ chối"], ["refund_requested", "Ghi nhận yêu cầu hoàn tiền"]],
+    processing: [["awaiting_customer", "Yêu cầu bổ sung"], ["completed", "Hoàn thành"], ["rejected", "Từ chối"], ["refund_requested", "Ghi nhận yêu cầu hoàn tiền"]],
+    awaiting_customer: [["processing", "Tiếp tục xử lý"], ["completed", "Hoàn thành"], ["rejected", "Từ chối"], ["refund_requested", "Ghi nhận yêu cầu hoàn tiền"]],
+    completed: [["refund_requested", "Ghi nhận yêu cầu hoàn tiền"]],
+    rejected: [["refund_requested", "Ghi nhận yêu cầu hoàn tiền"]],
+    refund_requested: [["refund_approved", "Owner duyệt yêu cầu"], ["refund_declined", "Từ chối yêu cầu"]],
+    review: [["processing", "Tiếp tục xử lý"], ["rejected", "Từ chối"], ["refund_requested", "Ghi nhận yêu cầu hoàn tiền"]],
   };
-  const rows = state.manualJobs.map(job => `<tr><td><code>${esc(job.order_id)}</code></td><td><span class="pill gold">${esc(job.state)}</span></td><td>${esc(job.order_state)}</td><td>${esc(job.sales_channel)}</td><td>${money(job.amount_vnd)}</td><td>${(job.items||[]).map(i=>`${esc(i.title)} · ${esc(i.sku)} × ${Number(i.quantity)}`).join("<br>")}</td><td>${(actions[job.state]||[]).map(([next,label])=>`<button class="btn secondary" data-manual-state="${esc(job.order_id)}" data-next="${next}">${label}</button>`).join(" ")||"—"}</td></tr>`).join("");
-  return `<section class="panel"><div class="panel-head"><div><h2>Owner xử lý dịch vụ riêng</h2><p>Danh sách chỉ chứa mã đơn, trạng thái, mặt hàng và số tiền. Không có thông tin khách, thông tin giao hàng hoặc credential. Thao tác này không gọi supplier và không tự hoàn tiền.</p></div><button class="btn secondary" id="manual-refresh">Làm mới</button></div><div class="table-wrap"><table><thead><tr><th>Mã đơn</th><th>Hàng đợi</th><th>Đơn hàng</th><th>Kênh</th><th>Tổng</th><th>Sản phẩm</th><th>Owner</th></tr></thead><tbody>${rows||"<tr><td colspan='7'>Không có yêu cầu dịch vụ thủ công.</td></tr>"}</tbody></table></div></section>`;
+  const rows = state.manualJobs.map(job => `<tr><td><code>${esc(job.order_id)}</code></td><td><span class="pill gold">${esc(job.state)}</span>${job.resolution_state?`<small style="display:block">Yêu cầu: ${esc(job.resolution_state)}</small>`:""}</td><td>${esc(job.order_state)}</td><td>${esc(job.sales_channel)}</td><td>${money(job.amount_vnd)}</td><td>${(job.items||[]).map(i=>`${esc(i.title)} · ${esc(i.sku)} × ${Number(i.quantity)}<small style="display:block">Đang xử lý ${Number(i.active_count||0)} / ${Number(i.concurrency_limit||5)} · cần khách: ${esc((i.required_customer_fields||[]).join(", ")||"không yêu cầu thêm")}</small>`).join("<br>")}</td><td>${(actions[job.state]||[]).map(([next,label])=>`<button class="btn secondary" data-manual-state="${esc(job.order_id)}" data-next="${next}">${label}</button>`).join(" ")||"—"}</td></tr>`).join("");
+  return `<section class="panel"><div class="panel-head"><div><h2>Owner xử lý dịch vụ riêng</h2><p>Thông tin khách không hiện trong hàng đợi. Thay đổi trạng thái được audit và thông báo cho khách Telegram. Duyệt yêu cầu hoàn tiền chỉ ghi quyết định owner; không tự chuyển tiền hoặc sửa ledger.</p></div><button class="btn secondary" id="manual-refresh">Làm mới</button></div><div class="table-wrap"><table><thead><tr><th>Mã đơn</th><th>Hàng đợi</th><th>Đơn hàng</th><th>Kênh</th><th>Tổng</th><th>Dịch vụ / capacity</th><th>Owner</th></tr></thead><tbody>${rows||"<tr><td colspan='7'>Không có yêu cầu dịch vụ thủ công.</td></tr>"}</tbody></table></div></section>`;
 }
 
 function placeholderView(view) {
@@ -148,7 +157,7 @@ function bind() {
   $("#manual-refresh")?.addEventListener("click",refresh);
   $("#inventory-refresh")?.addEventListener("click",refresh);
   $("#ledger-refresh")?.addEventListener("click",refresh);
-  document.querySelectorAll("[data-manual-state]").forEach(button=>button.addEventListener("click",async()=>{try{await api(`/api/admin/manual-services/${button.dataset.manualState}/state`,{method:"POST",headers:{"idempotency-key":crypto.randomUUID()},body:JSON.stringify({state:button.dataset.next})});status("Đã cập nhật trạng thái owner.");await refresh()}catch(error){status(`Không cập nhật được: ${error.message}`,true)}}));
+  document.querySelectorAll("[data-manual-state]").forEach(button=>button.addEventListener("click",async()=>{const needsNote=["awaiting_customer","rejected","refund_requested","refund_approved","refund_declined"].includes(button.dataset.next);const note=needsNote?prompt(button.dataset.next==="rejected"?"Lý do từ chối (không ghi thông tin bí mật):":"Ghi chú owner (không yêu cầu mật khẩu, OTP, cookie hoặc token):"):"";if(needsNote&&!note)return;try{await api(`/api/admin/manual-services/${button.dataset.manualState}/state`,{method:"POST",headers:{"idempotency-key":crypto.randomUUID()},body:JSON.stringify({state:button.dataset.next,note:note||""})});status("Đã cập nhật trạng thái owner.");await refresh()}catch(error){status(`Không cập nhật được: ${error.message}`,true)}}));
 }
 async function refresh(){await render()}
 $("#nav").addEventListener("click",e=>{const button=e.target.closest("[data-view]");if(!button)return;state.view=button.dataset.view;render()});

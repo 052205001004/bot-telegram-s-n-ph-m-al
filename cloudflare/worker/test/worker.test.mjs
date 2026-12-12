@@ -583,10 +583,43 @@ test("Telegram inline callbacks are private, idempotent, answered, and dispatche
     assert.equal(calls.filter((call) => call.target.endsWith("/answerCallbackQuery")).length, 1);
     const send = calls.find((call) => call.target.endsWith("/sendMessage"));
     assert.deepEqual(send.body.reply_markup, { inline_keyboard: [[{ text: "Chi tiết", callback_data: "shop:home" }]] });
+    const ownerAction = { ...update, update_id: 303, callback_query: { ...update.callback_query,
+      data: "admin:service:11111111-1111-4111-8111-111111111111:accepted" } };
+    assert.equal(__test.privateTelegramCallback(ownerAction).data, ownerAction.callback_query.data);
+    assert.equal(__test.telegramUpdateRequestKey(303), __test.telegramUpdateRequestKey(303), "callback replay maps to a stable idempotency key");
 
     const invalid = { ...update, update_id: 302, callback_query: { ...update.callback_query, data: "shop:product:not-a-uuid" } };
     assert.deepEqual(await (await worker.fetch(telegramRequest(invalid), telegramEnv())).json(), { ok: true, ignored: true });
     assert.equal(__test.privateTelegramCallback(invalid), null);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Telegram manual-service callback buttons require owner and route to the protected RPC", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, options = {}) => {
+    const target = String(input); const body = options.body ? JSON.parse(options.body) : null; calls.push({ target, body });
+    if (target.endsWith("/answerCallbackQuery")) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    if (target.endsWith("/rpc/admin_set_manual_service_state_v2")) return new Response(JSON.stringify({ status: "updated" }), { status: 200 });
+    if (target.endsWith("/rpc/claim_web_store_customer_service_notification")) return new Response("null", { status: 200 });
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const orderId = "11111111-1111-4111-8111-111111111111";
+    const env = telegramEnv({ TELEGRAM_BOT_TOKEN: "callback-owner-fixture", TELEGRAM_ADMIN_IDS: "5001", SUPABASE_URL: "https://supabase.example", SUPABASE_SERVICE_ROLE_KEY: "fixture-only" });
+    const update = (id, actor) => ({ update_id: id, callback_query: { id: `owner-${id}`, from: { id: actor }, data: `admin:service:${orderId}:accepted`, message: { chat: { id: actor, type: "private" } } } });
+    const ctx = { waitUntil(promise) { this.tasks ||= []; this.tasks.push(promise); } };
+    const accepted = await worker.fetch(telegramRequest(update(700, 5001)), env, ctx);
+    assert.deepEqual(await accepted.json(), { ok: true, status: "updated" });
+    await Promise.all(ctx.tasks);
+    const mutation = calls.find((call) => call.target.endsWith("/rpc/admin_set_manual_service_state_v2"));
+    assert.equal(mutation.body.p_actor_telegram_id, 5001);
+    assert.equal(mutation.body.p_order_id, orderId);
+    assert.equal(mutation.body.p_state, "accepted");
+    assert.equal(mutation.body.p_request_key, __test.telegramUpdateRequestKey(700));
+    const denied = await worker.fetch(telegramRequest(update(701, 5002)), env);
+    assert.deepEqual(await denied.json(), { ok: true, status: "forbidden" });
+    assert.equal(calls.filter((call) => call.target.endsWith("/rpc/admin_set_manual_service_state_v2")).length, 1);
   } finally { globalThis.fetch = originalFetch; }
 });
 

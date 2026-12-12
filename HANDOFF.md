@@ -1,4 +1,8 @@
 
+## V11 Task 09 checkpoint — 2026-12-12
+
+Owner manual-service support reuses the canonical product/order/job model. Worker unit tests pass 50/50 and isolated PostgreSQL 16 Worker E2E passes 1/1, including capacity enforcement, owner-only actions, customer notices, idempotency and refund decision without money movement. Migration `20261212004000_owner_manual_service_management.sql` is applied once on staging (migration version `20261212020123`); RLS, service-role-only RPC access and MOCK/checkout-off are verified. See [Task 09 report](reports/V11_TASK09_MANUAL_SERVICES.md). Source commit/push is pending; live Worker rollout and Telegram proof remain unverified. Keep all purchases, refunds and checkout disabled.
+
 ## V11 Task 08 checkpoint — 2026-12-12
 
 The existing Python/local `InternalInventory` module is extended with schema v3 batch cost/received date, expiry-first allocation, quarantine/defective states, masked preview before CSV/XLSX/manual import, low-stock warnings, aggregate CSV export and mock inventory cost ledger recording. Test evidence: `test_internal_inventory` 15/15 and `test_admin_web` 41/41. Only isolated SQLite MOCK fixtures were used; no real stock was imported.

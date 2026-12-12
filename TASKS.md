@@ -1,4 +1,15 @@
 
+## V11 Task 09 — Owner manual service management — 2026-12-12
+
+- [x] Reuse the canonical hybrid catalog, orders, manual-service jobs, fulfillment and existing Admin/Worker auth; add editable service capacity (default 5), allowed customer-field names and service metadata.
+- [x] Add transactional, owner-authorized, audited state changes and map them to existing order/fulfillment states. Notify owner after mock verified payment; queue at-most-once customer state notices. No supplier calls or wallet deduction.
+- [x] Cover concurrency cap, replay/conflict handling, status transitions, PII redaction, notification dedupe, refund approval with no financial transfer, and browser-role denial in PostgreSQL 16 mock E2E.
+- [x] Worker tests 50/50; `npm run check`, Admin syntax and diff checks pass; PostgreSQL Worker E2E 1/1 passes.
+- [x] Applied staging migration once: `20261212020123:owner_manual_service_management`. RLS, direct-table denial, service-role RPC permission and MOCK/checkout-off were verified.
+- [x] Committed Task 09 source on `main`; push and exact-SHA Actions verification are pending. Cloudflare Worker deploy and real Telegram action/message proof remain separate, unverified gates.
+
+See [Task 09 report](reports/V11_TASK09_MANUAL_SERVICES.md) and [V11 progress](reports/V11_OVERNIGHT_PROGRESS.md).
+
 ## V11 Task 08 — complete local inventory — 2026-12-12
 
 - [x] Extend existing encrypted inventory schema to version 3 with per-batch cost and received time, preserving legacy encrypted rows.

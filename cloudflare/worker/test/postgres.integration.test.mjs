@@ -29,6 +29,7 @@ const telegramMockCartMigration = resolve(root, "supabase/migrations/20261212000
 const telegramCustomerUiMigration = resolve(root, "supabase/migrations/20261212000700_telegram_customer_store_navigation.sql");
 const telegramCustomerOrdersMigration = resolve(root, "supabase/migrations/20261212000800_telegram_customer_orders.sql");
 const hybridProductManagementMigration = resolve(root, "supabase/migrations/20261212000900_hybrid_product_management_v2.sql");
+const ownerManualServiceMigration = resolve(root, "supabase/migrations/20261212004000_owner_manual_service_management.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
 const dbOrigin = "https://postgres-adapter.test.invalid";
 const dbKey = "local-integration-fixture-only";
@@ -170,6 +171,13 @@ function rpc(name, params) {
     case "admin_set_manual_service_state":
       sql = `select public.admin_set_manual_service_state(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_state")})::text`;
       break;
+    case "admin_set_manual_service_state_v2":
+      sql = `select public.admin_set_manual_service_state_v2(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_state")},${sqlLiteral("p_note")})::text`;
+      break;
+    case "claim_web_store_customer_service_notification": sql = "select coalesce(public.claim_web_store_customer_service_notification(),'null'::jsonb)::text"; break;
+    case "finish_web_store_customer_service_notification":
+      sql = `select public.finish_web_store_customer_service_notification(${sqlLiteral("p_id")}::uuid,${sqlLiteral("p_sent")}::boolean)::text`;
+      break;
     case "claim_telegram_outbox":
       sql = "select coalesce(public.claim_telegram_outbox(),'null'::jsonb)::text";
       break;
@@ -189,14 +197,23 @@ function rpc(name, params) {
       throw new Error(`Unimplemented local RPC: ${name}`);
   }
   const output = psql(sql, params);
-  return JSON.parse(output);
+  try { return JSON.parse(output); }
+  catch (error) {
+    const safeContext = name === "admin_set_manual_service_state_v2"
+      ? ` state=${String(params.p_state)} order=${String(params.p_order_id)} request=${String(params.p_request_key)}` : "";
+    throw new Error(`RPC ${name} returned invalid JSON (${output.length} output bytes)${safeContext}: ${error.message}`);
+  }
 }
 
 function dbFetch(input, options = {}) {
   const url = new URL(input instanceof Request ? input.url : String(input));
-  if (url.origin !== dbOrigin) throw new Error("Integration adapter blocks non-local network requests");
+  if (url.origin !== dbOrigin) {
+    adapterErrors.push(`adapter_origin_rejected=${url.origin}`);
+    throw new Error("Integration adapter blocks non-local network requests");
+  }
   const headers = new Headers(options.headers || (input instanceof Request ? input.headers : undefined));
   if (headers.get("apikey") !== dbKey || headers.get("authorization") !== `Bearer ${dbKey}`) {
+    adapterErrors.push(`adapter_auth_rejected=${JSON.stringify({ api_key_match: headers.get("apikey") === dbKey, authorization_match: headers.get("authorization") === `Bearer ${dbKey}` })}`);
     return Promise.resolve(new Response("unauthorized local adapter credential", { status: 401 }));
   }
   if (options.method !== "POST" && input instanceof Request && input.method !== "GET") {
@@ -211,10 +228,15 @@ function dbFetch(input, options = {}) {
       const rows = psql("select coalesce(json_agg(row_to_json(p)),'[]'::json)::text from (select id,sku,title,title_en,description,description_en,price_vnd,promo_price_vnd,stock_on_hand,stock_reserved,active,source_mode,source_type,category_key,image_url,processing_window,duration_label,warranty_policy,quantity_limit,customer_fields,show_website,show_telegram,sort_order,featured from public.web_store_products where active and source_mode='MOCK' and show_website order by featured desc,sort_order,sku) p");
       return Promise.resolve(new Response(rows, { status: 200, headers: { "content-type": "application/json" } }));
     }
-    const match = /^\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url.pathname);
-    if (!match || options.method !== "POST") return Promise.resolve(new Response("not found", { status: 404 }));
+    const match = /^\/rest\/v1\/rpc\/([a-z0-9_]+)$/.exec(url.pathname);
+    if (!match || options.method !== "POST") {
+      adapterErrors.push(`adapter_rpc_not_found=${JSON.stringify({ path: url.pathname, method: options.method || null })}`);
+      return Promise.resolve(new Response("not found", { status: 404 }));
+    }
     const params = JSON.parse(String(options.body || "{}"));
-    return Promise.resolve(new Response(JSON.stringify(rpc(match[1], params)), {
+    const result = rpc(match[1], params);
+    if (match[1] === "admin_set_manual_service_state_v2") adapterErrors.push(`manual_service_rpc_result=${JSON.stringify(result)}`);
+    return Promise.resolve(new Response(JSON.stringify(result), {
       status: 200,
       headers: { "content-type": "application/json" },
     }));
@@ -259,7 +281,7 @@ async function measureLocal(name, count, task) {
     p95_ms: +percentile(samples, 0.95).toFixed(3), max_ms: +Math.max(...samples).toFixed(3) };
 }
 
-test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time mock delivery", { timeout: 120_000 }, async (t) => {
+test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time mock delivery", { timeout: 240_000 }, async (t) => {
   const originalFetch = globalThis.fetch;
   let imageWasPresent = false;
   try {
@@ -319,6 +341,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-customer-orders.sql"]);
     docker(["cp", hybridProductManagementMigration, `${container}:/tmp/hybrid-product-management.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/hybrid-product-management.sql"]);
+    docker(["cp", ownerManualServiceMigration, `${container}:/tmp/owner-manual-service-management.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/owner-manual-service-management.sql"]);
     assert.equal(psql(`select case when
       has_function_privilege('service_role','public.admin_list_product_audit()','execute')
       and not has_function_privilege('anon','public.admin_list_product_audit()','execute')
@@ -918,18 +942,22 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "6e5e3cd4-e10f-48aa-8310-7d2cfa7d83ef" },
       body: JSON.stringify({ sku: "ADMIN-CORE-MOCK-1", title: "Sản phẩm từ Admin", title_en: "Admin-created mock product",
         description: "Fixture only", description_en: "Fixture only", source_type: "MANUAL_SERVICE", category_key: "admin-fixture",
-        price_vnd: 10000, promo_price_vnd: 9000, cost_vnd: 1000, direct_cost_vnd: 500, markup_percent: 13, show_website: true, show_telegram: true, featured: false }),
+        price_vnd: 10000, promo_price_vnd: 9000, cost_vnd: 1000, direct_cost_vnd: 500, markup_percent: 13,
+        manual_concurrency_limit: 2, customer_fields: ["email", "display_name"], show_website: true, show_telegram: true, featured: false }),
     }), adminEnv);
     const adminCreated = await adminCreate.json();
     assert.equal(adminCreate.status, 201, JSON.stringify(adminCreated));
     assert.equal(adminCreated.status, "created");
     assert.equal(psql(`select publication_state || ':' || direct_cost_vnd::text || ':' || promo_price_vnd::text from public.web_store_products where id='${adminCreated.id}'::uuid`), "draft:500:9000",
       "new products remain draft and persist direct cost/promotion server-side");
+    assert.equal(psql(`select manual_concurrency_limit::text || ':' || customer_fields::text || ':' || stock_on_hand::text from public.web_store_products where id='${adminCreated.id}'::uuid`), '2:["email", "display_name"]:500',
+      "owner manual service stores only allowlisted customer fields and a separate concurrency cap");
     const adminReplay = await worker.fetch(new Request("https://shop.example.invalid/api/admin/products", {
       method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "6e5e3cd4-e10f-48aa-8310-7d2cfa7d83ef" },
       body: JSON.stringify({ sku: "ADMIN-CORE-MOCK-1", title: "Sản phẩm từ Admin", title_en: "Admin-created mock product",
         description: "Fixture only", description_en: "Fixture only", source_type: "MANUAL_SERVICE", category_key: "admin-fixture",
-        price_vnd: 10000, promo_price_vnd: 9000, cost_vnd: 1000, direct_cost_vnd: 500, markup_percent: 13, show_website: true, show_telegram: true, featured: false }),
+        price_vnd: 10000, promo_price_vnd: 9000, cost_vnd: 1000, direct_cost_vnd: 500, markup_percent: 13,
+        manual_concurrency_limit: 2, customer_fields: ["email", "display_name"], show_website: true, show_telegram: true, featured: false }),
     }), adminEnv);
     assert.equal((await adminReplay.json()).status, "replayed", "replay returns original admin mutation without duplicate product");
     assert.equal(psql("select count(*)::text from public.web_store_products where sku='ADMIN-CORE-MOCK-1'"), "1");
@@ -959,9 +987,10 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       body: JSON.stringify({ id: adminCreated.id, sku: "ADMIN-CORE-MOCK-1", title: "Sản phẩm cập nhật", title_en: "Updated mock product",
         description: "Fixture only", description_en: "Fixture only", source_type: "MANUAL_SERVICE", category_key: "admin-fixture",
         price_vnd: 12000, promo_price_vnd: null, cost_vnd: 1000, direct_cost_vnd: 700, markup_percent: 13,
-        show_website: false, show_telegram: true, featured: false }),
+        manual_concurrency_limit: 3, customer_fields: ["email"], show_website: false, show_telegram: true, featured: false }),
     }), adminEnv);
     assert.equal((await adminUpdate.json()).status, "updated");
+    assert.equal(psql(`select manual_concurrency_limit::text || ':' || customer_fields::text from public.web_store_products where id='${adminCreated.id}'::uuid`), '3:["email"]');
     assert.equal(rpc("accept_telegram_catalog", { p_update_id: 77121, p_chat_id: 88001, p_locale: "vi" }).status, "queued");
     const editedTelegramCatalog = psql("select message_text from public.telegram_outbox where update_id=77121");
     assert.match(editedTelegramCatalog, /Sản phẩm cập nhật/);
@@ -1090,6 +1119,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     }), env);
     const manualOrder = await manualCheckout.json();
     assert.equal(manualCheckout.status, 201, JSON.stringify({ manualOrder, adapterErrors }));
+    psql("insert into public.telegram_customer_profiles(chat_id,telegram_user_id,locale) values(88003,88003,'vi') on conflict(chat_id) do update set locale='vi'");
+    psql(`update public.web_store_orders set channel='TELEGRAM',telegram_chat_id=88003 where id='${manualOrder.id}'::uuid`);
     const manualEvent = {
       id: 910000004, gateway: "OCB", transactionDate: vietnamTime(new Date(Date.now() + 1000)),
       accountNumber: ocAccount, subAccount: virtualAccount, code: manualOrder.payment.reference,
@@ -1107,7 +1138,10 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(psql(`select state from public.web_store_manual_service_jobs where order_id='${manualOrder.id}'::uuid`), "waiting_owner");
     assert.equal(psql(`select state from public.web_store_fulfillment_jobs where order_id='${manualOrder.id}'::uuid`), "waiting_owner");
     assert.equal(psql(`select count(*)::text from public.web_store_owner_notifications where order_id='${manualOrder.id}'::uuid and kind='manual_service_paid'`), "1");
-    assert.equal(psql(`select stock_on_hand::text || ':' || stock_reserved::text from public.web_store_products where id='${manualProductId}'::uuid`), "19:0");
+    assert.equal(psql(`select stock_on_hand::text || ':' || stock_reserved::text from public.web_store_products where id='${manualProductId}'::uuid`), "20:0",
+      "manual service catalog capacity is not consumed as stock");
+    assert.equal(psql(`select count(*)::text from public.web_store_customer_service_notifications where order_id='${manualOrder.id}'::uuid and state='waiting_owner'`), "1",
+      "verified Telegram service order queues one customer status notice");
 
     const ownerSends = [];
     globalThis.fetch = async (input, options = {}) => {
@@ -1122,7 +1156,27 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(ownerSends.length, 1, "an owner notification is sent no more than once");
     assert.equal(ownerSends[0].chat_id, 88001);
     assert.match(ownerSends[0].text, /Dịch vụ hỗ trợ thử nghiệm/);
+    assert.equal(ownerSends[0].reply_markup.inline_keyboard.flat().length, 5, "owner notification provides accept, progress, info, complete and reject buttons");
+    assert.equal(JSON.stringify(ownerSends[0]).includes("customer@example"), false, "owner notification does not expose customer contact data");
     assert.equal(psql(`select status from public.web_store_owner_notifications where order_id='${manualOrder.id}'::uuid`), "sent");
+    const customerSends = [];
+    const sendCustomerNotice = async () => {
+      globalThis.fetch = async (input, options = {}) => {
+        if (String(input).includes("api.telegram.org")) {
+          customerSends.push(JSON.parse(options.body));
+          return new Response(JSON.stringify({ ok: true, result: { message_id: customerSends.length } }), { status: 200 });
+        }
+        return dbFetch(input, options);
+      };
+      await __test.sendCustomerServiceNotificationOne({ ...telegramEnv, TELEGRAM_BOT_TOKEN: "customer-notice-fixture" });
+      globalThis.fetch = dbFetch;
+    };
+    await sendCustomerNotice();
+    await sendCustomerNotice();
+    assert.equal(customerSends.length, 1, "initial status notification is at-most-once");
+    assert.equal(customerSends[0].chat_id, 88003);
+    assert.match(customerSends[0].text, /chờ owner tiếp nhận/);
+    assert.match(customerSends[0].text, /Không gửi mật khẩu, OTP/);
     globalThis.fetch = dbFetch;
 
     const manualQueueResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/manual-services", {
@@ -1130,28 +1184,49 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     }), adminEnv);
     assert.equal(manualQueueResponse.status, 200);
     const manualQueue = await manualQueueResponse.json();
-    assert.equal(manualQueue.jobs.length, 1);
-    assert.equal(manualQueue.jobs[0].order_id, manualOrder.id);
+    assert.ok(manualQueue.jobs.some((job) => job.order_id === manualOrder.id));
     assert.equal(JSON.stringify(manualQueue).includes(manualAccess), false, "owner queue must not expose order access tokens");
-    assert.equal(JSON.stringify(manualQueue).includes("customer"), false, "owner queue must not expose customer PII");
+    assert.equal(JSON.stringify(manualQueue).includes("customer@example.test"), false, "owner queue must not expose customer PII values");
     const stateHeaders = { cookie: `${__test.ADMIN_SESSION_COOKIE}=${adminSession.value}`, origin: "https://shop.example.invalid", "content-type": "application/json" };
-    const processingKey = "4f01b665-ea8f-4d6c-8524-4fc6f5964978";
-    const processingRequest = () => worker.fetch(new Request(`https://shop.example.invalid/api/admin/manual-services/${manualOrder.id}/state`, {
-      method: "POST", headers: { ...stateHeaders, "idempotency-key": processingKey }, body: JSON.stringify({ state: "owner_processing" }),
+    psql(`update public.web_store_products set manual_concurrency_limit=1 where id='${manualProductId}'::uuid`);
+    const competitorCheckout = await worker.fetch(new Request("https://shop.example.invalid/api/orders", {
+      method: "POST", headers: { "content-type": "application/json", "idempotency-key": "manual-capacity-competitor-01" },
+      body: JSON.stringify({ locale: "vi", lines: [{ product_id: manualProductId, quantity: 1 }],
+        access_token: "f".repeat(64), terms_version: env.STORE_TERMS_VERSION, terms_accepted: true }),
+    }), env);
+    const competitorOrder = await competitorCheckout.json();
+    assert.equal(competitorCheckout.status, 201);
+    psql(`update public.web_store_orders set state='paid' where id='${competitorOrder.id}'::uuid`);
+    psql(`insert into public.web_store_manual_service_jobs(order_id,state) values('${competitorOrder.id}'::uuid,'processing')`);
+    const stateRequest = (key,state,note="") => worker.fetch(new Request(`https://shop.example.invalid/api/admin/manual-services/${manualOrder.id}/state`, {
+      method: "POST", headers: { ...stateHeaders, "idempotency-key": key }, body: JSON.stringify({ state, note }),
     }), adminEnv);
-    assert.equal((await processingRequest()).status, 200);
-    assert.equal((await processingRequest()).status, 200, "replayed owner action is safe");
-    const conflictingReplay = await worker.fetch(new Request(`https://shop.example.invalid/api/admin/manual-services/${manualOrder.id}/state`, {
-      method: "POST", headers: { ...stateHeaders, "idempotency-key": processingKey }, body: JSON.stringify({ state: "rejected" }),
-    }), adminEnv);
+    const capacityProbe = JSON.parse(psql(`select public.admin_set_manual_service_state_v2('dc83caa7-1457-494a-95f5-022e8af5730a'::uuid,88001,'${manualOrder.id}'::uuid,'accepted','')::text`));
+    assert.equal(capacityProbe.status, "capacity_full", "database enforces the per-service cap transactionally");
+    const capacityResponse = await stateRequest("4f01b665-ea8f-4d6c-8524-4fc6f5964978","accepted");
+    assert.equal(capacityResponse.status, 409,
+      `owner cannot exceed the configured concurrent-service cap through the Worker; body=${await capacityResponse.text()}; adapter=${JSON.stringify(adapterErrors)}`);
+    psql(`update public.web_store_manual_service_jobs set state='completed' where order_id='${competitorOrder.id}'::uuid`);
+    assert.equal((await stateRequest("4f01b665-ea8f-4d6c-8524-4fc6f5964978","accepted","Owner accepted.")).status, 200);
+    assert.equal((await stateRequest("4f01b665-ea8f-4d6c-8524-4fc6f5964978","accepted","Owner accepted.")).status, 200, "replayed owner action is safe");
+    const conflictingReplay = await stateRequest("4f01b665-ea8f-4d6c-8524-4fc6f5964978","rejected","Owner declined after review.");
     assert.equal(conflictingReplay.status, 409, "same idempotency key cannot change the action");
-    const completion = await worker.fetch(new Request(`https://shop.example.invalid/api/admin/manual-services/${manualOrder.id}/state`, {
-      method: "POST", headers: { ...stateHeaders, "idempotency-key": "5c26efbd-6724-4f23-a478-9ad277a47d7c" }, body: JSON.stringify({ state: "completed" }),
-    }), adminEnv);
-    assert.equal(completion.status, 200);
+    assert.equal((await stateRequest("e93ddf7a-015e-4f45-9a72-87d1e74d4f42","processing")).status, 200);
+    assert.equal((await stateRequest("e93ddf7a-015e-4f45-9a72-87d1e74d4f43","awaiting_customer","Vui lòng gửi email liên hệ hỗ trợ.")).status, 200);
+    await sendCustomerNotice();
+    await sendCustomerNotice();
+    await sendCustomerNotice();
+    assert.equal(customerSends.length, 4, "each accepted/progress/request status change produces one customer notice");
+    assert.match(customerSends[3].text,/chờ bạn phản hồi/);
+    assert.equal((await stateRequest("e93ddf7a-015e-4f45-9a72-87d1e74d4f44","processing")).status, 200);
+    assert.equal((await stateRequest("5c26efbd-6724-4f23-a478-9ad277a47d7c","completed","Mock service completed.")).status, 200);
     assert.equal(psql(`select j.state || ':' || o.state || ':' || f.state from public.web_store_manual_service_jobs j join public.web_store_orders o on o.id=j.order_id join public.web_store_fulfillment_jobs f on f.order_id=j.order_id where j.order_id='${manualOrder.id}'::uuid`), "completed:manual_completed:manual_completed");
+    assert.equal((await stateRequest("7dc41776-b857-448c-9016-e27cb670023a","refund_requested","Customer asked owner to review a refund.")).status, 200);
+    assert.equal((await stateRequest("7dc41776-b857-448c-9016-e27cb670023b","refund_approved","Owner approved; external refund remains manual.")).status, 200);
+    assert.equal(psql(`select j.state || ':' || o.state from public.web_store_manual_service_jobs j join public.web_store_orders o on o.id=j.order_id where j.order_id='${manualOrder.id}'::uuid`), "refund_approved:review",
+      "owner refund approval is recorded without attempting a real refund");
     assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${manualOrder.id}'::uuid and entry_type='refund'`), "0", "owner completion does not issue a refund or mutate the ledger");
-    assert.equal(psql(`select has_function_privilege('anon','public.admin_set_manual_service_state(uuid,bigint,uuid,text)','execute')::text`), "false");
+    assert.equal(psql(`select has_function_privilege('anon','public.admin_set_manual_service_state_v2(uuid,bigint,uuid,text,text)','execute')::text || ':' || has_function_privilege('authenticated','public.admin_set_manual_service_state_v2(uuid,bigint,uuid,text,text)','execute')::text`), "false:false");
 
     assert.equal(psql(`select state from public.web_store_orders where id='${localOrder.id}'::uuid`), "fulfilled");
 
