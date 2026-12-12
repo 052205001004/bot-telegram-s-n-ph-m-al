@@ -1,7 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 const money = (value) => new Intl.NumberFormat("vi-VN").format(Number(value || 0)) + " ₫";
-const state = { view: "overview", products: [], categories: [], orders: [], manualJobs: [], inventory: [], audit: [], ledger: [], overview: null };
+const state = { view: "overview", products: [], categories: [], orders: [], manualJobs: [], inventory: [], audit: [], ledger: [], starsPrices: [], starsRefunds: [], canReconcileStarsRefunds: false, sepayEvents: [], canReconcileSePay: false, overview: null };
 const labels = { overview: "Tổng quan", products: "Sản phẩm", categories: "Danh mục", orders: "Đơn hàng", manual: "Dịch vụ xử lý thủ công", inventory: "Kho riêng", supplier: "Nguồn hàng", finance: "Báo cáo tài chính", audit: "Audit log" };
 const status = (message, bad = false) => { const el = $("#status"); el.textContent = message || ""; el.className = `status-line${bad ? " error" : ""}`; };
 
@@ -46,7 +46,17 @@ async function load(view) {
   if (view === "manual") state.manualJobs = (await api("/api/admin/manual-services")).jobs || [];
   if (view === "inventory") state.inventory = (await api("/api/admin/inventory")).products || [];
   if (view === "audit") state.audit = (await api("/api/admin/audit")).entries || [];
-  if (view === "finance") state.ledger = (await api("/api/admin/ledger")).entries || [];
+  if (view === "finance") {
+    const [ledger, prices, refunds, reconciliation] = await Promise.all([
+      api("/api/admin/ledger"), api("/api/admin/stars/prices"), api("/api/admin/stars/refunds"), api("/api/admin/sepay/reconciliation"),
+    ]);
+    state.ledger = ledger.entries || [];
+    state.starsPrices = prices.products || [];
+    state.starsRefunds = refunds.requests || [];
+    state.canReconcileStarsRefunds = refunds.can_reconcile === true;
+    state.sepayEvents = reconciliation.events || [];
+    state.canReconcileSePay = reconciliation.can_reconcile === true;
+  }
 }
 
 function orderActivityView(orders) {
@@ -170,8 +180,22 @@ async function refreshSupplier(event) {
 
 function financeView() {
   const typeLabels = { customer_payment: "Thanh toán khách", mock_supplier_cost: "Giá vốn MOCK", refund: "Hoàn tiền", compensation: "Bồi thường" };
-  const rows = state.ledger.map(entry => `<tr><td>${esc(new Date(entry.created_at).toLocaleString("vi-VN"))}</td><td><span class="pill gold">${esc(typeLabels[entry.entry_type] || entry.entry_type)}</span></td><td>${esc(entry.order_id || "—")}</td><td>${money(entry.amount_vnd)}</td><td>${esc(entry.currency || "VND")}</td></tr>`).join("");
-  return `<section class="panel"><div class="panel-head"><div><h2>Financial Ledger · chỉ đọc</h2><p>Tối đa 100 bút toán mới nhất từ backend. Dữ liệu hiện thuộc chế độ MOCK; đây không phải xác nhận giao dịch ngân hàng hoặc lợi nhuận thực tế.</p></div><button class="btn secondary" id="ledger-refresh">Làm mới</button></div><div class="table-wrap"><table><thead><tr><th>Thời gian</th><th>Loại bút toán</th><th>Mã đơn</th><th>Số tiền</th><th>Tiền tệ</th></tr></thead><tbody>${rows || "<tr><td colspan='5'>Chưa có bút toán.</td></tr>"}</tbody></table></div></section>`;
+  const rows = state.ledger.map(entry => {
+    const amount = entry.currency === "XTR" ? `${Number(entry.amount_xtr || 0)} XTR` : money(entry.amount_vnd);
+    return `<tr><td>${esc(new Date(entry.created_at).toLocaleString("vi-VN"))}</td><td><span class="pill gold">${esc(typeLabels[entry.entry_type] || entry.entry_type)}</span></td><td>${esc(entry.order_id || "—")}</td><td>${amount}</td><td>${esc(entry.currency || "VND")}</td></tr>`;
+  }).join("");
+  const prices = state.starsPrices.map(item => `<tr><td><code>${esc(item.sku)}</code></td><td>${esc(item.title)}</td><td>${item.active && item.publication_state === "published" ? "Đang hiển thị" : "Ẩn / bản nháp"}</td><td><label class="field"><span>Giá XTR</span><input data-stars-price="${esc(item.product_id)}" type="number" min="1" max="1000000000" step="1" value="${item.amount_stars ?? ""}" placeholder="Chưa cấu hình" aria-label="Giá Stars XTR ${esc(item.sku)}"></label></td><td><button class="btn secondary" data-save-stars-price="${esc(item.product_id)}">Lưu giá XTR</button></td></tr>`).join("");
+  const refunds = state.starsRefunds.map(item => {
+    const review = item.state === "requested" ? `<button class="btn secondary" data-stars-refund="${esc(item.id)}" data-decision="approve">Duyệt</button> <button class="btn warn" data-stars-refund="${esc(item.id)}" data-decision="decline">Từ chối</button>` : "";
+    const reconcile = state.canReconcileStarsRefunds && ["sending", "needs_review"].includes(item.state)
+      ? `<button class="btn secondary" data-stars-refund-reconcile="${esc(item.id)}" data-decision="confirmed_refunded">Xác nhận đã hoàn bên ngoài</button> <button class="btn warn" data-stars-refund-reconcile="${esc(item.id)}" data-decision="unresolved">Giữ chờ đối soát</button>` : "";
+    return `<tr><td><code>${esc(item.order_id || "—")}</code></td><td>${Number(item.amount)} ${esc(item.currency)}</td><td>${esc(item.state)}</td><td>${esc(item.reason || "—")}</td><td>${review || reconcile || "—"}</td></tr>`;
+  }).join("");
+  const reconciliations = state.sepayEvents.map(item => `<tr><td>${esc(item.transaction_id)}</td><td>${esc(item.reason)}</td><td>${esc(item.reference || "—")}</td><td>${money(item.amount_vnd)}</td><td>${esc(item.account_last4 ? `•••• ${item.account_last4}` : "—")}</td><td>${item.manual_match_allowed && state.canReconcileSePay ? `<label class="field"><span>Order UUID</span><input data-sepay-order="${esc(item.transaction_id)}" maxlength="36" placeholder="Order UUID"></label> <button class="btn secondary" data-sepay-match="${esc(item.transaction_id)}">Đối soát</button>` : "Chỉ xem"}</td></tr>`).join("");
+  return `<section class="panel"><div class="panel-head"><div><h2>Financial Ledger · đọc từ backend</h2><p>Tối đa 100 bút toán. Stars dùng số XTR riêng; không chuyển đổi từ VND. MOCK hiện tại không xác nhận giao dịch thật.</p></div><button class="btn secondary" id="ledger-refresh">Làm mới</button></div><div class="table-wrap"><table><thead><tr><th>Thời gian</th><th>Loại bút toán</th><th>Mã đơn</th><th>Số tiền</th><th>Tiền tệ</th></tr></thead><tbody>${rows || "<tr><td colspan='5'>Chưa có bút toán.</td></tr>"}</tbody></table></div></section>
+    <section class="panel"><div class="panel-head"><div><h2>Giá Telegram Stars (XTR)</h2><p>Owner tự đặt giá theo XTR cho từng sản phẩm. Giá trống nghĩa là chưa thể thanh toán; không có tỷ giá thương mại mặc định. Invoice đang bị khóa.</p></div></div><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Sản phẩm</th><th>Trạng thái</th><th>Giá XTR</th><th></th></tr></thead><tbody>${prices || "<tr><td colspan='5'>Chưa có sản phẩm Telegram.</td></tr>"}</tbody></table></div></section>
+    <section class="panel"><div class="panel-head"><div><h2>Yêu cầu refund Stars</h2><p>Provider refund bị khóa. Owner reconciliation chỉ ghi nhận kết quả đã xác minh bên ngoài; không gọi Telegram và không tạo refund tự động.</p></div></div><div class="table-wrap"><table><thead><tr><th>Đơn</th><th>Khoản</th><th>Trạng thái</th><th>Lý do</th><th>Owner</th></tr></thead><tbody>${refunds || "<tr><td colspan='5'>Chưa có yêu cầu.</td></tr>"}</tbody></table></div></section>
+    <section class="panel"><div class="panel-head"><div><h2>SePay OCB · hàng chờ đối soát</h2><p>Chỉ cho phép ghép thủ công ở SANDBOX khi checkout vẫn tắt và nhà cung cấp vẫn MOCK. Staging hiện MOCK; không ghi nhận thanh toán mới.</p></div></div><div class="table-wrap"><table><thead><tr><th>Transaction</th><th>Lý do</th><th>Reference</th><th>Số tiền</th><th>Tài khoản</th><th>Tác vụ</th></tr></thead><tbody>${reconciliations || "<tr><td colspan='6'>Không có event đang chờ.</td></tr>"}</tbody></table></div></section>`;
 }
 
 function inventoryView() {
@@ -219,6 +243,51 @@ function bind() {
   $("#manual-refresh")?.addEventListener("click",refresh);
   $("#inventory-refresh")?.addEventListener("click",refresh);
   $("#ledger-refresh")?.addEventListener("click",refresh);
+  document.querySelectorAll("[data-save-stars-price]").forEach(button => button.addEventListener("click", async () => {
+    const productId = button.dataset.saveStarsPrice;
+    const input = document.querySelector(`[data-stars-price="${CSS.escape(productId)}"]`);
+    const amount = input.value.trim() === "" ? null : Number(input.value);
+    if (!(amount === null || (Number.isSafeInteger(amount) && amount >= 1 && amount <= 1000000000))) {
+      status("Nhập số Stars nguyên dương, hoặc để trống để xóa giá.", true); return;
+    }
+    try {
+      await api(`/api/admin/stars/prices/${productId}`, { method: "PUT", headers: { "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ amount_stars: amount }) });
+      status("Đã lưu giá XTR riêng cho sản phẩm."); await refresh();
+    } catch (error) { status(`Không lưu được giá Stars: ${error.message}`, true); }
+  }));
+  document.querySelectorAll("[data-stars-refund]").forEach(button => button.addEventListener("click", async () => {
+    const note = prompt(button.dataset.decision === "approve" ? "Ghi chú owner khi duyệt yêu cầu Stars:" : "Lý do từ chối yêu cầu Stars:");
+    if (!note?.trim()) return;
+    try {
+      const result = await api(`/api/admin/stars/refunds/${button.dataset.starsRefund}/review`, { method: "POST", headers: { "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ decision: button.dataset.decision, note }) });
+      status(result.refund_status === "provider_disabled" ? "Đã ghi quyết định owner; refund provider vẫn tắt, chưa hoàn Stars." : "Đã ghi quyết định owner."); await refresh();
+    } catch (error) { status(`Không cập nhật được yêu cầu: ${error.message}`, true); }
+  }));
+  document.querySelectorAll("[data-stars-refund-reconcile]").forEach(button => button.addEventListener("click", async () => {
+    const confirmed = button.dataset.decision === "confirmed_refunded";
+    const note = prompt(confirmed ? "Chỉ xác nhận sau khi đã đối chiếu bằng chứng refund bên ngoài:" : "Ghi chú vì sao yêu cầu vẫn cần đối soát:");
+    if (!note?.trim()) return;
+    try {
+      const result = await api(`/api/admin/stars/refunds/${button.dataset.starsRefundReconcile}/reconcile`, {
+        method: "POST", headers: { "idempotency-key": crypto.randomUUID() },
+        body: JSON.stringify({ decision: button.dataset.decision, note }),
+      });
+      status(result.status === "refunded" ? "Đã ghi nhận kết quả refund đã xác minh; không gọi Telegram." : "Yêu cầu vẫn ở trạng thái cần owner đối soát.");
+      await refresh();
+    } catch (error) { status(`Không đối soát được refund: ${error.message}`, true); }
+  }));
+  document.querySelectorAll("[data-sepay-match]").forEach(button => button.addEventListener("click", async () => {
+    const transactionId = button.dataset.sepayMatch;
+    const input = document.querySelector(`[data-sepay-order="${CSS.escape(transactionId)}"]`);
+    const orderId = input.value.trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderId)) { status("Nhập Order UUID hợp lệ để owner đối chiếu.", true); return; }
+    const note = prompt("Ghi căn cứ owner xác nhận đúng giao dịch và đơn:");
+    if (!note?.trim()) return;
+    try {
+      await api(`/api/admin/sepay/reconciliation/${transactionId}`, { method: "POST", headers: { "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ order_id: orderId, note }) });
+      status("Đã đối soát event SePay với đơn đã chọn."); await refresh();
+    } catch (error) { status(`Không đối soát được: ${error.message}`, true); }
+  }));
   document.querySelectorAll("[data-manual-state]").forEach(button=>button.addEventListener("click",async()=>{const needsNote=["awaiting_customer","rejected","refund_requested","refund_approved","refund_declined"].includes(button.dataset.next);const note=needsNote?prompt(button.dataset.next==="rejected"?"Lý do từ chối (không ghi thông tin bí mật):":"Ghi chú owner (không yêu cầu mật khẩu, OTP, cookie hoặc token):"):"";if(needsNote&&!note)return;try{await api(`/api/admin/manual-services/${button.dataset.manualState}/state`,{method:"POST",headers:{"idempotency-key":crypto.randomUUID()},body:JSON.stringify({state:button.dataset.next,note:note||""})});status("Đã cập nhật trạng thái owner.");await refresh()}catch(error){status(`Không cập nhật được: ${error.message}`,true)}}));
 }
 async function refresh(){await render()}

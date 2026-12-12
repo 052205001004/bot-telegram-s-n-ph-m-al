@@ -33,6 +33,9 @@ const telegramPromoPriceMigration = resolve(root, "supabase/migrations/202612120
 const telegramCustomerAccountMigration = resolve(root, "supabase/migrations/20261212032000_telegram_customer_account.sql");
 const telegramOrderReplayMigration = resolve(root, "supabase/migrations/20261212033000_telegram_order_replay_identity.sql");
 const telegramSupportMigration = resolve(root, "supabase/migrations/20261212034000_telegram_order_support_requests.sql");
+const telegramStarsMigration = resolve(root, "supabase/migrations/20261212035000_telegram_stars_payment_engine.sql");
+const sepayReconciliationMigration = resolve(root, "supabase/migrations/20261212036000_sepay_manual_reconciliation.sql");
+const paymentLockSafetyMigration = resolve(root, "supabase/migrations/20261212037000_payment_lock_and_reconciliation_safety.sql");
 const ownerManualServiceMigration = resolve(root, "supabase/migrations/20261212004000_owner_manual_service_management.sql");
 const telegramAdminCenterMigration = resolve(root, "supabase/migrations/20261212030000_telegram_admin_control_center.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
@@ -195,6 +198,51 @@ function rpc(name, params) {
     case "finish_telegram_outbox":
       sql = `select public.finish_telegram_outbox(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_sent")}::boolean)::text`;
       break;
+    case "prepare_telegram_stars_invoice":
+      sql = `select public.prepare_telegram_stars_invoice(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_order_id")}::uuid)::text`;
+      break;
+    case "finish_telegram_stars_invoice":
+      sql = `select public.finish_telegram_stars_invoice(${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_sent")}::boolean)::text`;
+      break;
+    case "validate_telegram_stars_precheckout":
+      sql = `select public.validate_telegram_stars_precheckout(${sqlLiteral("p_customer_telegram_id")}::bigint,${sqlLiteral("p_query_id")},${sqlLiteral("p_invoice_payload")},${sqlLiteral("p_currency")},${sqlLiteral("p_amount")}::bigint)::text`;
+      break;
+    case "record_telegram_stars_successful_payment":
+      sql = `select public.record_telegram_stars_successful_payment(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_customer_telegram_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_invoice_payload")},${sqlLiteral("p_charge_id")},${sqlLiteral("p_currency")},${sqlLiteral("p_amount")}::bigint,${sqlLiteral("p_message_at")}::timestamptz,${sqlLiteral("p_payload_sha256")})::text`;
+      break;
+    case "telegram_stars_payment_history":
+      sql = `select public.telegram_stars_payment_history(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")})::text`;
+      break;
+    case "telegram_stars_request_refund":
+      sql = `select public.telegram_stars_request_refund(${sqlLiteral("p_update_id")}::bigint,${sqlLiteral("p_chat_id")}::bigint,${sqlLiteral("p_locale")},${sqlLiteral("p_payment_id")}::uuid,${sqlLiteral("p_reason")})::text`;
+      break;
+    case "admin_list_telegram_stars_prices": sql = "select public.admin_list_telegram_stars_prices()::text"; break;
+    case "admin_set_telegram_stars_price":
+      sql = `select public.admin_set_telegram_stars_price(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_product_id")}::uuid,nullif(${sqlLiteral("p_amount_stars")},'null')::bigint)::text`;
+      break;
+    case "admin_list_telegram_stars_refunds": sql = "select public.admin_list_telegram_stars_refunds()::text"; break;
+    case "admin_review_telegram_stars_refund":
+      sql = `select public.admin_review_telegram_stars_refund(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_request_id")}::uuid,${sqlLiteral("p_decision")},${sqlLiteral("p_note")})::text`;
+      break;
+    case "admin_reconcile_telegram_stars_refund":
+      sql = `select public.admin_reconcile_telegram_stars_refund(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_request_id")}::uuid,${sqlLiteral("p_decision")},${sqlLiteral("p_note")})::text`;
+      break;
+    case "claim_telegram_stars_refund":
+      sql = `select public.claim_telegram_stars_refund(${sqlLiteral("p_request_id")}::uuid)::text`;
+      break;
+    case "finish_telegram_stars_refund":
+      sql = `select public.finish_telegram_stars_refund(${sqlLiteral("p_request_id")}::uuid,${sqlLiteral("p_refunded")}::boolean)::text`;
+      break;
+    case "telegram_stars_owner_notification_claim":
+      sql = `select coalesce(public.telegram_stars_owner_notification_claim(${sqlLiteral("p_owner_chat_id")}::bigint),'null'::jsonb)::text`;
+      break;
+    case "telegram_stars_owner_notification_finish":
+      sql = `select public.telegram_stars_owner_notification_finish(${sqlLiteral("p_id")}::uuid,${sqlLiteral("p_sent")}::boolean)::text`;
+      break;
+    case "admin_list_sepay_reconciliation": sql = "select public.admin_list_sepay_reconciliation()::text"; break;
+    case "admin_reconcile_sepay_payment":
+      sql = `select public.admin_reconcile_sepay_payment(${sqlLiteral("p_request_key")}::uuid,${sqlLiteral("p_actor_telegram_id")}::bigint,${sqlLiteral("p_transaction_id")}::bigint,${sqlLiteral("p_order_id")}::uuid,${sqlLiteral("p_note")})::text`;
+      break;
     case "review_stale_telegram_outbox":
       sql = "select public.review_stale_telegram_outbox()::text";
       break;
@@ -292,7 +340,7 @@ async function measureLocal(name, count, task) {
     p95_ms: +percentile(samples, 0.95).toFixed(3), max_ms: +Math.max(...samples).toFixed(3) };
 }
 
-test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time mock delivery", { timeout: 240_000 }, async (t) => {
+test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time mock delivery", { timeout: 480_000 }, async (t) => {
   const originalFetch = globalThis.fetch;
   let imageWasPresent = false;
   try {
@@ -364,6 +412,12 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-order-replay.sql"]);
     docker(["cp", telegramSupportMigration, `${container}:/tmp/telegram-order-support.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-order-support.sql"]);
+    docker(["cp", telegramStarsMigration, `${container}:/tmp/telegram-stars-payment-engine.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-stars-payment-engine.sql"]);
+    docker(["cp", sepayReconciliationMigration, `${container}:/tmp/sepay-manual-reconciliation.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/sepay-manual-reconciliation.sql"]);
+    docker(["cp", paymentLockSafetyMigration, `${container}:/tmp/payment-lock-safety.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/payment-lock-safety.sql"]);
     assert.equal(psql(`select case when
       has_function_privilege('service_role','public.admin_list_product_audit()','execute')
       and not has_function_privilege('anon','public.admin_list_product_audit()','execute')
@@ -1170,7 +1224,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(adminLedgerResponse.status, 200);
     assert.equal(adminLedger.length, 100, "ledger RPC exposes only the newest 100 entries");
     assert.ok(adminLedger[0].id > adminLedger.at(-1).id, "ledger entries are newest first with a stable id tiebreaker");
-    assert.equal(Object.keys(adminLedger[0]).sort().join(","), "amount_vnd,created_at,currency,entry_type,id,order_id");
+    assert.equal(Object.keys(adminLedger[0]).sort().join(","), "amount_vnd,amount_xtr,created_at,currency,entry_type,id,order_id");
     assert.equal(JSON.stringify(adminLedger).includes("never-return"), false, "ledger projection never returns metadata or private fixture markers");
     const sharedAdminCatalog = await worker.fetch(new Request("https://shop.example.invalid/api/products"), adminEnv);
     const publicAdminProducts = (await sharedAdminCatalog.json()).products;
@@ -1372,6 +1426,236 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(psql(`select has_function_privilege('anon','public.admin_set_manual_service_state_v2(uuid,bigint,uuid,text,text)','execute')::text || ':' || has_function_privilege('authenticated','public.admin_set_manual_service_state_v2(uuid,bigint,uuid,text,text)','execute')::text`), "false:false");
 
     assert.equal(psql(`select state from public.web_store_orders where id='${localOrder.id}'::uuid`), "fulfilled");
+
+    // Phase 02 fixture: all synthetic invoice and payment updates stay inside
+    // this disposable PostgreSQL instance; no Bot API invoice is created.
+    psql(`update public.web_store_products set stock_on_hand=10,stock_reserved=0,manual_concurrency_limit=5 where id='${createdLocal.product_id}'::uuid;
+      insert into public.web_store_mock_inventory(product_id,delivery_payload,cost_vnd)
+        select '${createdLocal.product_id}'::uuid,'MOCK:V12-PAYMENT:'||series::text,1200 from generate_series(1,10) series`);
+    const starsPriceSave = await worker.fetch(new Request(`https://shop.example.invalid/api/admin/stars/prices/${createdLocal.product_id}`, {
+      method: "PUT", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json",
+        "idempotency-key": "d8e08747-e98b-4ed9-9f05-09223a75c031" },
+      body: JSON.stringify({ amount_stars: 37 }),
+    }), adminEnv);
+    assert.equal(starsPriceSave.status, 200, await starsPriceSave.text());
+    assert.equal(psql(`select amount_stars::text from public.telegram_stars_product_prices where product_id='${createdLocal.product_id}'::uuid`), "37",
+      "owner price is an explicit integer XTR and is never derived from VND");
+    const starsPriceList = await worker.fetch(new Request("https://shop.example.invalid/api/admin/stars/prices", { headers: adminHeaders }), adminEnv);
+    assert.equal(starsPriceList.status, 200);
+    assert.ok((await starsPriceList.json()).products.some(item => item.product_id === createdLocal.product_id && item.amount_stars === 37));
+
+    psql(`insert into public.telegram_mock_cart_items(chat_id,product_id,quantity,expires_at)
+      values(88100,'${createdLocal.product_id}'::uuid,1,now()+interval '1 day')`);
+    assert.deepEqual(await (await worker.fetch(customerCommandRequest(77290, "/checkout", 88100), telegramEnv)).json(), { ok: true, status: "queued" });
+    const starsOrderId = psql("select id::text from public.web_store_orders where channel='TELEGRAM' and telegram_chat_id=88100 order by created_at desc limit 1");
+    assert.match(starsOrderId, /^[0-9a-f-]{36}$/i);
+    const starsOrderCallback = (updateId) => callbackRequest(inlineUpdate(updateId, `shop:stars:${starsOrderId}`, 88100));
+    const starsCalls = [];
+    const previousStarsFetch = globalThis.fetch;
+    const postStarsUpdate = update => new Request("https://shop.example.invalid/webhooks/telegram", {
+      method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": telegramSecret },
+      body: JSON.stringify(update),
+    });
+    globalThis.fetch = async (input, options = {}) => {
+      const target = String(input);
+      if (target.includes("api.telegram.org")) {
+        const body = options.body ? JSON.parse(options.body) : {};
+        starsCalls.push({ method: target.split("/").at(-1), body });
+        return new Response(JSON.stringify({ ok: true, result: target.endsWith("/answerPreCheckoutQuery") ? true : { message_id: starsCalls.length } }), { status: 200 });
+      }
+      return dbFetch(input, options);
+    };
+    try {
+      const disabledStarsInvoice = await worker.fetch(starsOrderCallback(77291), { ...telegramEnv, CHECKOUT_ENABLED: "0", TELEGRAM_STARS_ENABLED: "0" });
+      assert.deepEqual(await disabledStarsInvoice.json(), { ok: true, status: "rejected_disabled" }, "no invoice is sent with checkout locked");
+      assert.equal(starsCalls.some(call => call.method === "sendInvoice"), false);
+      psql("update public.telegram_outbox set status='review',chat_id=null,locale=null,reply_markup=null,updated_at=now() where update_id=77291 and status='queued'");
+      const starsEnabledEnv = { ...telegramEnv, PAYMENT_MODE: "SANDBOX", SUPPLIER_MODE: "MOCK", CHECKOUT_ENABLED: "1", TELEGRAM_STARS_ENABLED: "1" };
+      const invoiceResponse = await worker.fetch(starsOrderCallback(77292), starsEnabledEnv);
+      assert.deepEqual(await invoiceResponse.json(), { ok: true, status: "sent" });
+      const sentInvoice = starsCalls.find(call => call.method === "sendInvoice");
+      assert.ok(sentInvoice);
+      assert.equal(sentInvoice.body.currency, "XTR");
+      assert.equal(sentInvoice.body.provider_token, "");
+      assert.deepEqual(sentInvoice.body.prices, [{ label: "Order", amount: 37 }]);
+      assert.equal(sentInvoice.body.payload, psql(`select invoice_payload from public.telegram_stars_payment_intents where order_id='${starsOrderId}'::uuid`));
+      assert.equal(psql(`select invoice_delivery_state from public.telegram_stars_payment_intents where order_id='${starsOrderId}'::uuid`), "sent");
+
+      const starsPayload = sentInvoice.body.payload;
+      const rejectBadPayload = await worker.fetch(postStarsUpdate({ update_id: 77293, pre_checkout_query: {
+        id: "local-stars-wrong-payload", from: { id: 88100, language_code: "vi" }, currency: "XTR", total_amount: 37, invoice_payload: "unknown-payload-fixture",
+      } }), starsEnabledEnv);
+      assert.deepEqual(await rejectBadPayload.json(), { ok: true, status: "unknown_invoice" });
+      const rejectBadAmount = await worker.fetch(postStarsUpdate({ update_id: 77294, pre_checkout_query: {
+        id: "local-stars-wrong-amount", from: { id: 88100, language_code: "vi" }, currency: "XTR", total_amount: 36, invoice_payload: starsPayload,
+      } }), starsEnabledEnv);
+      assert.deepEqual(await rejectBadAmount.json(), { ok: true, status: "wrong_amount" });
+      assert.equal(starsCalls.at(-1).method, "answerPreCheckoutQuery");
+      assert.equal(starsCalls.at(-1).body.ok, false);
+      const rejectBadCurrency = await worker.fetch(postStarsUpdate({ update_id: 772941, pre_checkout_query: {
+        id: "local-stars-wrong-currency", from: { id: 88100, language_code: "vi" }, currency: "USD", total_amount: 37, invoice_payload: starsPayload,
+      } }), starsEnabledEnv);
+      assert.deepEqual(await rejectBadCurrency.json(), { ok: true, status: "wrong_currency" });
+      assert.equal(starsCalls.at(-1).method, "answerPreCheckoutQuery");
+      assert.equal(starsCalls.at(-1).body.ok, false);
+      const approvePreCheckout = await worker.fetch(postStarsUpdate({ update_id: 77295, pre_checkout_query: {
+        id: "local-stars-approved-query", from: { id: 88100, language_code: "vi" }, currency: "XTR", total_amount: 37, invoice_payload: starsPayload,
+      } }), starsEnabledEnv);
+      assert.deepEqual(await approvePreCheckout.json(), { ok: true, status: "approved" });
+      const rejectWrongOwner = await worker.fetch(postStarsUpdate({ update_id: 77296, pre_checkout_query: {
+        id: "local-stars-wrong-owner", from: { id: 88101, language_code: "vi" }, currency: "XTR", total_amount: 37, invoice_payload: starsPayload,
+      } }), starsEnabledEnv);
+      assert.deepEqual(await rejectWrongOwner.json(), { ok: true, status: "wrong_owner" });
+
+      const successfulPayment = { update_id: 77297, message: { date: Math.floor(Date.now() / 1000),
+        chat: { id: 88100, type: "private" }, from: { id: 88100 }, successful_payment: {
+          invoice_payload: starsPayload, telegram_payment_charge_id: "local-stars-charge-77296", currency: "XTR", total_amount: 37,
+        } } };
+      psql("update public.web_store_settings set checkout_enabled=false where singleton");
+      const lockedStarsEnv = { ...starsEnabledEnv, PAYMENT_MODE: "MOCK", CHECKOUT_ENABLED: "0", TELEGRAM_STARS_ENABLED: "0" };
+      psql(`create function public.reject_stars_ledger_fixture() returns trigger language plpgsql as $$ begin
+        if new.currency='XTR' and new.order_id='${starsOrderId}'::uuid then raise exception 'disposable rollback fixture'; end if;
+        return new; end $$;
+        create trigger reject_stars_ledger_fixture before insert on public.web_store_financial_ledger
+        for each row execute function public.reject_stars_ledger_fixture()`);
+      const rolledBackPayment = await worker.fetch(postStarsUpdate(successfulPayment), lockedStarsEnv);
+      assert.equal(rolledBackPayment.status, 503, "a ledger failure rolls back and causes Telegram to retry the payment update");
+      assert.equal(psql(`select state from public.web_store_orders where id='${starsOrderId}'::uuid`), "pending_payment");
+      assert.equal(psql(`select status from public.telegram_stars_payment_intents where order_id='${starsOrderId}'::uuid`), "approved");
+      assert.equal(psql(`select count(*)::text from public.telegram_stars_payment_events where telegram_payment_charge_id='local-stars-charge-77296'`), "0");
+      assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${starsOrderId}'::uuid and currency='XTR'`), "0");
+      psql("drop trigger reject_stars_ledger_fixture on public.web_store_financial_ledger; drop function public.reject_stars_ledger_fixture()");
+      const concurrentPayments = await Promise.all([
+        worker.fetch(postStarsUpdate(successfulPayment), lockedStarsEnv),
+        worker.fetch(postStarsUpdate({ ...successfulPayment, update_id: 77301 }), lockedStarsEnv),
+      ]);
+      psql("update public.web_store_settings set checkout_enabled=true where singleton");
+      const concurrentStatuses = await Promise.all(concurrentPayments.map(async response => ({ status: response.status, body: await response.json() })));
+      assert.deepEqual(concurrentStatuses.map(result => result.body.status).sort(), ["conflicting_duplicate", "paid"],
+        "concurrent updates for one charge serialize into one payment and one durable review, never a unique-constraint 503");
+      assert.ok(concurrentStatuses.every(result => result.status === 200));
+      assert.deepEqual(await (await worker.fetch(postStarsUpdate(successfulPayment), lockedStarsEnv)).json(), { ok: true, status: "duplicate_update" });
+      assert.deepEqual(await (await worker.fetch(postStarsUpdate({ ...successfulPayment, update_id: 77300 }), lockedStarsEnv)).json(), { ok: true, status: "conflicting_duplicate" });
+      assert.equal(psql(`select outcome||':'||currency||':'||amount::text from public.telegram_stars_payment_events where telegram_payment_charge_id='local-stars-charge-77296'`), "paid:XTR:37");
+      assert.equal(psql("select count(*)::text from public.telegram_stars_payment_reviews where telegram_payment_charge_id='local-stars-charge-77296'"), "2");
+      assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${starsOrderId}'::uuid and currency='XTR' and amount_xtr=37 and amount_vnd is null`), "1");
+      assert.equal(psql(`select count(*)::text from public.telegram_stars_owner_notifications n join public.telegram_stars_payment_events e on e.id=n.payment_event_id where e.telegram_payment_charge_id='local-stars-charge-77296' and n.status='queued'`), "1");
+      assert.equal(psql(`select count(*)::text from public.web_store_fulfillment_jobs where order_id='${starsOrderId}'::uuid and state='pending' and mode='MOCK'`), "1");
+
+      const starsHistory = await worker.fetch(customerCommandRequest(77298, "/paysupport", 88100), lockedStarsEnv);
+      assert.deepEqual(await starsHistory.json(), { ok: true, status: "queued" });
+      const starsPaymentId = psql(`select id::text from public.telegram_stars_payment_events where telegram_payment_charge_id='local-stars-charge-77296'`);
+      assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77298"), new RegExp(`shop:stars:refund:${starsPaymentId}`));
+      const starsRefundCallback = await worker.fetch(callbackRequest(inlineUpdate(77299, `shop:stars:refund:${starsPaymentId}`, 88100)), lockedStarsEnv);
+      assert.deepEqual(await starsRefundCallback.json(), { ok: true, status: "queued" });
+      const starsRefundId = psql(`select id::text from public.telegram_stars_refund_requests where payment_event_id='${starsPaymentId}'::uuid`);
+      const refundListResponse = await worker.fetch(new Request("https://shop.example.invalid/api/admin/stars/refunds", { headers: adminHeaders }), adminEnv);
+      assert.equal(refundListResponse.status, 200);
+      assert.ok((await refundListResponse.json()).requests.some(item => item.id === starsRefundId && item.state === "requested"));
+      const refundReview = await worker.fetch(new Request(`https://shop.example.invalid/api/admin/stars/refunds/${starsRefundId}/review`, {
+        method: "POST", headers: { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json",
+          "idempotency-key": "f15b8ea1-b5f9-4e25-ae1c-66fd485e27bb" },
+        body: JSON.stringify({ decision: "approve", note: "Disposable local integration fixture; do not issue provider refund." }),
+      }), adminEnv);
+      assert.deepEqual(await refundReview.json(), { status: "approved", request_id: starsRefundId, refund_status: "provider_disabled" });
+      assert.equal(psql(`select state from public.telegram_stars_refund_requests where id='${starsRefundId}'::uuid`), "approved");
+      assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${starsOrderId}'::uuid and entry_type='refund'`), "0",
+        "an owner approval with the provider gate off never simulates a Stars refund ledger entry");
+      psql("update public.web_store_settings set checkout_enabled=false where singleton");
+      psql(`update public.telegram_stars_refund_requests set state='needs_review' where id='${starsRefundId}'::uuid`);
+      const starsRefundList = await worker.fetch(new Request("https://shop.example.invalid/api/admin/stars/refunds", { headers: adminHeaders }), adminEnv);
+      const starsRefundListBody = await starsRefundList.json();
+      assert.equal(starsRefundListBody.can_reconcile, true, "MOCK/checkout-off owner can reconcile an uncertain provider outcome");
+      assert.ok(starsRefundListBody.requests.some(item => item.id === starsRefundId && item.state === "needs_review"));
+      const starsRefundReconcilePath = `https://shop.example.invalid/api/admin/stars/refunds/${starsRefundId}/reconcile`;
+      const unresolvedKey = "ef9a99b7-345d-4ed8-89dc-a1fbe1d9b924";
+      const unresolvedHeaders = { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": unresolvedKey };
+      const unresolvedResponse = await worker.fetch(new Request(starsRefundReconcilePath, { method: "POST", headers: unresolvedHeaders,
+        body: JSON.stringify({ decision: "unresolved", note: "Disposable local fixture remains uncertain; do not call provider." }) }), adminEnv);
+      assert.deepEqual(await unresolvedResponse.json(), { status: "needs_review", request_id: starsRefundId });
+      assert.deepEqual(await (await worker.fetch(new Request(starsRefundReconcilePath, { method: "POST", headers: unresolvedHeaders,
+        body: JSON.stringify({ decision: "unresolved", note: "Disposable local fixture remains uncertain; do not call provider." }) }), adminEnv)).json(),
+        { status: "needs_review", request_id: starsRefundId }, "refund reconciliation is idempotent");
+      const confirmedHeaders = { ...unresolvedHeaders, "idempotency-key": "eea11455-fd82-4b44-9aa9-b80fca9a9e65" };
+      const confirmedRefund = await worker.fetch(new Request(starsRefundReconcilePath, { method: "POST", headers: confirmedHeaders,
+        body: JSON.stringify({ decision: "confirmed_refunded", note: "Isolated fixture: owner attests an external Stars refund for reconciliation behavior only." }) }), adminEnv);
+      assert.deepEqual(await confirmedRefund.json(), { status: "refunded", request_id: starsRefundId });
+      assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${starsOrderId}'::uuid and entry_type='refund' and currency='XTR'`), "1",
+        "refund ledger is recorded once only after an explicit reconciliation decision");
+      assert.equal(psql(`select action||':'||note from public.telegram_stars_refund_audit where request_id='${starsRefundId}'::uuid order by id desc limit 1`),
+        "refunded:Isolated fixture: owner attests an external Stars refund for reconciliation behavior only.");
+      psql("update public.web_store_settings set checkout_enabled=true where singleton");
+
+      let starsOwnerSends = 0;
+      const ownerNotifyFetch = globalThis.fetch;
+      globalThis.fetch = async (input, options = {}) => {
+        if (String(input).includes("api.telegram.org")) { starsOwnerSends += 1; return new Response(JSON.stringify({ ok: true, result: { message_id: starsOwnerSends } }), { status: 200 }); }
+        return dbFetch(input, options);
+      };
+      await __test.sendTelegramStarsOwnerNotificationOne({ ...starsEnabledEnv, TELEGRAM_OWNER_CHAT_ID: "88001" });
+      await __test.sendTelegramStarsOwnerNotificationOne({ ...starsEnabledEnv, TELEGRAM_OWNER_CHAT_ID: "88001" });
+      globalThis.fetch = ownerNotifyFetch;
+      assert.equal(starsOwnerSends, 1, "Stars payment creates one owner notification and uncertain notifications are not resent");
+      assert.equal(psql(`select n.status from public.telegram_stars_owner_notifications n join public.telegram_stars_payment_events e on e.id=n.payment_event_id where e.telegram_payment_charge_id='local-stars-charge-77296'`), "sent");
+      assert.equal(psql("select public.process_web_store_fulfillment()->>'status'"), "delivered", "paid local inventory goes through the existing MOCK fulfillment job");
+      assert.equal(psql(`select state from public.web_store_orders where id='${starsOrderId}'::uuid`), "fulfilled");
+      assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${starsOrderId}'::uuid and entry_type='customer_payment' and currency='XTR' and amount_xtr=37`), "1");
+    } finally { globalThis.fetch = previousStarsFetch; }
+
+    // Manual SePay matching is restricted to a verified, exact-value unknown
+    // reference, and only exposed by the disposable fixture when SANDBOX is on.
+    const reconLocalProduct = { ...productBase, source_type: "LOCAL_INVENTORY", sku: "MOCK-RECON-LOCAL-1",
+      stock_on_hand: 1, cost_vnd: 900, price_vnd: 12500, quantity_limit: 1, featured: false, active: true };
+    const createdReconLocal = rpc("create_hybrid_product", {
+      p_update_id: 77108, p_chat_id: 88001, p_actor_telegram_id: 88001, p_product: reconLocalProduct,
+    });
+    assert.equal(createdReconLocal.status, "created");
+    const reconWebCheckout = await worker.fetch(new Request("https://shop.example.invalid/api/orders", {
+      method: "POST", headers: { "content-type": "application/json", "idempotency-key": "local-v12-reconcile-order-01" },
+      body: JSON.stringify({ locale: "vi", lines: [{ product_id: createdReconLocal.product_id, quantity: 1 }], access_token: "9".repeat(64),
+        terms_version: env.STORE_TERMS_VERSION, terms_accepted: true }),
+    }), env);
+    const reconOrder = await reconWebCheckout.json();
+    assert.equal(reconWebCheckout.status, 201);
+    const unknownCode = reconOrder.payment.reference === "TSTFFFFFFFFFFFFFFFF" ? "TST0000000000000001" : "TSTFFFFFFFFFFFFFFFF";
+    const unknownReferenceResponse = await sendFakeSePayEvent({ id: 910000020, gateway: "OCB", transactionDate: vietnamTime(new Date(Date.now() + 1000)),
+      accountNumber: ocAccount, subAccount: virtualAccount, code: unknownCode, transferType: "in", transferAmount: reconOrder.payment.amount_vnd,
+      referenceCode: "LOCAL-V12-UNKNOWN-REFERENCE" });
+    assert.equal(unknownReferenceResponse.status, 200);
+    assert.equal(psql("select reason from public.web_store_payment_events where transaction_id=910000020"), "unknown_reference");
+    const reconciliationView = await worker.fetch(new Request("https://shop.example.invalid/api/admin/sepay/reconciliation", { headers: adminHeaders }), adminEnv);
+    const reconciliationBody = await reconciliationView.json();
+    assert.equal(reconciliationView.status, 200);
+    assert.equal(reconciliationBody.can_reconcile, false, "the MOCK/checkout-off Admin cannot reconcile a SePay event");
+    assert.ok(reconciliationBody.events.some(item => Number(item.transaction_id) === 910000020 && item.manual_match_allowed === true));
+    const manualReconcilePath = "https://shop.example.invalid/api/admin/sepay/reconciliation/910000020";
+    const reconcileHeaders = { ...adminHeaders, origin: "https://shop.example.invalid", "content-type": "application/json", "idempotency-key": "7113d125-cc70-4604-b493-21a8188c43fa" };
+    const lockedReconcile = await worker.fetch(new Request(manualReconcilePath, { method: "POST", headers: reconcileHeaders,
+      body: JSON.stringify({ order_id: reconOrder.id, note: "Fixture check while checkout is locked." }) }), adminEnv);
+    assert.equal(lockedReconcile.status, 409);
+    const checkoutOnReconcile = await worker.fetch(new Request("https://shop.example.invalid/api/admin/sepay/reconciliation", { headers: adminHeaders }),
+      { ...adminEnv, PAYMENT_MODE: "SANDBOX", CHECKOUT_ENABLED: "1" });
+    assert.equal((await checkoutOnReconcile.json()).can_reconcile, false, "SePay reconciliation stays disabled while checkout is on");
+    const reconSandboxEnv = { ...adminEnv, PAYMENT_MODE: "SANDBOX", CHECKOUT_ENABLED: "0" };
+    psql("update public.web_store_settings set checkout_enabled=false where singleton");
+    const reconciledResponse = await worker.fetch(new Request(manualReconcilePath, { method: "POST", headers: reconcileHeaders,
+      body: JSON.stringify({ order_id: reconOrder.id, note: "Disposable local fixture: exact amount and authenticated OCB receiver verified." }) }), reconSandboxEnv);
+    const reconciliationSnapshot = psql(`select json_build_object('order_channel',(select channel from public.web_store_orders where id='${reconOrder.id}'::uuid),
+      'order_state',(select state from public.web_store_orders where id='${reconOrder.id}'::uuid),
+      'inventory',(select json_build_object('source_type',p.source_type,'active',p.active,'show_website',p.show_website,'show_telegram',p.show_telegram,
+        'stock_on_hand',p.stock_on_hand,'stock_reserved',p.stock_reserved,'quantity_limit',p.quantity_limit,
+        'available_inventory',(select count(*) from public.web_store_mock_inventory inv where inv.product_id=p.id and inv.state='available'),
+        'line_quantity',(select sum(i.quantity) from public.web_store_order_items i where i.order_id='${reconOrder.id}'::uuid),
+        'line_source',(select string_agg(distinct i.source_type,',') from public.web_store_order_items i where i.order_id='${reconOrder.id}'::uuid))
+        from public.web_store_products p where p.id='${createdReconLocal.product_id}'::uuid))::text`);
+    assert.equal(reconciledResponse.status, 200, `${await reconciledResponse.text()}; local reconciliation fixture=${reconciliationSnapshot}`);
+    assert.equal(psql("select outcome||':'||reason from public.web_store_payment_events where transaction_id=910000020"), "confirmed:manual_reconciled");
+    assert.equal(psql(`select count(*)::text from public.web_store_financial_ledger where order_id='${reconOrder.id}'::uuid and entry_type='customer_payment' and amount_vnd=${reconOrder.payment.amount_vnd}`), "1");
+    assert.deepEqual(await (await worker.fetch(new Request(manualReconcilePath, { method: "POST", headers: reconcileHeaders,
+      body: JSON.stringify({ order_id: reconOrder.id, note: "Disposable local fixture: exact amount and authenticated OCB receiver verified." }) }), reconSandboxEnv)).json(),
+      { status: "reconciled", transaction_id: 910000020, order_id: reconOrder.id }, "an idempotent admin retry returns the recorded reconciliation");
+    assert.equal(psql("select public.process_web_store_fulfillment()->>'status'"), "delivered", "manual reconciliation uses existing MOCK local-inventory fulfillment");
+    assert.equal(psql(`select state from public.web_store_orders where id='${reconOrder.id}'::uuid`), "fulfilled");
 
     // Exercise a logical backup and restore into a second disposable database.
     // The restored snapshot is locked before the dump, matching the safe default.

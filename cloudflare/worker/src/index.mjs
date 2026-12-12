@@ -26,6 +26,21 @@ function modeOf(env) {
   return ALLOWED_MODES.has(mode) ? mode : "DISABLED";
 }
 
+function starsCheckoutEnabled(env) {
+  return env.PAYMENT_MODE === "SANDBOX" && env.SUPPLIER_MODE === "MOCK"
+    && env.CHECKOUT_ENABLED === "1" && env.TELEGRAM_STARS_ENABLED === "1";
+}
+
+function starsRefundReconciliationEnabled(env) {
+  return env.PAYMENT_MODE === "MOCK" && env.SUPPLIER_MODE === "MOCK"
+    && env.CHECKOUT_ENABLED === "0";
+}
+
+function sepayManualReconciliationEnabled(env) {
+  return env.PAYMENT_MODE === "SANDBOX" && env.SUPPLIER_MODE === "MOCK"
+    && env.CHECKOUT_ENABLED === "0";
+}
+
 function dynamicVietQrReady(env) {
   return Boolean(
     env?.VIETQR_BANK_BIN === "970448"
@@ -162,25 +177,32 @@ function supabaseApiHeaders(apiKey) {
   return headers;
 }
 
-async function rpc(env, name, params) {
+async function rpc(env, name, params, { timeoutMs = 0 } = {}) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw new Error("database_unavailable");
   const base = String(env.SUPABASE_URL).replace(/\/+$/, "");
-  const response = await fetch(`${base}/rest/v1/rpc/${encodeURIComponent(name)}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...supabaseApiHeaders(env.SUPABASE_SERVICE_ROLE_KEY),
-    },
-    body: JSON.stringify(params),
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null);
-    const error = new Error("database_request_failed");
-    error.status = response.status;
-    error.code = typeof payload?.code === "string" ? payload.code : null;
-    throw error;
+  const controller = timeoutMs > 0 ? new AbortController() : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const response = await fetch(`${base}/rest/v1/rpc/${encodeURIComponent(name)}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...supabaseApiHeaders(env.SUPABASE_SERVICE_ROLE_KEY),
+      },
+      body: JSON.stringify(params),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      const error = new Error("database_request_failed");
+      error.status = response.status;
+      error.code = typeof payload?.code === "string" ? payload.code : null;
+      throw error;
+    }
+    return response.json();
+  } finally {
+    if (timeout !== null) clearTimeout(timeout);
   }
-  return response.json();
 }
 
 async function supabaseProducts(env) {
@@ -431,7 +453,8 @@ function privateTelegramCallback(update) {
   const match = /^(shop:(?:home|products|featured|categories|search|language|orders|checkout|account)|shop:order(?::cancel)?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shop:category:[a-z0-9][a-z0-9_-]{0,45}(?::[1-9][0-9]{0,3})?|shop:c:[a-z0-9][a-z0-9_-]{0,45}:[1-9][0-9]{0,3}|shop:page:(?:products|featured|categories):[1-9][0-9]{0,3}|shop:language:(?:vi|en)|shop:cart(?::(?:(?:add|remove):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|qty:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:0|[1-9]|10)|clear(?::(?:yes|no))?))?)$/i.exec(query.data);
   const adminServiceMatch = /^admin:service:([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):(accepted|processing|awaiting_customer|completed|rejected)$/i.exec(query.data);
   const adminActionMatch = /^admin:(home|overview|products|products:[1-9][0-9]{0,3}|product:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|categories|orders|services|inventory|finance|audit|state:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:draft|published|hidden|archived))$/i.exec(query.data);
-  if (!match && !adminServiceMatch && !adminActionMatch && !ORDER_SUPPORT_CALLBACK.test(query.data)) return null;
+  const starsActionMatch = /^shop:stars:(?:history|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|refund:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(query.data);
+  if (!match && !adminServiceMatch && !adminActionMatch && !starsActionMatch && !ORDER_SUPPORT_CALLBACK.test(query.data)) return null;
   return {
     updateId: update.update_id, chatId: message.chat.id, actorId: query.from.id,
     username: typeof query.from.username === "string" ? query.from.username.slice(0, 64) : null,
@@ -632,6 +655,109 @@ async function handleAdminApi(request, env, url, ctx) {
   if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && !sameOriginRequest(request, url)) {
     return json({ error: "unauthorized" }, 403);
   }
+  if (request.method === "GET" && url.pathname === "/api/admin/stars/prices") {
+    try { return json({ products: await rpc(env, "admin_list_telegram_stars_prices", {}) }); }
+    catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  const starsPriceMatch = /^\/api\/admin\/stars\/prices\/([0-9a-f-]{36})$/i.exec(url.pathname);
+  if (request.method === "PUT" && starsPriceMatch) {
+    const requestKey = request.headers.get("idempotency-key") || "";
+    const body = await readJson(request, 1024);
+    if (!/^[0-9a-f-]{36}$/i.test(requestKey) || !body || typeof body !== "object" || Array.isArray(body)
+        || !(body.amount_stars === null || (Number.isSafeInteger(body.amount_stars) && body.amount_stars >= 1 && body.amount_stars <= 1000000000))) {
+      return json({ error: "invalid_request" }, 400);
+    }
+    try {
+      const result = await rpc(env, "admin_set_telegram_stars_price", {
+        p_request_key: requestKey, p_actor_telegram_id: actorId, p_product_id: starsPriceMatch[1], p_amount_stars: body.amount_stars,
+      });
+      const item = Array.isArray(result) ? result[0] : result;
+      if (["invalid_request", "not_found", "idempotency_conflict"].includes(item?.status)) return json({ error: item.status }, 409);
+      if (!["saved", "replayed"].includes(item?.status)) return json({ error: "admin_data_unavailable" }, 503);
+      return json(item);
+    } catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  if (request.method === "GET" && url.pathname === "/api/admin/stars/refunds") {
+    try { return json({ can_reconcile: starsRefundReconciliationEnabled(env),
+      requests: await rpc(env, "admin_list_telegram_stars_refunds", {}) }); }
+    catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  const starsRefundReviewMatch = /^\/api\/admin\/stars\/refunds\/([0-9a-f-]{36})\/review$/i.exec(url.pathname);
+  if (request.method === "POST" && starsRefundReviewMatch) {
+    const requestKey = request.headers.get("idempotency-key") || "";
+    const body = await readJson(request, 2048);
+    if (!/^[0-9a-f-]{36}$/i.test(requestKey) || !body || typeof body !== "object" || Array.isArray(body)
+        || !["approve", "decline"].includes(body.decision) || typeof body.note !== "string" || body.note.trim().length < 1 || body.note.length > 500) {
+      return json({ error: "invalid_request" }, 400);
+    }
+    try {
+      const result = await rpc(env, "admin_review_telegram_stars_refund", {
+        p_request_key: requestKey, p_actor_telegram_id: actorId, p_request_id: starsRefundReviewMatch[1],
+        p_decision: body.decision, p_note: body.note.trim(),
+      });
+      let item = Array.isArray(result) ? result[0] : result;
+      if (["invalid_request", "not_found", "invalid_transition", "idempotency_conflict"].includes(item?.status)) return json({ error: item.status }, 409);
+      if (!["approved", "declined", "replayed"].includes(item?.status)) return json({ error: "admin_data_unavailable" }, 503);
+      if (item.status === "approved") item = { ...item, refund_status: "provider_disabled" };
+      return json(item);
+    } catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  const starsRefundReconcileMatch = /^\/api\/admin\/stars\/refunds\/([0-9a-f-]{36})\/reconcile$/i.exec(url.pathname);
+  if (request.method === "POST" && starsRefundReconcileMatch) {
+    if (!starsRefundReconciliationEnabled(env)) return json({ error: "reconciliation_disabled" }, 409);
+    const requestKey = request.headers.get("idempotency-key") || "";
+    const body = await readJson(request, 2048);
+    if (!/^[0-9a-f-]{36}$/i.test(requestKey) || !body || typeof body !== "object" || Array.isArray(body)
+        || !["confirmed_refunded", "unresolved"].includes(body.decision)
+        || typeof body.note !== "string" || body.note.trim().length < 1 || body.note.length > 500) {
+      return json({ error: "invalid_request" }, 400);
+    }
+    try {
+      const result = await rpc(env, "admin_reconcile_telegram_stars_refund", {
+        p_request_key: requestKey, p_actor_telegram_id: actorId, p_request_id: starsRefundReconcileMatch[1],
+        p_decision: body.decision, p_note: body.note.trim(),
+      });
+      const item = Array.isArray(result) ? result[0] : result;
+      if (["invalid_request", "not_found", "invalid_transition", "idempotency_conflict", "already_final", "reconciliation_disabled"].includes(item?.status)) {
+        return json({ error: item.status }, 409);
+      }
+      if (!["refunded", "needs_review", "replayed"].includes(item?.status)) return json({ error: "admin_data_unavailable" }, 503);
+      return json(item);
+    } catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  if (request.method === "GET" && url.pathname === "/api/admin/sepay/reconciliation") {
+    try {
+      return json({ can_reconcile: sepayManualReconciliationEnabled(env),
+        events: await rpc(env, "admin_list_sepay_reconciliation", {}) });
+    } catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
+  const sepayReconcileMatch = /^\/api\/admin\/sepay\/reconciliation\/([1-9][0-9]{0,18})$/.exec(url.pathname);
+  if (request.method === "POST" && sepayReconcileMatch) {
+    const transactionId = Number(sepayReconcileMatch[1]);
+    if (!Number.isSafeInteger(transactionId)) return json({ error: "invalid_request" }, 400);
+    if (!sepayManualReconciliationEnabled(env)) return json({ error: "reconciliation_disabled" }, 409);
+    const requestKey = request.headers.get("idempotency-key") || "";
+    const body = await readJson(request, 2048);
+    if (!/^[0-9a-f-]{36}$/i.test(requestKey) || !body || typeof body !== "object" || Array.isArray(body)
+        || typeof body.order_id !== "string" || !/^[0-9a-f-]{36}$/i.test(body.order_id)
+        || typeof body.note !== "string" || body.note.trim().length < 1 || body.note.length > 500) {
+      return json({ error: "invalid_request" }, 400);
+    }
+    try {
+      const result = await rpc(env, "admin_reconcile_sepay_payment", {
+        p_request_key: requestKey, p_actor_telegram_id: actorId, p_transaction_id: transactionId,
+        p_order_id: body.order_id, p_note: body.note.trim(),
+      });
+      const item = Array.isArray(result) ? result[0] : result;
+      if (["invalid_request", "checkout_disabled", "not_found", "not_eligible", "order_not_found", "order_not_payable",
+        "amount_mismatch", "transaction_before_intent", "already_paid", "capacity_unavailable", "idempotency_conflict"].includes(item?.status)) {
+        return json({ error: item.status }, 409);
+      }
+      if (!["reconciled", "replayed"].includes(item?.status)) return json({ error: "admin_data_unavailable" }, 503);
+      if (item.status === "reconciled") ctx?.waitUntil?.(sendOwnerNotificationOne(env));
+      return json(item);
+    } catch { return json({ error: "admin_data_unavailable" }, 503); }
+  }
   if (request.method === "GET" && url.pathname === "/api/admin/overview") {
     try { return json(await rpc(env, "admin_dashboard_snapshot", {})); }
     catch { return json({ error: "admin_data_unavailable" }, 503); }
@@ -746,6 +872,51 @@ async function handleAdminApi(request, env, url, ctx) {
   return json({ error: "not_found" }, 404);
 }
 
+async function handleStarsSuccessfulPayment(update, rawBody, env, ctx) {
+  const message = update?.message;
+  const payment = message?.successful_payment;
+  if (!message || !payment || message.chat?.type !== "private" || !Number.isSafeInteger(message.chat?.id)
+      || !Number.isSafeInteger(message.from?.id) || message.from.id <= 0
+      || message.chat.id !== message.from.id
+      || !Number.isSafeInteger(message.date) || message.date <= 0
+      || typeof payment.invoice_payload !== "string" || payment.invoice_payload.length < 1 || payment.invoice_payload.length > 128
+      || typeof payment.telegram_payment_charge_id !== "string" || payment.telegram_payment_charge_id.length < 1
+      || payment.telegram_payment_charge_id.length > 256
+      || typeof payment.currency !== "string" || !/^[A-Z]{3}$/.test(payment.currency)
+      || !Number.isSafeInteger(payment.total_amount) || payment.total_amount < 1 || payment.total_amount > 1000000000) {
+    return json({ error: "invalid_payment_update" }, 400);
+  }
+  let outcome;
+  try {
+    const result = await rpc(env, "record_telegram_stars_successful_payment", {
+      p_update_id: update.update_id,
+      p_customer_telegram_id: message.from.id,
+      p_chat_id: message.chat.id,
+      p_invoice_payload: payment.invoice_payload,
+      p_charge_id: payment.telegram_payment_charge_id,
+      p_currency: payment.currency,
+      p_amount: payment.total_amount,
+      p_message_at: new Date(message.date * 1000).toISOString(),
+      p_payload_sha256: await sha256Hex(rawBody),
+    });
+    outcome = Array.isArray(result) ? result[0] : result;
+  } catch {
+    console.warn("telegram", { event: "stars_successful_payment", outcome: "rpc_failed" });
+    return json({ error: "payment_processing_unavailable" }, 503);
+  }
+  if (!outcome || !["paid", "review", "duplicate_update", "duplicate_payment", "conflicting_duplicate"].includes(outcome.status)) {
+    console.warn("telegram", { event: "stars_successful_payment", outcome: "not_durable" });
+    return json({ error: "payment_processing_unavailable" }, 503);
+  }
+  if (["paid", "review"].includes(outcome.status)) {
+    const delivery = Promise.all([sendTelegramOutboxOne(env), sendTelegramStarsOwnerNotificationOne(env)]);
+    try { ctx?.waitUntil?.(delivery); } catch { /* cron retries the durable notification queues */ }
+  }
+  console.info("telegram", { event: "stars_successful_payment", outcome: outcome.status,
+    reason: typeof outcome.reason === "string" && /^[a-z_]{1,40}$/.test(outcome.reason) ? outcome.reason : null });
+  return json({ ok: true, status: outcome.status });
+}
+
 async function handleTelegram(request, env, ctx) {
   if (!env.TELEGRAM_WEBHOOK_SECRET || !env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
     return json({ error: "telegram_webhook_disabled" }, 503);
@@ -765,34 +936,52 @@ async function handleTelegram(request, env, ctx) {
       || !Number.isSafeInteger(update.update_id) || update.update_id < 0) {
     return json({ error: "invalid_update" }, 400);
   }
-  // This Worker has no Supabase Stars payment-intent RPC wired yet. Reject
-  // Telegram pre-checkout explicitly and promptly instead of leaving the
-  // payment query unanswered (which makes Telegram retry and ultimately time
-  // out). Never approve a payment based only on an invoice or client payload.
   const preCheckout = update.pre_checkout_query;
   if (preCheckout !== undefined) {
     if (!preCheckout || typeof preCheckout !== "object" || Array.isArray(preCheckout)
-        || typeof preCheckout.id !== "string" || preCheckout.id.length < 1 || preCheckout.id.length > 256
-        || !Number.isSafeInteger(preCheckout.from?.id) || preCheckout.from.id <= 0
-        || typeof preCheckout.currency !== "string" || preCheckout.currency.length !== 3
-        || !Number.isSafeInteger(preCheckout.total_amount) || preCheckout.total_amount <= 0
-        || typeof preCheckout.invoice_payload !== "string" || preCheckout.invoice_payload.length > 128) {
+        || typeof preCheckout.id !== "string" || preCheckout.id.length < 1 || preCheckout.id.length > 256) {
       return json({ error: "invalid_update" }, 400);
     }
+    const isVietnamese = String(preCheckout.from?.language_code || "").toLowerCase().startsWith("vi");
+    const validQuery = Number.isSafeInteger(preCheckout.from?.id) && preCheckout.from.id > 0
+      && typeof preCheckout.currency === "string" && /^[A-Z]{3}$/.test(preCheckout.currency)
+      && Number.isSafeInteger(preCheckout.total_amount) && preCheckout.total_amount > 0
+      && typeof preCheckout.invoice_payload === "string" && preCheckout.invoice_payload.length >= 1
+      && preCheckout.invoice_payload.length <= 128;
+    let approved = false;
+    let outcomeName = "rejected_disabled";
+    if (validQuery && starsCheckoutEnabled(env)) {
+      try {
+        const result = await rpc(env, "validate_telegram_stars_precheckout", {
+          p_customer_telegram_id: preCheckout.from.id,
+          p_query_id: preCheckout.id,
+          p_invoice_payload: preCheckout.invoice_payload,
+          p_currency: preCheckout.currency,
+          p_amount: preCheckout.total_amount,
+        }, { timeoutMs: 6500 });
+        const decision = Array.isArray(result) ? result[0] : result;
+        approved = decision?.status === "approved";
+        outcomeName = approved ? "approved" : String(decision?.status || "rejected_validation").replace(/[^a-z_]/g, "").slice(0, 40);
+      } catch {
+        outcomeName = "validation_timeout_or_error";
+      }
+    } else if (validQuery) outcomeName = "rejected_disabled";
+    else outcomeName = "rejected_invalid_query";
     const answered = await telegramApi(env, "answerPreCheckoutQuery", {
       pre_checkout_query_id: preCheckout.id,
-      ok: false,
-      error_message: String(preCheckout.from.language_code || "").toLowerCase().startsWith("vi")
-        ? "Thanh toán Stars đang tắt trong giai đoạn thử nghiệm."
-        : "Stars checkout is disabled during testing.",
-    }).catch(() => null);
+      ok: approved,
+      ...(approved ? {} : { error_message: outcomeName === "rejected_disabled"
+        ? (isVietnamese ? "Thanh toán Telegram Stars đang tắt." : "Telegram Stars checkout is disabled.")
+        : (isVietnamese ? "Không thể xác minh đơn, số tiền hoặc tồn kho. Vui lòng thử lại." : "We could not verify this order, amount, or availability. Please try again.") }),
+    }, { timeoutMs: 1800 }).catch(() => null);
     if (answered !== true) {
       console.warn("telegram", { event: "stars_precheckout", outcome: "answer_failed" });
       return json({ error: "precheckout_unavailable" }, 503);
     }
-    console.info("telegram", { event: "stars_precheckout", outcome: "rejected_disabled" });
-    return json({ ok: true, status: "rejected_disabled" });
+    console.info("telegram", { event: "stars_precheckout", outcome: outcomeName });
+    return json({ ok: true, status: outcomeName });
   }
+  if (update.message?.successful_payment) return handleStarsSuccessfulPayment(update, bytes, env, ctx);
   const command = privateTelegramCommand(update, env.TELEGRAM_BOT_USERNAME || "");
   const callback = privateTelegramCallback(update);
   // Group traffic and non-command private messages are ignored. Successful-payment
@@ -803,6 +992,82 @@ async function handleTelegram(request, env, ctx) {
     // Acknowledge taps as soon as they arrive; database rendering can continue
     // while Telegram clears the client's callback spinner.
     const callbackAck = telegramApi(env, "answerCallbackQuery", { callback_query_id: callback.queryId }).catch(() => null);
+    const starsInvoiceMatch = /^shop:stars:([0-9a-f-]{36})$/i.exec(data);
+    const starsRefundMatch = /^shop:stars:refund:([0-9a-f-]{36})$/i.exec(data);
+    if (data === "shop:stars:history" || starsRefundMatch) {
+      try {
+        const rpcName = starsRefundMatch ? "telegram_stars_request_refund" : "telegram_stars_payment_history";
+        const params = starsRefundMatch ? {
+          p_update_id: callback.updateId, p_chat_id: callback.chatId, p_locale: callback.locale,
+          p_payment_id: starsRefundMatch[1], p_reason: "",
+        } : {
+          p_update_id: callback.updateId, p_chat_id: callback.chatId, p_locale: callback.locale,
+        };
+        const result = await rpc(env, rpcName, params);
+        const outcome = Array.isArray(result) ? result[0] : result;
+        await callbackAck;
+        if (!["queued", "duplicate"].includes(outcome?.status)) return json({ error: "stars_support_unavailable" }, 503);
+        if (outcome.status === "queued") ctx?.waitUntil?.(sendTelegramOutboxOne(env));
+        return json({ ok: true, status: outcome.status });
+      } catch {
+        await callbackAck;
+        return json({ error: "stars_support_unavailable" }, 503);
+      }
+    }
+    if (starsInvoiceMatch) {
+      await callbackAck;
+      if (!starsCheckoutEnabled(env)) {
+        try {
+          await rpc(env, "telegram_order_error_reply", {
+            p_update_id: callback.updateId, p_chat_id: callback.chatId, p_locale: callback.locale,
+            p_message: callback.locale === "vi" ? "Thanh toán Telegram Stars đang tắt." : "Telegram Stars checkout is disabled.",
+          });
+          ctx?.waitUntil?.(sendTelegramOutboxOne(env));
+        } catch { /* disabled checkout remains closed */ }
+        await callbackAck;
+        return json({ ok: true, status: "rejected_disabled" });
+      }
+      let prepared;
+      try {
+        const result = await rpc(env, "prepare_telegram_stars_invoice", {
+          p_update_id: callback.updateId, p_chat_id: callback.chatId, p_order_id: starsInvoiceMatch[1],
+        });
+        prepared = Array.isArray(result) ? result[0] : result;
+      } catch {
+        return json({ error: "stars_invoice_unavailable" }, 503);
+      }
+      if (prepared?.status !== "ready") {
+        if (["checkout_disabled", "order_unavailable", "price_unavailable", "capacity_unavailable"].includes(prepared?.status)) {
+          ctx?.waitUntil?.(sendTelegramOutboxOne(env));
+        }
+        if (!["duplicate", "already_sent", "send_in_progress", "needs_review", "intent_expired", "not_found",
+          "invalid_request", "checkout_disabled", "order_unavailable", "price_unavailable", "capacity_unavailable"].includes(prepared?.status)) {
+          return json({ error: "stars_invoice_unavailable" }, 503);
+        }
+        return json({ ok: true, status: prepared.status });
+      }
+      let sentInvoice = null;
+      try {
+        sentInvoice = await telegramApi(env, "sendInvoice", {
+          chat_id: prepared.customer_chat_id,
+          title: prepared.title,
+          description: prepared.description,
+          payload: prepared.invoice_payload,
+          provider_token: "",
+          currency: "XTR",
+          prices: [{ label: "Order", amount: prepared.amount_stars }],
+          start_parameter: prepared.start_parameter,
+          protect_content: true,
+        });
+      } catch { /* uncertain invoice delivery is held for review; never resend automatically */ }
+      try {
+        await rpc(env, "finish_telegram_stars_invoice", {
+          p_order_id: prepared.order_id, p_chat_id: prepared.customer_chat_id, p_sent: Boolean(sentInvoice),
+        });
+      } catch { /* stale sending claims are not retried automatically */ }
+      console.info("telegram", { event: "stars_invoice", outcome: sentInvoice ? "sent" : "needs_review" });
+      return json({ ok: true, status: sentInvoice ? "sent" : "needs_review" });
+    }
     const adminAction = /^admin:(home|overview|products|products:([1-9][0-9]{0,3})|product:([0-9a-f-]{36})|categories|orders|services|inventory|finance|audit|state:([0-9a-f-]{36}):(draft|published|hidden|archived))$/i.exec(data);
     if (adminAction) {
       if (!telegramAdminAllowed(callback.actorId, env.TELEGRAM_ADMIN_IDS)) {
@@ -1060,11 +1325,19 @@ async function handleTelegram(request, env, ctx) {
       }
     }
   }
+  if (command?.command === "paysupport" && !command.args) {
+    try {
+      const result = await rpc(env, "telegram_stars_payment_history", {
+        p_update_id: command.updateId, p_chat_id: command.chatId, p_locale: command.locale,
+      });
+      const outcome = Array.isArray(result) ? result[0] : result;
+      if (!["queued", "duplicate"].includes(outcome?.status)) return json({ error: "stars_support_unavailable" }, 503);
+      if (outcome.status === "queued") ctx?.waitUntil?.(sendTelegramOutboxOne(env));
+      return json({ ok: true, status: outcome.status });
+    } catch { return json({ error: "stars_support_unavailable" }, 503); }
+  }
   if (!command) {
     if (update.message?.chat?.type && update.message.chat.type !== "private") return json({ ok: true, ignored: true });
-    if (update.message?.successful_payment) {
-      return json({ error: "unsupported_payment_update" }, 503);
-    }
     return json({ ok: true, ignored: true });
   }
   const adminProductCommand = ["admin", "admin_product_add", "admin_product_state"].includes(command.command);
@@ -1301,16 +1574,48 @@ async function sendCustomerServiceNotificationOne(env) {
   try { await rpc(env, "finish_web_store_customer_service_notification", { p_id: item.id, p_sent: sent }); } catch { /* stale sending remains review-only */ }
 }
 
-async function telegramApi(env, method, payload) {
+async function sendTelegramStarsOwnerNotificationOne(env) {
+  const chatId = Number(env.TELEGRAM_OWNER_CHAT_ID);
+  if (!Number.isSafeInteger(chatId) || chatId < 1 || !env.TELEGRAM_BOT_TOKEN
+      || !env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+  let item;
+  try {
+    item = await rpc(env, "telegram_stars_owner_notification_claim", { p_owner_chat_id: chatId });
+    if (Array.isArray(item)) item = item[0];
+  } catch { return; }
+  if (!item || typeof item.id !== "string" || item.chat_id !== chatId || typeof item.text !== "string") return;
+  let sent = false;
+  try { sent = (await telegramApi(env, "sendMessage", { chat_id: chatId, text: item.text }, { timeoutMs: 8000 })) !== null; }
+  catch { /* Provider uncertainty is closed for owner review. */ }
+  console.info("telegram", { event: "stars_owner_notification", outcome: sent ? "sent" : "review" });
+  try { await rpc(env, "telegram_stars_owner_notification_finish", { p_id: item.id, p_sent: sent }); }
+  catch { /* A stale sending claim is never retried automatically. */ }
+}
+
+async function telegramApi(env, method, payload, { timeoutMs = 0 } = {}) {
   if (!env.TELEGRAM_BOT_TOKEN) return null;
-  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
-    method: payload ? "POST" : "GET",
-    headers: payload ? { "content-type": "application/json" } : undefined,
-    body: payload ? JSON.stringify(payload) : undefined,
-  });
-  if (!response.ok) return null;
-  const result = await response.json();
-  return result?.ok === true ? result.result : null;
+  const controller = timeoutMs > 0 ? new AbortController() : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+      method: payload ? "POST" : "GET",
+      headers: payload ? { "content-type": "application/json" } : undefined,
+      body: payload ? JSON.stringify(payload) : undefined,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!response.ok) return null;
+    const result = await response.json();
+    return result?.ok === true ? result.result : null;
+  } finally {
+    if (timeout !== null) clearTimeout(timeout);
+  }
+}
+
+async function refundStarPaymentAdapter(env, userId, chargeId, apiCall = telegramApi) {
+  // Keep the adapter interface for a later, separately approved release, but
+  // V12.1 must never call Telegram's refundStarPayment method.
+  void env; void userId; void chargeId; void apiCall;
+  return { status: "disabled" };
 }
 
 async function ensureTelegramWebhook(env, now = Date.now()) {
@@ -1366,7 +1671,7 @@ async function ensureTelegramWebhook(env, now = Date.now()) {
       const registered = await telegramApi(env, "setWebhook", {
         url: target.href,
         secret_token: env.TELEGRAM_WEBHOOK_SECRET,
-        allowed_updates: ["message", "callback_query"],
+        allowed_updates: ["message", "callback_query", "pre_checkout_query"],
         max_connections: 10,
       });
       if (registered !== true) {
@@ -1536,9 +1841,10 @@ export default {
       ensureTelegramWebhook(env).then((ready) => console.info("telegram", { event: "scheduled_task", task: "webhook_setup", outcome: ready ? "ready" : "not_ready" })),
       sendTelegramOutboxOne(env),
       sendOwnerNotificationOne(env),
+      sendTelegramStarsOwnerNotificationOne(env),
       sendCustomerServiceNotificationOne(env),
     ]));
   },
 };
 
-export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, vietQrInput, buildVietQr, supabaseApiHeaders, privateTelegramStart, privateTelegramCommand, privateTelegramCallback, telegramUpdateRequestKey, telegramAdminAllowed, ensureTelegramWebhook, sendOwnerNotificationOne, sendCustomerServiceNotificationOne, verifyTelegramLoginPayload, createAdminSession, verifyAdminSession, ADMIN_SESSION_COOKIE };
+export const __test = { hmacVerified, transactionDate, encryptedPayload, safeConfig, readJson, readBody, constantTimeEqual, modeOf, dynamicVietQrReady, vietQrInput, buildVietQr, supabaseApiHeaders, privateTelegramStart, privateTelegramCommand, privateTelegramCallback, telegramUpdateRequestKey, telegramAdminAllowed, ensureTelegramWebhook, sendOwnerNotificationOne, sendCustomerServiceNotificationOne, sendTelegramStarsOwnerNotificationOne, refundStarPaymentAdapter, verifyTelegramLoginPayload, createAdminSession, verifyAdminSession, ADMIN_SESSION_COOKIE };

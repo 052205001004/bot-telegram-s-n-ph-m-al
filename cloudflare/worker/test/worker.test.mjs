@@ -541,7 +541,7 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
       update_id: 102,
       message: { chat: { id: 5001, type: "private" }, from: { id: 5001 }, successful_payment: { currency: "XTR", total_amount: 1 } },
     }), telegramEnv());
-    assert.equal(paymentUpdate.status, 503, "unimplemented Stars payments are not acknowledged as processed");
+    assert.equal(paymentUpdate.status, 400, "an incomplete successful_payment event is rejected before persistence");
     const preCheckoutUpdate = await worker.fetch(telegramRequest({ update_id: 103, pre_checkout_query: {
       id: "mock-only", from: { id: 5001, language_code: "vi" }, currency: "XTR", total_amount: 1, invoice_payload: "fixture-payload",
     } }), telegramEnv({ TELEGRAM_BOT_TOKEN: "telegram-fixture-token" }));
@@ -550,7 +550,7 @@ test("Telegram webhook bounds and validates updates, ignores group messages, and
     const preCheckoutAnswer = calls.find((call) => call.url.endsWith("/answerPreCheckoutQuery"));
     assert.deepEqual(preCheckoutAnswer.body, {
       pre_checkout_query_id: "mock-only", ok: false,
-      error_message: "Thanh toán Stars đang tắt trong giai đoạn thử nghiệm.",
+      error_message: "Thanh toán Telegram Stars đang tắt.",
     });
     const privateStart = await worker.fetch(telegramRequest(telegramStart({ language: "vi-VN", text: "/start@LHBAppPremiumAI_Bot" })), telegramEnv());
     assert.equal(privateStart.status, 200);
@@ -591,6 +591,10 @@ test("Telegram inline callbacks are private, idempotent, answered, and dispatche
     const ownerAction = { ...update, update_id: 303, callback_query: { ...update.callback_query,
       data: "admin:service:11111111-1111-4111-8111-111111111111:accepted" } };
     assert.equal(__test.privateTelegramCallback(ownerAction).data, ownerAction.callback_query.data);
+    for (const data of ["shop:stars:history", "shop:stars:11111111-1111-4111-8111-111111111111", "shop:stars:refund:11111111-1111-4111-8111-111111111111"]) {
+      const starsAction = { ...update, callback_query: { ...update.callback_query, data } };
+      assert.equal(__test.privateTelegramCallback(starsAction).data, data);
+    }
     assert.equal(__test.telegramUpdateRequestKey(303), __test.telegramUpdateRequestKey(303), "callback replay maps to a stable idempotency key");
 
     const invalid = { ...update, update_id: 302, callback_query: { ...update.callback_query, data: "shop:product:not-a-uuid" } };
@@ -1085,7 +1089,7 @@ test("Telegram setup verifies bot identity and registers only the fixed HTTPS ro
     assert.deepEqual(calls[2].body, {
       url: env.TELEGRAM_WEBHOOK_URL,
       secret_token: telegramSecret,
-      allowed_updates: ["message", "callback_query"],
+      allowed_updates: ["message", "callback_query", "pre_checkout_query"],
       max_connections: 10,
     });
     calls.length = 0;
@@ -1219,6 +1223,29 @@ test("Admin financial ledger is owner-session gated and calls only the bounded r
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("SePay owner reconciliation rejects transaction IDs outside JavaScript's safe integer range", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), body: options.body });
+    return new Response("[]", { status: 200 });
+  };
+  try {
+    const env = { TELEGRAM_BOT_API_TOKEN: "123456:sepay-reconcile-fixture-token", TELEGRAM_BOT_TOKEN: "123456:sepay-reconcile-fixture-token",
+      TELEGRAM_ADMIN_IDS: "88001", SUPABASE_URL: "https://db.example.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture-service-role-secret",
+      PAYMENT_MODE: "SANDBOX", CHECKOUT_ENABLED: "1" };
+    const session = await __test.createAdminSession("88001", env, now);
+    const response = await worker.fetch(new Request("https://shop.example/api/admin/sepay/reconciliation/9007199254740992", {
+      method: "POST", headers: { cookie: `${__test.ADMIN_SESSION_COOKIE}=${session.value}`, origin: "https://shop.example",
+        "content-type": "application/json", "idempotency-key": "a35497cb-bfd8-4447-83e9-d7db8c5e546a" },
+      body: JSON.stringify({ order_id: "11111111-1111-4111-8111-111111111111", note: "Unsafe transaction id fixture." }),
+    }), env);
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: "invalid_request" });
+    assert.equal(calls.length, 0, "unsafe numeric coercion never reaches the reconciliation RPC");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Admin route uses the extensionless asset URL and permits Telegram Login Widget origins", async () => {
   let assetPath = "";
   const result = await worker.fetch(new Request("https://shop.example/admin"), {
@@ -1233,4 +1260,95 @@ test("Admin route uses the extensionless asset URL and permits Telegram Login Wi
     ASSETS: { fetch: async () => new Response("storefront") },
   });
   assert.doesNotMatch(storefront.headers.get("content-security-policy"), /unsafe-eval/);
+});
+
+test("Telegram Stars pre-checkout database timeout returns a rejection within the Bot API deadline", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    calls.push(target);
+    if (target.includes("/rpc/validate_telegram_stars_precheckout")) {
+      return new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(new Error("fixture timeout")), { once: true }));
+    }
+    if (target.endsWith("/answerPreCheckoutQuery")) return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    throw new Error("unexpected fixture request");
+  };
+  try {
+    const started = Date.now();
+    const response = await worker.fetch(telegramRequest({ update_id: 19103, pre_checkout_query: {
+      id: "stars-timeout-fixture", from: { id: 5001, language_code: "vi" }, currency: "XTR", total_amount: 1,
+      invoice_payload: "timeout-payload-fixture",
+    } }), telegramEnv({ TELEGRAM_BOT_TOKEN: "stars-timeout-fixture-token", PAYMENT_MODE: "SANDBOX", SUPPLIER_MODE: "MOCK",
+      CHECKOUT_ENABLED: "1", TELEGRAM_STARS_ENABLED: "1" }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, status: "validation_timeout_or_error" });
+    assert.ok(Date.now() - started < 9000, "Worker returns within Telegram's pre-checkout deadline");
+    assert.equal(calls.some(target => target.endsWith("/answerPreCheckoutQuery")), true);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Telegram Stars successful_payment is persisted from the authenticated webhook before acknowledgment", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), body: JSON.parse(options.body || "{}") });
+    if (String(url).endsWith("/rpc/record_telegram_stars_successful_payment")) {
+      return new Response(JSON.stringify([{ status: "paid", reason: null }]), { status: 200 });
+    }
+    if (String(url).endsWith("/rpc/claim_telegram_outbox") || String(url).endsWith("/rpc/telegram_stars_owner_notification_claim")) {
+      return new Response("null", { status: 200 });
+    }
+    throw new Error("unexpected fixture request");
+  };
+  try {
+    const event = { update_id: 19101, message: { date: now, chat: { id: 5001, type: "private" }, from: { id: 5001 },
+      successful_payment: { invoice_payload: "tgxtr_payload_fixture", telegram_payment_charge_id: "charge-fixture-19101", currency: "XTR", total_amount: 42 } } };
+    const context = { waitUntil(promise) { this.tasks ||= []; this.tasks.push(promise); } };
+    const response = await worker.fetch(telegramRequest(event), telegramEnv({ TELEGRAM_BOT_TOKEN: "stars-success-fixture-token" }), context);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, status: "paid" });
+    const record = calls.find(call => call.url.endsWith("/rpc/record_telegram_stars_successful_payment"));
+    assert.deepEqual({ ...record.body, p_payload_sha256: "digest-checked-below" }, {
+      p_update_id: 19101, p_customer_telegram_id: 5001, p_chat_id: 5001,
+      p_invoice_payload: "tgxtr_payload_fixture", p_charge_id: "charge-fixture-19101", p_currency: "XTR",
+      p_amount: 42, p_message_at: new Date(now * 1000).toISOString(), p_payload_sha256: "digest-checked-below",
+    });
+    assert.match(record.body.p_payload_sha256, /^[0-9a-f]{64}$/);
+    await Promise.all(context.tasks);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Stars refund adapter remains disabled in every payment mode and never calls Telegram", async () => {
+  let calls = 0;
+  const adapter = async () => { calls += 1; throw new Error("V12.1 must never invoke a provider refund"); };
+  assert.deepEqual(await __test.refundStarPaymentAdapter({ PAYMENT_MODE: "MOCK", CHECKOUT_ENABLED: "0", TELEGRAM_STARS_REFUNDS_ENABLED: "0" }, 5001, "charge-fixture", adapter), { status: "disabled" });
+  assert.equal(calls, 0, "the mock adapter has no Telegram side effect");
+  assert.deepEqual(await __test.refundStarPaymentAdapter({ PAYMENT_MODE: "LIVE", CHECKOUT_ENABLED: "1", TELEGRAM_STARS_REFUNDS_ENABLED: "1" }, 5001, "charge-fixture", adapter), { status: "disabled" });
+  assert.deepEqual(await __test.refundStarPaymentAdapter({ PAYMENT_MODE: "SANDBOX", CHECKOUT_ENABLED: "1", TELEGRAM_STARS_REFUNDS_ENABLED: "1" }, 5001, "charge-fixture", adapter), { status: "disabled" });
+  assert.equal(calls, 0, "the adapter has no Telegram side effect even when test env flags are permissive");
+});
+
+test("Stars invoice callback cannot issue an invoice while checkout is locked", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    calls.push({ target, body: options.body ? JSON.parse(options.body) : {} });
+    if (target.includes("api.telegram.org")) return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    if (target.endsWith("/rpc/telegram_order_error_reply")) return new Response(JSON.stringify({ status: "queued" }), { status: 200 });
+    if (target.endsWith("/rpc/claim_telegram_outbox")) return new Response("null", { status: 200 });
+    throw new Error("unexpected fixture request");
+  };
+  try {
+    const orderId = "11111111-1111-4111-8111-111111111111";
+    const update = { update_id: 19102, callback_query: { id: "stars-invoice-locked", from: { id: 5001 }, data: `shop:stars:${orderId}`,
+      message: { message_id: 1, chat: { id: 5001, type: "private" } } } };
+    const context = { waitUntil(promise) { this.tasks ||= []; this.tasks.push(promise); } };
+    const response = await worker.fetch(telegramRequest(update), telegramEnv({ TELEGRAM_BOT_TOKEN: "stars-invoice-locked-token" }), context);
+    assert.deepEqual(await response.json(), { ok: true, status: "rejected_disabled" });
+    await Promise.all(context.tasks);
+    assert.equal(calls.some(call => call.target.endsWith("/sendInvoice")), false);
+    assert.equal(calls.some(call => call.target.endsWith("/rpc/prepare_telegram_stars_invoice")), false);
+  } finally { globalThis.fetch = originalFetch; }
 });
