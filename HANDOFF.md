@@ -1,4 +1,8 @@
 
+## V11 Task 15 — final acceptance checkpoint — 2026-12-12
+
+Current source checkpoint: see `reports/V11_FINAL_ACCEPTANCE.md` and `reports/V11_MORNING_SUMMARY.md`. Strict final gate register: 2/15 scoped PASS, 13/15 not passed; production is not ready. Exact main SHA `e8221f26710cb18882bbc3053762536e7ab88485` matches origin and GitHub Actions run `48927544185` passed 454 Python, 51 Worker and 1 PostgreSQL integration test. These tests do not prove current Cloudflare traffic, live Telegram replies, authenticated staging Admin, HitMeow, Stars or SePay sandbox. Wrangler auth expired. Preserve MOCK/checkout-off, `work/`, `UNIVERSAL_CHATGPT_SKILL_BRIDGE/`, and the separate website branch boundary. Owner actions: `reports/OWNER_ACTION_REQUIRED.md`.
+
 ## V11 Task 12 checkpoint — 2026-12-12
 
 Task 12 reuses the existing local append-only financial ledger, separate currency books, evidence-bound expenses, owner-controlled refund approvals, non-cash compensation credit, explicit/unknown warranty policy state, customer-owned tickets, and support contact `@Lehoaibao09`. Added authenticated filtered CSV/XLSX export of the existing local finance ledger with a 10,000-row cap, spreadsheet formula safety, and Telegram Stars reference redaction. Focused test suites passed 94/94; Python compile and `git diff --check` passed. Feature commit `af58e0eb0a7b5a0e261888a25bb3415f914d6c43` is pushed and exact-SHA Actions run [48923877517](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48923877517) passed. Only isolated fixtures were used; no staging mutation, payment/refund, credit issuance, or deployment occurred.
@@ -96,7 +100,7 @@ Source base `45f04deebd5fb85079f29e2fd98294e6b1ed1a77` matched `origin/main`; ba
 
 ### OCB / SePay continuation (source/mock only)
 
-- **V11 Task 13 latest:** Source SHA `9f0d8ee845606e0c9506f3ec2049ab15b16c0192` is pushed and remote-matched; exact-SHA Actions [48925725188](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48925725188) passed. The OCB Test Mode QR receiver fix and sandbox contract are documented in [Task 13 report](reports/V11_TASK13_SEPAY_OCB_SANDBOX.md). Local tests passed, but SePay API authentication and actual sandbox webhook are not verified. Task 14 awaits its specification.
+- **V11 Task 13 historical checkpoint:** Source SHA `9f0d8ee845606e0c9506f3ec2049ab15b16c0192` and exact-SHA Actions [48925725188](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48925725188) passed. The OCB Test Mode QR receiver fix and sandbox contract are documented in [Task 13 report](reports/V11_TASK13_SEPAY_OCB_SANDBOX.md). SePay API authentication and actual sandbox webhook remain unverified. Tasks 14–15 status is summarized at the top of this handoff and in the final acceptance report.
 
 - The user redirected the earlier VPBank addendum to OCB. Read-only SePay dashboard inspection showed the owner's OCB API connection and VA active; no balance event had arrived and no OCB webhook was present. No dashboard setting was changed.
 - `sepay_payments.py` now contains isolated, fail-closed mock/sandbox payment intents and HMAC verification, but is not wired to HTTP, QR, Telegram orders, Stars, supplier purchase, delivery, or admin review. `SEPAY_ENABLED=0` and placeholder-only values are in `.env.example`.

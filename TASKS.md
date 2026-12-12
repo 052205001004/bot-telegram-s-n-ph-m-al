@@ -467,6 +467,14 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 - [ ] BLOCKED: Wrangler auth expired, preventing verification of active Worker version, traffic, runtime logs, health, or rollback target. Supabase Free has no automated backup; cloud restore/offsite schedule remains unconfigured. Owner/counsel retention and policy decisions remain open. See [security report](reports/V11_TASK14_SECURITY_CLOUD_RELIABILITY.md) and [backup report](reports/V11_TASK14_BACKUP_RESTORE.md).
 - [ ] No cloud mutation, migration, deploy, payment, purchase, refund, or checkout enablement.
 
+## V11 Task 15 — final acceptance and morning handoff — 2026-12-12
+
+- [x] Reconciled the 15 requested final gates and kept blockers inside the denominator. Final gate register: **2 scoped PASS / 15 (13.3%)**, 13 not passed. Task checkpoints: Task 01 VERIFIED; 14 checkpoints are not fully accepted.
+- [x] Exact-SHA GitHub Actions full source regression: Python 454/454, Worker 51/51, PostgreSQL integration 1/1; `npm run check` passed. Separate Playwright static Admin layout check at 430×932, 768×1024 and 1440×900 found no document/body horizontal overflow, but login/API were not authenticated.
+- [x] Added final acceptance, morning summary and current owner actions. Updated GOAL, HANDOFF, progress register and Admin/Hybrid/Website source contracts.
+- [ ] NOT PASSED: current Cloudflare deployment/traffic, fresh Telegram replies, authenticated Admin staging, HitMeow account/key linkage, official Stars sandbox, SePay OCB sandbox, cloud backup and legal/privacy approval remain unverified or incomplete. Keep checkout MOCK and disabled; production is not ready.
+- Reports: [Final Acceptance](reports/V11_FINAL_ACCEPTANCE.md), [Morning Summary](reports/V11_MORNING_SUMMARY.md), [Owner Actions](reports/OWNER_ACTION_REQUIRED.md).
+
 Feature checkpoint: `56ae9d41a6b4ea42c2138c93139acf014c611545` is pushed to `main`; `origin/main` matches. GitHub Actions run [48882657360](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48882657360) passed for this SHA. See [V10.9 checkpoint report](reports/V10_9_CHECKPOINT.md) for local test results and the remaining staging/live gates.
 ## V11.0 Task 01 — overnight orchestration checkpoint — 2026-12-12
 
@@ -516,7 +524,7 @@ Report: [reports/TELEGRAM_CUSTOMER_INTERFACE.md](reports/TELEGRAM_CUSTOMER_INTER
 - [x] Applied staging migration once after local verification. Recorded migration version `20261211234906`; postflight confirms staging remains `MOCK` / checkout disabled, service-role-only RPCs, RLS, and preservation of existing manual-service order states.
 - [ ] Cloudflare Worker deployment/active traffic and actual Telegram interaction are not verified; do not mark runtime acceptance as live.
 - [ ] Variant/duration selection has no validated catalog/cart-line schema yet; coupon Admin UI and automatic-expiry Telegram notice are not implemented.
-- Task 06 criteria have not been supplied in the current conversation. Continue with Task 06 when its scope is provided; do not invent it.
+- Historical note superseded: Task 06 criteria were later supplied and its current partial status is recorded in the V11 progress register and `reports/V11_TASK06_TELEGRAM_STARS.md`.
 
 ## V11.0 Task 10 — Telegram Admin
 

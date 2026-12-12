@@ -1,12 +1,12 @@
 # V11 Overnight Progress
 
-Updated: 2026-12-12 (Asia/Bangkok)
+Updated: 2026-12-12 (Asia/Bangkok), final acceptance checkpoint
 
 Task 11 adds an accessible 430px left-opening Admin drawer, fixes logout failure handling and records the exact source/UI/API boundary in [Task 11 report](V11_TASK11_ADMIN_INTEGRATION.md). Task 12 reuses the existing append-only finance, credit, refund, warranty and support modules and adds authenticated, filtered financial ledger CSV/XLSX exports to the local loopback Admin. The focused Python suites pass **94/94**. Shared Worker/Supabase finance and warranty remain incomplete; details and evidence are in [Task 12 report](V11_TASK12_FINANCIAL_WARRANTY_SUPPORT.md). Cloudflare deploy/live acceptance remain blocked by expired Wrangler authorization.
 
 ## Run contract
 
-This run continues V10.1–V10.9 on `main` without changing the customer-website branch. Detailed acceptance criteria have been supplied through Task 13. Tasks 14–15 remain TODO until their criteria are supplied. No requirements or pass states are inferred.
+This run continues V10.1–V10.9 on `main` without changing the customer-website branch. Detailed task criteria have been supplied through Task 15. Tasks 14–15 have reports, but their cloud/live acceptance remains incomplete. No requirements or pass states are inferred.
 
 Exit predicate for each numbered task: its actual requested behavior is implemented or verified at the requested environment, the relevant checks pass, evidence is linked here, and any commit/deploy is identified. For live bot or cloud claims, a local test or static asset response alone is not sufficient.
 
@@ -28,7 +28,7 @@ Exit predicate for each numbered task: its actual requested behavior is implemen
 | 12 — Financial ledger, warranty and customer support | PARTIAL / SOURCE TESTED | Existing Python append-only finance, separated VND/XTR/USD, isolated compensation credit, owner-approved refunds, explicit warranty eligibility, and owner support were verified. Added authenticated filtered CSV/XLSX export; focused suites 94/94. Shared Worker/Supabase admin still lacks full ledger, warranty/customer ownership, export and complete net-profit integration. See [Task 12 report](V11_TASK12_FINANCIAL_WARRANTY_SUPPORT.md). |
 | 13 — SePay OCB sandbox backend | TESTED / SANDBOX BLOCKED | Read-only SePay MCP documentation confirmed the sandbox/API/HMAC/OCB VA contracts. Fixed OCB QR generation to use the official Test Mode VA. Python 13/13, Worker 51/51, syntax check, and isolated PostgreSQL Worker E2E 1/1 pass, including exact, under/over, late, and duplicate events plus one-time ledger/fulfillment. Source SHA `9f0d8ee845606e0c9506f3ec2049ab15b16c0192` is remote-matched; exact-SHA Actions [48925725188](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48925725188) passed. SePay API key auth, actual Test Mode delivery, and HMAC match remain blocked; see [Task 13 report](V11_TASK13_SEPAY_OCB_SANDBOX.md). |
 | 14 — Security, cloud reliability and backup | SOURCE REVIEWED / LOCAL RESTORE PASS / CLOUD & POLICY BLOCKED | No critical/warning Supabase advisor findings; inspected public tables all have RLS and no browser-role direct reads or RPC execution. Worker/Admin auth, webhook, outbox, SQL and access control reviewed. Local PostgreSQL 16 fixture backup/restore passed 1/1. Cloudflare active version/traffic/logs are blocked by expired Wrangler auth; Supabase Free automated/cloud backup is unavailable; privacy retention/approval remains owner/counsel action. See [Task 14 security report](V11_TASK14_SECURITY_CLOUD_RELIABILITY.md) and [backup report](V11_TASK14_BACKUP_RESTORE.md). |
-| 15 | TODO | Task description/acceptance criteria not present in the supplied prompt or repository. |
+| 15 — Final acceptance and morning handoff | PARTIAL / SOURCE CI PASS / LIVE ACCEPTANCE BLOCKED | Strict 15-gate register: 2 scoped PASS, 13 not passed (13.3%). Exact-SHA source CI 454 Python + 51 Worker + 1 PostgreSQL integration passed. Local Playwright static Admin viewport probe passed width checks only. Cloudflare runtime/traffic, fresh Telegram replies, live Admin, provider sandboxes, cloud backup and legal/privacy approval remain blocked. See [final acceptance](V11_FINAL_ACCEPTANCE.md), [morning summary](V11_MORNING_SUMMARY.md), and [owner actions](OWNER_ACTION_REQUIRED.md). |
 
 ## V11 Task 04 checkpoint — 2026-12-12
 

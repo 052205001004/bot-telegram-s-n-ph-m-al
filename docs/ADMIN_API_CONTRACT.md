@@ -1,5 +1,9 @@
 # LHB Admin API contract — V11 Task 09 source checkpoint
 
+## V11 Task 15 acceptance snapshot — 2026-12-12
+
+This contract describes source and fixture behavior, not a currently verified deployment. Local Admin/API checks passed, but Cloudflare auth expired before final acceptance, so active Worker version, traffic and authenticated staging UI are unknown. Exact approved V2.4.2 Command Center integration remains **PARTIAL**; several customer, warranty, supplier, inventory-write, notification and full finance APIs are absent or read-only. Do not treat any route marked local/staging in the historical detail below as proof that the current Worker receives traffic. See [V11 Final Acceptance](../reports/V11_FINAL_ACCEPTANCE.md), [Task 11](../reports/V11_TASK11_ADMIN_INTEGRATION.md), and [Morning Summary](../reports/V11_MORNING_SUMMARY.md).
+
 This is the Admin-only API on the existing Cloudflare Worker and Supabase backend. It reuses the shared product catalog; it does not add a second backend. The V11 Task 09 migration `20261212004000_owner_manual_service_management.sql` is applied to staging as version `20261212020123`; local PostgreSQL integration and staging least-privilege postflight pass. Earlier V10.9 migration status remains documented in the historical checkpoint sections.
 
 ## Authentication

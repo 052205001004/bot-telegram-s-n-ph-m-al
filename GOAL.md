@@ -1,4 +1,8 @@
 
+## V11.0 Task 15 final acceptance checkpoint — 2026-12-12
+
+Final acceptance and morning handoff are recorded in `reports/V11_FINAL_ACCEPTANCE.md` and `reports/V11_MORNING_SUMMARY.md`. Strict final-gate denominator is 15: 2 scoped gates pass (security source/read-only review, local PostgreSQL backup/restore) and 13 are not passed. Full source CI passes 454 Python + 51 Worker + 1 PostgreSQL integration test on exact SHA `e8221f26710cb18882bbc3053762536e7ab88485`; test count is not a project completion ratio. Cloudflare auth expired, so active traffic and live Telegram/Admin behavior remain unverified. Keep checkout off and MOCK mode; production is not ready. Do not alter V9.1 parity denominator or the `website-ban-al-va-premium` branch. Tasks 02–14 retain gaps.
+
 ## V10.7 scope override — active (2026-12-12)
 
 Phase One is Telegram Bot + Admin-only + the existing shared Worker/Supabase backend on `main`. Use only the approved V2.4.2 Admin UI material; do not integrate the customer storefront in this session or touch/merge `website-ban-al-va-premium`. Menu checkpoint `76114e5773a0455f0b1f02925aebbe2f3bca0b8c` is included in pushed SHA `0c06a32b04ab3befdcfab2a2b012fbe23fd4c911`, matching `origin/main`. Migration `20261212000400_telegram_inline_store_menu.sql` is applied to verified staging; postflight confirms RLS, service-only RPC access, MOCK mode and checkout disabled. Worker 46/46, syntax check and PostgreSQL E2E 1/1 pass. Exact-SHA CI has not appeared, and Cloudflare active traffic and fresh live Telegram menu replies remain unverified. `TELEGRAM_START_VERIFIED` requires fresh bot-authored Telegram evidence. Preserve source, parity denominator, secrets and work directories. Keep payment, checkout and supplier purchasing disabled/mock.

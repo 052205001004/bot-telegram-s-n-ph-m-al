@@ -1,5 +1,9 @@
 # Website integration handoff — Phase One backend
 
+## V11 final acceptance snapshot — 2026-12-12
+
+This document is a source/API handoff only. It does not mean the current Cloudflare Worker is deployed or receiving traffic: Wrangler authorization expired during final acceptance. The last verified staging settings were MOCK with checkout/payments disabled; recheck before use. Existing migration history and local/PostgreSQL contracts are documented, but active Worker version, live Telegram behavior, authenticated Admin, payment and supplier fulfillment remain separate blocked gates. Some legacy paragraphs below retain historical status and must not override the [V11 Final Acceptance](../reports/V11_FINAL_ACCEPTANCE.md), [Morning Summary](../reports/V11_MORNING_SUMMARY.md), and [current Owner Actions](../reports/OWNER_ACTION_REQUIRED.md).
+
 Phase Two website work belongs in the separate Codex session and branch `website-ban-al-va-premium`. This document describes the main-branch backend contract only. Do not copy the Admin shell as the customer website and do not deploy the customer website as part of V10.7.
 
 ## Shared service

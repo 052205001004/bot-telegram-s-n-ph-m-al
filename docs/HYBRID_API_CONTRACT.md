@@ -1,5 +1,9 @@
 # Hybrid storefront API contract
 
+## V11 Task 15 acceptance snapshot — 2026-12-12
+
+This is a source contract for the separate website project; it is not deployment proof. The current source retains the shared Worker/Supabase model, but checkout is MOCK/disabled and Cloudflare active version/traffic are unknown because Wrangler auth expired. The detailed sections below contain historical checkpoints and some older route-status text; use current source plus [V11 Final Acceptance](../reports/V11_FINAL_ACCEPTANCE.md) before relying on any staging claim. No customer website implementation or website branch is included in this main-branch handoff.
+
 Status: canonical source contract for coordination with WEB V2.3. This document separates endpoints verified in the current Worker from proposed operations. Source presence is not proof of cloud or production availability.
 
 ## Existing Worker routes
