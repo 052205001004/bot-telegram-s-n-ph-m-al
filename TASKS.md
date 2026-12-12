@@ -490,7 +490,7 @@ Source commit `959438bb05e343b6ce57d620775fc4313a4995d0` is pushed and remote-ma
 ## V11.0 Task 11 — Approved Admin Command Center integration
 
 - [x] Inspect the owner ZIP and existing main assets; avoid duplicate imports/backend. The ZIP Admin page shares its app bundle with customer pages and mock `seed.js`/`hybrid.js`; direct import is not safe for authenticated Admin.
-- [x] Improve the existing Admin mobile navigation to a left-opening vertical drawer at 430px, with keyboard focus, Escape close and internal table scrolling. Correct logout behavior when the server request fails.
+- [x] Improve the existing Admin mobile navigation to a left-opening vertical drawer at 430px, with keyboard focus, Escape close and internal table scrolling; verify responsive widths at 430px, 768px and 1440px. Correct logout behavior when the server request fails.
 - [x] Verify local Admin/Telegram shared catalog scenarios through the existing PostgreSQL Worker integration; verify Admin auth/session/RPC protections through Worker/PostgreSQL tests.
 - [x] Run Worker 51/51, `npm run check`, PostgreSQL 16 integration 1/1, Admin JS syntax check, `git diff --check`, and local Playwright fixture navigation/responsive checks.
 - [ ] Import the approved V2.4.2 Admin presentation without its customer website or mock runtime; restore exact accepted chart/animation/layout parity.
