@@ -160,6 +160,34 @@ function bind() {
   document.querySelectorAll("[data-manual-state]").forEach(button=>button.addEventListener("click",async()=>{const needsNote=["awaiting_customer","rejected","refund_requested","refund_approved","refund_declined"].includes(button.dataset.next);const note=needsNote?prompt(button.dataset.next==="rejected"?"Lý do từ chối (không ghi thông tin bí mật):":"Ghi chú owner (không yêu cầu mật khẩu, OTP, cookie hoặc token):"):"";if(needsNote&&!note)return;try{await api(`/api/admin/manual-services/${button.dataset.manualState}/state`,{method:"POST",headers:{"idempotency-key":crypto.randomUUID()},body:JSON.stringify({state:button.dataset.next,note:note||""})});status("Đã cập nhật trạng thái owner.");await refresh()}catch(error){status(`Không cập nhật được: ${error.message}`,true)}}));
 }
 async function refresh(){await render()}
-$("#nav").addEventListener("click",e=>{const button=e.target.closest("[data-view]");if(!button)return;state.view=button.dataset.view;render()});
-$("#logout").addEventListener("click",async()=>{try{await api("/api/admin/session",{method:"DELETE"})}finally{showLogin("Phiên Admin đã kết thúc.")}});
+const sidebar = $("#sidebar"), menuToggle = $("#menu-toggle"), backdrop = $("#admin-backdrop"), mainPanel = $("#main-panel");
+function setMenuOpen(open, restoreFocus = false) {
+  const mobile = matchMedia("(max-width: 700px)").matches;
+  const active = mobile && open;
+  sidebar.dataset.open = String(active);
+  sidebar.inert = mobile && !active;
+  mainPanel.inert = active;
+  backdrop.hidden = !active;
+  menuToggle.setAttribute("aria-expanded", String(active));
+  menuToggle.setAttribute("aria-label", active ? "Đóng menu Admin" : "Mở menu Admin");
+  document.body.classList.toggle("admin-menu-open", active);
+  if (active) sidebar.querySelector("[data-view]")?.focus({ preventScroll: true });
+  else if (restoreFocus && mobile) menuToggle.focus({ preventScroll: true });
+}
+function trapMenuFocus(event) {
+  if (!matchMedia("(max-width: 700px)").matches || sidebar.dataset.open !== "true") return;
+  if (event.key === "Escape") { event.preventDefault(); setMenuOpen(false, true); return; }
+  if (event.key !== "Tab") return;
+  const focusable = [...sidebar.querySelectorAll("button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled])")].filter(el => !el.hidden);
+  if (!focusable.length) return;
+  const first = focusable[0], last = focusable.at(-1);
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+}
+menuToggle.addEventListener("click", () => setMenuOpen(sidebar.dataset.open !== "true"));
+backdrop.addEventListener("click", () => setMenuOpen(false, true));
+document.addEventListener("keydown", trapMenuFocus);
+window.addEventListener("resize", () => setMenuOpen(false));
+$("#nav").addEventListener("click",e=>{const button=e.target.closest("[data-view]");if(!button)return;state.view=button.dataset.view;render();setMenuOpen(false,true)});
+$("#logout").addEventListener("click",async()=>{try{await api("/api/admin/session",{method:"DELETE"});showLogin("Phiên Admin đã kết thúc.")}catch(error){status(`Không thể kết thúc phiên: ${error.message}`,true)}});
 api("/api/admin/session").then(showApp).catch(()=>showLogin(""));

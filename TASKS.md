@@ -485,4 +485,16 @@ Report: [reports/TELEGRAM_CUSTOMER_INTERFACE.md](reports/TELEGRAM_CUSTOMER_INTER
 - [ ] Deploy the Worker to staging and verify active version/traffic, then test `/admin` and callbacks in the real bot. Wrangler authorization is expired.
 - [ ] Keep live Telegram runtime acceptance separate; local tests do not prove fresh bot replies.
 
-Source commit `959438bb05e343b6ce57d620775fc4313a4995d0` is pushed and remote-matched; exact-SHA Actions run [48920404531](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48920404531) passed. Details: [Task 10 report](reports/V11_TASK10_TELEGRAM_ADMIN.md). Task 11 is TODO until its requirements are provided.
+Source commit `959438bb05e343b6ce57d620775fc4313a4995d0` is pushed and remote-matched; exact-SHA Actions run [48920404531](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48920404531) passed. Details: [Task 10 report](reports/V11_TASK10_TELEGRAM_ADMIN.md). Task 11 follow-up is recorded below.
+
+## V11.0 Task 11 — Approved Admin Command Center integration
+
+- [x] Inspect the owner ZIP and existing main assets; avoid duplicate imports/backend. The ZIP Admin page shares its app bundle with customer pages and mock `seed.js`/`hybrid.js`; direct import is not safe for authenticated Admin.
+- [x] Improve the existing Admin mobile navigation to a left-opening vertical drawer at 430px, with keyboard focus, Escape close and internal table scrolling. Correct logout behavior when the server request fails.
+- [x] Verify local Admin/Telegram shared catalog scenarios through the existing PostgreSQL Worker integration; verify Admin auth/session/RPC protections through Worker/PostgreSQL tests.
+- [x] Run Worker 51/51, `npm run check`, PostgreSQL 16 integration 1/1, Admin JS syntax check, `git diff --check`, and local Playwright fixture navigation/responsive checks.
+- [ ] Import the approved V2.4.2 Admin presentation without its customer website or mock runtime; restore exact accepted chart/animation/layout parity.
+- [ ] Implement the missing customer, transaction, supplier, warranty, inventory-write, notification, settings, full audit and profit APIs/RPCs, then connect only those panels to real staging backend.
+- [ ] Deploy to protected staging after Cloudflare authorization is restored; verify active traffic and authenticated owner UI at 430×932. No live login or deploy was possible in this checkpoint.
+
+Details and evidence limits: [Task 11 report](reports/V11_TASK11_ADMIN_INTEGRATION.md). Task 11 remains PARTIAL; Task 12 criteria have not yet been supplied. No Task 12 acceptance has been inferred.

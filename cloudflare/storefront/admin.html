@@ -15,7 +15,7 @@
     </div>
   </section>
   <div id="app" class="app-frame" hidden>
-    <aside class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Điều hướng Admin">
       <a class="brand" href="/admin"><span class="brand-mark">LHB</span><span><b>LHBAppPremiumAI</b><small>COMMAND CENTER</small></span></a>
       <div class="environment"><i></i> STAGING · MOCK ONLY</div>
       <nav id="nav" aria-label="Admin navigation">
@@ -31,12 +31,13 @@
       </nav>
       <div class="sidebar-bottom"><a href="/" class="back-link">↗ Storefront preview</a><button id="logout" class="logout">Đăng xuất</button></div>
     </aside>
-    <main class="main-panel">
-      <header class="topbar"><div><span class="eyebrow">OWNER WORKSPACE</span><h1 id="page-title">Tổng quan</h1></div><div class="owner-chip"><span class="owner-avatar">O</span><span><b>Owner</b><small>Telegram verified</small></span><span class="status-dot"></span></div></header>
+    <main id="main-panel" class="main-panel">
+      <header class="topbar"><div class="title-group"><button id="menu-toggle" class="menu-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Mở menu Admin">☰</button><div><span class="eyebrow">OWNER WORKSPACE</span><h1 id="page-title">Tổng quan</h1></div></div><div class="owner-chip"><span class="owner-avatar">O</span><span><b>Owner</b><small>Telegram verified</small></span><span class="status-dot"></span></div></header>
       <div class="safety-banner"><span>◇</span><div><b>Chế độ an toàn đang bật</b><small>Checkout, thanh toán và giao dịch nhà cung cấp thật đang tắt. Dữ liệu Admin đọc từ Supabase staging.</small></div></div>
       <p id="status" role="status" class="status-line"></p>
       <section id="view" class="view" aria-live="polite"></section>
     </main>
   </div>
+  <button id="admin-backdrop" class="admin-backdrop" type="button" aria-label="Đóng menu Admin" hidden></button>
 </body>
 </html>
