@@ -1,7 +1,7 @@
 
-## V11.0 Task 15 final acceptance checkpoint — 2026-12-12
+## V11.0 Task 15 final acceptance checkpoint — continued 2026-12-12
 
-Final acceptance and morning handoff are recorded in `reports/V11_FINAL_ACCEPTANCE.md` and `reports/V11_MORNING_SUMMARY.md`. Strict final-gate denominator is 15: 2 scoped gates pass (security source/read-only review, local PostgreSQL backup/restore) and 13 are not passed. Full source CI passes 454 Python + 51 Worker + 1 PostgreSQL integration test on exact SHA `15cc260e5fa42b092d5c6229c3917a4cab7f14d0`; test count is not a project completion ratio. Cloudflare auth expired, so active traffic and live Telegram/Admin behavior remain unverified. Keep checkout off and MOCK mode; production is not ready. Do not alter V9.1 parity denominator or the `website-ban-al-va-premium` branch. Tasks 02–14 retain gaps.
+Final acceptance and morning handoff are recorded in `reports/V11_FINAL_ACCEPTANCE.md` and `reports/V11_MORNING_SUMMARY.md`. Latest main SHA `6c8f6bbd03a5e45d7e4b335d5e1e02ef4e201a1b` is remote-matched; exact-SHA CI [48931671511](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48931671511) passes 456 Python + 51 Worker + 1 PostgreSQL integration test (508 total). Strict final-gate denominator remains 15: 2 scoped gates pass (source/read-only security review, local PostgreSQL backup/restore) and 13 are not passed. This is not a project completion ratio. Cloudflare auth expired, so active traffic and live Telegram/Admin behavior remain unverified. Keep checkout off and MOCK mode; production is not ready. Do not alter V9.1 parity denominator or the `website-ban-al-va-premium` branch. Tasks 02–14 retain gaps.
 
 ## V10.7 scope override — active (2026-12-12)
 

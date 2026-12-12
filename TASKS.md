@@ -15,7 +15,8 @@
 - [x] Reuse existing evidence-bound expense entries, owner-approved refund workflow, and isolated non-cash customer compensation credit. Tests cover ownership, duplicate requests, changed-fact idempotency conflicts, actor authorization, amount checks, and append-only history.
 - [x] Reuse warranty/support cases: eligibility begins `UNKNOWN`; owner must record an explicitly verified product policy/expiry; customer ticket/history is owner-scoped; support contact is `@Lehoaibao09`.
 - [x] Add authenticated local Admin financial ledger CSV/XLSX export with existing date/customer/search/type filters, a 10,000-row bound, currency separation, Stars reference redaction and spreadsheet-formula neutralization.
-- [x] Focused local tests: `test_admin_web`, `test_financial_ledger`, `test_refund_approval`, `test_care`, `test_customer_credit`, `test_warranty_telegram`, and `test_support_contact` — **94/94**. Python compile and `git diff --check` pass. Feature commit `af58e0eb0a7b5a0e261888a25bb3415f914d6c43` is pushed; exact-SHA Actions run [48923877517](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48923877517) passed.
+- [x] The loopback Admin records store-level `OPERATING_EXPENSE` without a fabricated order ID; order-scoped expenses still require a real order. Owner auth, actor/evidence, idempotency, append-only row and STORE audit event are tested. `test_financial_ledger` + `test_admin_web` — **50/50**.
+- [x] Latest main checkpoint `6c8f6bbd03a5e45d7e4b335d5e1e02ef4e201a1b`; exact-SHA Actions [48931671511](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48931671511) passed **456 Python + 51 Worker + 1 PostgreSQL integration = 508**, zero failures.
 - [ ] Shared Worker/Supabase Admin finance remains partial: canonical staging ledger is VND-only, bounded read RPC only; cloud export, full cost-completeness/net-profit reporting and shared warranty/customer ownership workflow remain open. No cloud migration/deploy/live claim is made by this slice.
 - Report: [reports/V11_TASK12_FINANCIAL_WARRANTY_SUPPORT.md](reports/V11_TASK12_FINANCIAL_WARRANTY_SUPPORT.md).
 
@@ -69,7 +70,7 @@ See [Task 06 report](reports/V11_TASK06_TELEGRAM_STARS.md).
 - [x] Applied staging migration once as `20261212003108:hybrid_product_management_v2`; postflight verified columns/constraint, RLS, service_role-only Admin RPC and no direct Worker table writes.
 - [x] Source commit `39fa5523dc418daa1d4f89d33be5344ee56886ce` is pushed to `main` and matches `origin/main`; exact-SHA GitHub Actions run [48906671577](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48906671577) passed.
 - [ ] Cloudflare Worker deployment/live Telegram UI remains blocked by expired Wrangler authentication; do not mark live Telegram channel acceptance verified.
-- [ ] Promo price is not yet used in Telegram cart/order calculation; keep checkout disabled until the price rule is consistent end-to-end.
+- [x] Promo price is used consistently by Telegram list/detail/search/cart/coupon/order snapshots; migration and PostgreSQL integration evidence are in the Task 07 report. Cloud deployment/live Telegram reflection remain blocked.
 
 See [Task 07 report](reports/V11_TASK07_HYBRID_PRODUCTS.md) and [overnight progress register](reports/V11_OVERNIGHT_PROGRESS.md).
 
@@ -470,7 +471,7 @@ Các ghi chú V4–V6 phía dưới là lịch sử theo thời điểm ghi; ch�
 ## V11 Task 15 — final acceptance and morning handoff — 2026-12-12
 
 - [x] Reconciled the 15 requested final gates and kept blockers inside the denominator. Final gate register: **2 scoped PASS / 15 (13.3%)**, 13 not passed. Task checkpoints: Task 01 VERIFIED; 14 checkpoints are not fully accepted.
-- [x] Exact-SHA GitHub Actions full source regression at `15cc260e5fa42b092d5c6229c3917a4cab7f14d0`, run [48928547103](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48928547103): Python 454/454, Worker 51/51, PostgreSQL integration 1/1; `npm run check` passed. Separate Playwright static Admin layout check at 430×932, 768×1024 and 1440×900 found no document/body horizontal overflow, but login/API were not authenticated.
+- [x] Latest exact-SHA source regression at `6c8f6bbd03a5e45d7e4b335d5e1e02ef4e201a1b`, run [48931671511](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48931671511): Python 456/456, Worker 51/51, PostgreSQL integration 1/1 (**508 total; 0 failures**). `npm run check` passed in CI. The separate Playwright static Admin layout check at 430×932, 768×1024 and 1440×900 found no document/body horizontal overflow, but login/API were not authenticated.
 - [x] Added final acceptance, morning summary and current owner actions. Updated GOAL, HANDOFF, progress register and Admin/Hybrid/Website source contracts.
 - [ ] NOT PASSED: current Cloudflare deployment/traffic, fresh Telegram replies, authenticated Admin staging, HitMeow account/key linkage, official Stars sandbox, SePay OCB sandbox, cloud backup and legal/privacy approval remain unverified or incomplete. Keep checkout MOCK and disabled; production is not ready.
 - Reports: [Final Acceptance](reports/V11_FINAL_ACCEPTANCE.md), [Morning Summary](reports/V11_MORNING_SUMMARY.md), [Owner Actions](reports/OWNER_ACTION_REQUIRED.md).
@@ -486,7 +487,7 @@ Feature checkpoint: `56ae9d41a6b4ea42c2138c93139acf014c611545` is pushed to `mai
 - [x] Added the independent review/CI checkpoint in `8dcb4c0b2d5fc0cb68ca860dd221ce5a51de483e`; remote matched and exact-SHA run `48885318395` passed. Reviewer found no SQL/grant issue; active Worker traffic remains a P1 verification gap.
 - [x] Latest handoff update is `4861fa862972107f9f8c1cfba3ce15c8734aeb78`; pushed, remote-matched, and exact-SHA Actions run `48885597408` passed.
 - [ ] Cloudflare active Worker version/traffic split and fresh live Telegram replies remain unverified; see [V11 overnight progress](reports/V11_OVERNIGHT_PROGRESS.md).
-- [ ] V11 Tasks 02–15 are not specified in the supplied Task 01 prompt or current source documents. Keep them `TODO` until their requirements are supplied; do not invent criteria.
+- [x] Later owner messages supplied Tasks 02–15; this earlier “not specified” status is superseded by the task-specific sections and current [V11 progress register](reports/V11_OVERNIGHT_PROGRESS.md).
 
 ## V11.0 Task 02 — Telegram runtime and cloud deployment — 2026-12-12
 

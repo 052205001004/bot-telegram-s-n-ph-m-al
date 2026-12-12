@@ -38,14 +38,14 @@ The task execution register has 15 numbered tasks: Task 01 orchestration is VERI
 
 ## Final regression evidence
 
-The tested source/handoff checkpoint `15cc260e5fa42b092d5c6229c3917a4cab7f14d0` matched `origin/main`. GitHub Actions [48928547103](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48928547103) passed both jobs:
+The newest source checkpoint `6c8f6bbd03a5e45d7e4b335d5e1e02ef4e201a1b` matched `origin/main`. GitHub Actions [48931671511](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48931671511) passed both jobs:
 
 | Suite | Result |
 |---|---:|
-| Python `python -m unittest -v` (includes migration contract, API/auth/authorization, payment/supplier/inventory/service/ledger/security fixtures) | 454 PASS, 0 FAIL |
+| Python `python -m unittest -v` (includes migration contract, API/auth/authorization, payment/supplier/inventory/service/ledger/security fixtures) | 456 PASS, 0 FAIL |
 | Cloudflare Worker `npm test` | 51 PASS, 0 FAIL |
 | PostgreSQL 16 integration `npm run test:postgres` | 1 PASS, 0 FAIL |
-| Aggregate automated tests | **506 PASS, 0 FAIL** |
+| Aggregate automated tests | **508 PASS, 0 FAIL** |
 | `npm run check` | PASS |
 | `git diff --check` before final commits | PASS |
 | Playwright local static Admin viewport check | 3 sizes; document/body widths matched 430, 768 and 1440 px |

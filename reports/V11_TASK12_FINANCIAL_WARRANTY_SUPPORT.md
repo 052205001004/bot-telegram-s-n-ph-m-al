@@ -27,10 +27,13 @@ Added owner-authenticated CSV and XLSX export for the existing append-only finan
 
 - `.venv\Scripts\python.exe -m unittest test_admin_web test_financial_ledger` — **50 passed** after the operating-expense change.
 - Previous focused Task 12 suites: `.venv\Scripts\python.exe -m unittest test_admin_web test_financial_ledger test_refund_approval test_care test_customer_credit test_warranty_telegram test_support_contact` — **94 passed** before this latest change.
+- Current checkpoint `6c8f6bbd03a5e45d7e4b335d5e1e02ef4e201a1b` is pushed and remote-matched. Exact-SHA Actions [48931671511](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48931671511) passed Python 456, Worker 51 and PostgreSQL integration 1 (508 total; zero failures).
 - `.venv\Scripts\python.exe -m py_compile admin_web.py test_admin_web.py` — passed.
 - `git diff --check` — passed.
 - Feature commit `af58e0eb0a7b5a0e261888a25bb3415f914d6c43` is pushed to `main`; GitHub Actions run [48923877517](https://github.com/052205001004/bot-telegram-s-n-ph-m-al/actions/runs/48923877517) passed Python, Worker, syntax and isolated PostgreSQL jobs for that exact SHA.
 - Fixtures were local and synthetic. No staging migration, deployment, payment, Stars refund, credit issuance, supplier call, or customer data operation occurred.
+
+The updated Task 07 and Task 12 progress/status entries are recorded in the current main checkpoint. Task 12 remains partial because the shared cloud ledger and Admin workflows are incomplete.
 
 ## Remaining gaps and limits
 
