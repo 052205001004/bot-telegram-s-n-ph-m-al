@@ -19,3 +19,15 @@ TELEGRAM_BOT_USERNAME = "LHBAppPremiumAI_Bot"
 TELEGRAM_WEBHOOK_URL = "https://lhbapp-premium-shop-staging.lhbapppremiumalbot.workers.dev/webhooks/telegram"
 ALLOWED_ORIGINS = ""
 SUPABASE_URL = "https://oniqwumjmixxfqxfkylj.supabase.co"
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = false
+head_sampling_rate = 1
+persist = true
+
