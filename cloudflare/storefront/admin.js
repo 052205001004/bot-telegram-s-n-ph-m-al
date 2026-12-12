@@ -187,6 +187,51 @@ function manualServicesView() {
 }
 
 function supplierView() {
+  return `${supplierProfilesView()}${hitMeowView()}`;
+}
+
+function supplierProfilesView() {
+  return `<section class="panel"><details><summary>Thêm nhà cung cấp</summary>
+    <form id="supplier-profile-form" class="form-grid" autocomplete="off">
+      <label class="field">Tên nhà cung cấp<input name="name" required maxlength="80"></label>
+      <label class="field">URL API (HTTPS)<input name="base_url" type="url" required maxlength="512" placeholder="https://canboso.com"></label>
+      <label class="field">API key<input name="api_key" type="password" required maxlength="1000" autocomplete="new-password"></label>
+      <button class="btn" type="submit">Lưu nhà cung cấp</button>
+    </form><p id="supplier-profile-status" role="status"></p>
+    </details><h3>Hồ sơ đã lưu</h3><div id="supplier-profile-list" aria-live="polite"></div></section>`;
+}
+
+async function loadSupplierProfiles(list) {
+  try {
+    const { profiles } = await api("/api/admin/supplier/profiles");
+    list.innerHTML = profiles.length
+      ? `<ul>${profiles.map(profile => `<li><strong>${esc(profile.name)}</strong> · ${esc(profile.base_url)} · Đã lưu key mã hóa · Chờ liên kết</li>`).join("")}</ul>`
+      : "<p>Chưa có hồ sơ nhà cung cấp.</p>";
+  } catch { list.textContent = "Chưa tải được hồ sơ nhà cung cấp."; }
+}
+
+function bindSupplierProfiles(form) {
+  const list = $("#supplier-profile-list");
+  const status = $("#supplier-profile-status");
+  const button = form.querySelector("button");
+  loadSupplierProfiles(list);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    button.disabled = true;
+    try {
+      await api("/api/admin/supplier/profiles", {
+        method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(form))),
+      });
+      form.reset();
+      status.textContent = "Đã lưu hồ sơ và key mã hóa. Hồ sơ chưa được kích hoạt để đồng bộ.";
+      await loadSupplierProfiles(list);
+    } catch {
+      status.textContent = "Chưa lưu được. Kiểm tra URL HTTPS và API key.";
+    } finally { button.disabled = false; }
+  });
+}
+
+function hitMeowView() {
   return '<section class="panel"><h2>HitMeow · CanBoSo Buyer API</h2><p>Chỉ GET catalog và balance sau khi đã xác minh độc lập đúng ví đại lý. Purchase luôn bị khóa; sản phẩm mới vào bản nháp.</p><button class="btn" id="supplier-refresh">Kiểm tra và đồng bộ catalog read-only</button> <button class="btn secondary" id="supplier-connectivity">Kiểm tra kết nối Worker</button><p id="supplier-connectivity-result" role="status"></p><div id="supplier-result" aria-live="polite"></div></section>';
 }
 
@@ -298,6 +343,8 @@ async function render() {
   }
 }
 function bind() {
+  const supplierProfileForm = $("#supplier-profile-form");
+  if (supplierProfileForm) bindSupplierProfiles(supplierProfileForm);
     if (state.view === "orders") {
       const table = $("#view table");
       table.insertAdjacentHTML("beforebegin", `<div class="form-grid"><label class="field">Tìm trong 100 đơn gần nhất<input id="order-search" type="search" placeholder="Mã đơn, SKU hoặc tên sản phẩm"></label><label class="field">Trạng thái<select id="order-state-filter"><option value="">Tất cả</option>${orderStateOptions()}</select></label></div>`);

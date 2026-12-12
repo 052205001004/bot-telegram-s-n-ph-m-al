@@ -644,6 +644,43 @@ async function handleAdminApi(request, env, url, ctx) {
     const supplier = createSupplierAdapter({ env });
     return json({ contract: supplierContract, ...supplier.status() });
   }
+  if (url.pathname === "/api/admin/supplier/profiles") {
+    if (request.method === "GET") {
+      try { return json({ profiles: await rpc(env, "admin_list_supplier_profiles", {}) }); }
+      catch { return json({ error: "supplier_profiles_unavailable" }, 503); }
+    }
+    if (request.method === "POST") {
+      if (env.SUPPLIER_MODE !== "MOCK" || env.CHECKOUT_ENABLED !== "0") {
+        return json({ error: "supplier_profile_setup_disabled" }, 409);
+      }
+      const profile = await readJson(request, 4096);
+      const name = typeof profile?.name === "string" ? profile.name.trim() : "";
+      const urlInput = profile?.base_url;
+      const apiKey = profile?.api_key;
+      let base;
+      try { if (typeof urlInput === "string" && urlInput.length <= 512) base = new URL(urlInput); } catch {}
+      if (!name || name.length > 80 || !base || base.protocol !== "https:"
+          || base.href.length > 512 || base.username || base.password || base.search || base.hash
+          || typeof apiKey !== "string" || !/^[!-~]{1,1000}$/.test(apiKey)) {
+        return json({ error: "invalid_supplier_profile" }, 400);
+      }
+      if (!/^[a-f0-9]{64}$/i.test(env.INVENTORY_ENCRYPTION_KEY || "")) {
+        return json({ error: "supplier_encryption_unavailable" }, 503);
+      }
+      try {
+        const id = crypto.randomUUID();
+        const master = Uint8Array.from(env.INVENTORY_ENCRYPTION_KEY.match(/../g), value => parseInt(value, 16));
+        const derivationKey = await crypto.subtle.importKey("raw", master, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+        const derived = new Uint8Array(await crypto.subtle.sign("HMAC", derivationKey, new TextEncoder().encode("lhb-supplier-profiles-v1")));
+        const encryptionKey = Array.from(derived, value => value.toString(16).padStart(2, "0")).join("");
+        const { ciphertext } = await sealInventoryPayload(encryptionKey, id, apiKey);
+        const result = await rpc(env, "admin_add_supplier_profile", {
+          p_id: id, p_name: name, p_base_url: base.href, p_key_ciphertext: ciphertext, p_actor: actorId,
+        });
+        return json({ profile: { id: result.id, name: result.name, base_url: result.base_url } }, 201);
+      } catch { return json({ error: "supplier_profile_save_failed" }, 503); }
+    }
+  }
   if (request.method === "POST" && url.pathname === "/api/admin/supplier/connectivity") {
     if (env.SUPPLIER_MODE !== "MOCK" || env.CHECKOUT_ENABLED !== "0") {
       return json({ error: "diagnostic_disabled" }, 409);
