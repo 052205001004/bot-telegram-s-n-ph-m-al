@@ -27,9 +27,26 @@ TELEGRAM_LANGUAGE_PATH = Path(__file__).parent / "supabase" / "migrations" / "20
 TELEGRAM_LANGUAGE_SQL = TELEGRAM_LANGUAGE_PATH.read_text(encoding="utf-8-sig").lower()
 ADMIN_CORE_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261212000100_admin_dashboard_core.sql"
 ADMIN_CORE_SQL = ADMIN_CORE_PATH.read_text(encoding="utf-8-sig").lower()
+TELEGRAM_PROMO_PATH = Path(__file__).parent / "supabase" / "migrations" / "20261212031000_telegram_promotional_price_consistency.sql"
+TELEGRAM_PROMO_SQL = TELEGRAM_PROMO_PATH.read_text(encoding="utf-8-sig").lower()
 
 
 class SupabaseMigrationContractTests(unittest.TestCase):
+    def test_telegram_promotional_prices_apply_to_every_customer_price_surface(self):
+        for signature in (
+            "accept_telegram_store_screen_core(bigint,bigint,text,text,integer,text)",
+            "accept_telegram_cart_quantity(bigint,bigint,text,uuid,integer)",
+            "accept_telegram_cart_action_core(bigint,bigint,text,text,uuid)",
+            "telegram_queue_product_query(bigint,bigint,text,text,text)",
+            "telegram_order_action(bigint,bigint,bigint,text,text,uuid,text,text,text,text)",
+        ):
+            self.assertIn(signature, TELEGRAM_PROMO_SQL)
+        self.assertIn("coalesce(p.promo_price_vnd,p.price_vnd)", TELEGRAM_PROMO_SQL)
+        self.assertIn("coalesce(w.promo_price_vnd,w.price_vnd)", TELEGRAM_PROMO_SQL)
+        self.assertIn("coalesce(promo_price_vnd,price_vnd)", TELEGRAM_PROMO_SQL)
+        self.assertIn("execute definition", TELEGRAM_PROMO_SQL)
+        self.assertNotIn("grant", TELEGRAM_PROMO_SQL)
+
     def test_admin_core_is_owner_rpc_only_and_mock_safe(self):
         self.assertIn("alter table public.web_store_categories enable row level security", ADMIN_CORE_SQL)
         self.assertIn("revoke all on public.web_store_categories from public, anon, authenticated, service_role", ADMIN_CORE_SQL)

@@ -29,6 +29,7 @@ const telegramMockCartMigration = resolve(root, "supabase/migrations/20261212000
 const telegramCustomerUiMigration = resolve(root, "supabase/migrations/20261212000700_telegram_customer_store_navigation.sql");
 const telegramCustomerOrdersMigration = resolve(root, "supabase/migrations/20261212000800_telegram_customer_orders.sql");
 const hybridProductManagementMigration = resolve(root, "supabase/migrations/20261212000900_hybrid_product_management_v2.sql");
+const telegramPromoPriceMigration = resolve(root, "supabase/migrations/20261212031000_telegram_promotional_price_consistency.sql");
 const ownerManualServiceMigration = resolve(root, "supabase/migrations/20261212004000_owner_manual_service_management.sql");
 const telegramAdminCenterMigration = resolve(root, "supabase/migrations/20261212030000_telegram_admin_control_center.sql");
 const telegramLanguageRollback = resolve(root, "supabase/rollback/20261211001000_telegram_language_preferences.sql");
@@ -345,6 +346,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-customer-orders.sql"]);
     docker(["cp", hybridProductManagementMigration, `${container}:/tmp/hybrid-product-management.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/hybrid-product-management.sql"]);
+    docker(["cp", telegramPromoPriceMigration, `${container}:/tmp/telegram-promotional-price-consistency.sql`]);
+    docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/telegram-promotional-price-consistency.sql"]);
     docker(["cp", ownerManualServiceMigration, `${container}:/tmp/owner-manual-service-management.sql`]);
     docker(["exec", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "/tmp/owner-manual-service-management.sql"]);
     docker(["cp", telegramAdminCenterMigration, `${container}:/tmp/telegram-admin-control-center.sql`]);
@@ -607,7 +610,7 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
       const request = () => new Request("https://shop.example.invalid/webhooks/telegram", {
         method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": telegramSecret }, body: JSON.stringify(update),
       });
-      assert.deepEqual(await (await worker.fetch(request(), telegramEnv)).json(), { ok: true, status: "queued" });
+      assert.deepEqual(await (await worker.fetch(request(), telegramEnv)).json(), { ok: true, status: "queued" }, JSON.stringify(adapterErrors));
       assert.deepEqual(await (await worker.fetch(request(), telegramEnv)).json(), { ok: true, status: "duplicate" });
       const responseText = psql(`select message_text from public.telegram_outbox where update_id=${updateId}`);
       assert.match(responseText, new RegExp(expected));
@@ -716,8 +719,17 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.equal(psql("select locale from public.telegram_outbox where update_id=77024"), "en");
     psql("update public.telegram_user_preferences set locale='vi' where chat_id=88001");
 
-    psql("update public.web_store_products set category_key='test-category' where sku='V10-MOCK-159K'; insert into public.web_store_categories(category_key,title_vi,title_en) values ('test-category','Danh mục thử nghiệm','Test category') on conflict(category_key) do nothing");
+    psql("update public.web_store_products set category_key='test-category',promo_price_vnd=170000 where sku='V10-MOCK-159K'; insert into public.web_store_categories(category_key,title_vi,title_en) values ('test-category','Danh mục thử nghiệm','Test category') on conflict(category_key) do nothing");
     const fixtureCategory = psql("select category_key from public.web_store_products where sku='V10-MOCK-159K'");
+    assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77045, "shop:products")), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select message_text||reply_markup::text from public.telegram_outbox where update_id=77045"), /170000/,
+      "Telegram product lists use the active promotional selling price");
+    assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77046, `shop:product:${inlineProductId}`)), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77046"), /170000 VND/,
+      "Telegram product detail uses the active promotional selling price");
+    assert.deepEqual(await (await worker.fetch(customerCommandRequest(77047, "/search V10 Test"), telegramEnv)).json(), { ok: true, status: "queued" });
+    assert.match(psql("select message_text||reply_markup::text from public.telegram_outbox where update_id=77047"), /170000/,
+      "Telegram search results use the active promotional selling price");
     assert.deepEqual(await (await worker.fetch(callbackRequest(inlineUpdate(77025, "shop:categories")), telegramEnv)).json(), { ok: true, status: "queued" });
     assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77025"), new RegExp(`shop:category:${fixtureCategory}`));
     const categoryCallback = inlineUpdate(77026, `shop:category:${fixtureCategory}`);
@@ -733,7 +745,8 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     assert.deepEqual(await (await worker.fetch(callbackRequest(cartAdd), telegramEnv)).json(), { ok: true, status: "queued" });
     assert.deepEqual(await (await worker.fetch(callbackRequest(cartAdd), telegramEnv)).json(), { ok: true, status: "duplicate" });
     assert.equal(psql("select quantity::text from public.telegram_mock_cart_items where chat_id=88001 and product_id='" + inlineProductId + "'"), "1", "callback replay cannot add twice");
-    assert.match(psql("select message_text from public.telegram_outbox where update_id=77027"), /V10 Test Product .*×1[\s\S]*180000 VND[\s\S]*thanh toán đang tắt/i);
+    assert.match(psql("select message_text from public.telegram_outbox where update_id=77027"), /V10 Test Product .*×1[\s\S]*170000 VND[\s\S]*thanh toán đang tắt/i,
+      "Telegram cart totals use the active promotional price");
     assert.match(psql("select reply_markup::text from public.telegram_outbox where update_id=77027"), /shop:cart:remove:/);
     assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77041, `shop:cart:qty:${inlineProductId}:3`)), telegramEnv)).json(), { ok: true, status: "queued" });
     assert.deepEqual(await (await worker.fetch(callbackRequest(cartCallback(77041, `shop:cart:qty:${inlineProductId}:3`)), telegramEnv)).json(), { ok: true, status: "duplicate" });
@@ -763,15 +776,16 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
 
     // Telegram checkout reads the server's current price/stock, records a
     // source-tagged MOCK order, and never creates a payment or fulfillment job.
-    psql("update public.web_store_products set stock_on_hand=8,stock_reserved=0,price_vnd=180000,quantity_limit=10 where id='" + inlineProductId + "'");
+    psql("update public.web_store_products set stock_on_hand=8,stock_reserved=0,price_vnd=180000,promo_price_vnd=null,quantity_limit=10 where id='" + inlineProductId + "'");
     psql("insert into public.web_store_mock_inventory(product_id,delivery_payload,cost_vnd) select id,'MOCK:TG-ORDER:'||series::text,159000 from public.web_store_products cross join generate_series(1,8) as g(series) where id='" + inlineProductId + "'");
     psql("insert into public.telegram_mock_cart_items(chat_id,product_id,quantity,expires_at) values(88001,'" + inlineProductId + "',2,now()+interval '1 day')");
     psql("insert into public.telegram_test_coupons(code,discount_type,discount_value,max_uses,product_ids) values('SAVE10','percent',1000,1,array['" + inlineProductId + "'::uuid])");
-    psql("update public.web_store_products set price_vnd=200000 where id='" + inlineProductId + "'");
+    psql("update public.web_store_products set price_vnd=200000,promo_price_vnd=190000 where id='" + inlineProductId + "'");
     assert.deepEqual(await (await worker.fetch(customerCommandRequest(77050, "/checkout SAVE10"), telegramEnv)).json(), { ok: true, status: "queued" });
     const telegramOrderId = psql("select id::text from public.web_store_orders where channel='TELEGRAM' and telegram_chat_id=88001 order by created_at desc limit 1");
     assert.ok(telegramOrderId);
-    assert.equal(psql("select amount_vnd::text||':'||discount_vnd::text||':'||state from public.web_store_orders where id='" + telegramOrderId + "'"), "360000:40000:pending_payment", "percentage coupon uses the current server price, not the stale cart price");
+    assert.equal(psql("select amount_vnd::text||':'||discount_vnd::text||':'||state from public.web_store_orders where id='" + telegramOrderId + "'"), "342000:38000:pending_payment", "percentage coupon uses the current server promotional price, not the stale cart price");
+    assert.equal(psql("select unit_price_vnd::text from public.web_store_order_items where order_id='" + telegramOrderId + "'"), "190000", "order snapshots the same promotional selling price charged to the customer");
     assert.equal(psql("select sum(quantity)::text from public.web_store_order_items where order_id='" + telegramOrderId + "'"), "2");
     assert.equal(psql("select source_type from public.web_store_order_items where order_id='" + telegramOrderId + "'"), psql("select source_type from public.web_store_products where id='" + inlineProductId + "'"), "order records its source for later routing");
     assert.equal(psql("select count(*)::text from public.web_store_payment_intents where order_id='" + telegramOrderId + "'"), "0", "MOCK Telegram order has no payment intent/QR");
@@ -805,11 +819,11 @@ test("Worker checkout → signed fake webhook → PostgreSQL ledger → one-time
     psql("insert into public.telegram_test_coupons(code,discount_type,discount_value,max_uses,product_ids) values('FREE100','percent',10000,1,array['" + inlineProductId + "'::uuid]); insert into public.telegram_mock_cart_items(chat_id,product_id,quantity,expires_at) values(88001,'" + inlineProductId + "',1,now()+interval '1 day')");
     assert.deepEqual(await (await worker.fetch(customerCommandRequest(77064, "/checkout FREE100"), telegramEnv)).json(), { ok: true, status: "queued" });
     const floorDiscountOrder = psql("select id::text from public.web_store_orders where channel='TELEGRAM' and coupon_code='FREE100'");
-    assert.equal(psql("select amount_vnd::text||':'||discount_vnd::text from public.web_store_orders where id='" + floorDiscountOrder + "'"), "1:199999", "100% coupon cannot reduce a positive order total to zero");
+    assert.equal(psql("select amount_vnd::text||':'||discount_vnd::text from public.web_store_orders where id='" + floorDiscountOrder + "'"), "1:189999", "100% coupon cannot reduce a positive promotional-price order total to zero");
     assert.deepEqual(await (await worker.fetch(customerCommandRequest(77065, `/cancel_order ${floorDiscountOrder}`), telegramEnv)).json(), { ok: true, status: "queued" });
     psql("update public.telegram_outbox set status='review',chat_id=null,locale=null,reply_markup=null,updated_at=now() where update_id in(77064,77065) and status='queued'");
 
-    psql("update public.web_store_products set price_vnd=180000 where id='" + inlineProductId + "'");
+    psql("update public.web_store_products set price_vnd=180000,promo_price_vnd=null where id='" + inlineProductId + "'");
     psql("insert into public.telegram_test_coupons(code,discount_type,discount_value,max_uses,product_ids) values('FIX50','fixed',50000,1,array['" + inlineProductId + "'::uuid])");
     psql("insert into public.telegram_mock_cart_items(chat_id,product_id,quantity,expires_at) values(88001,'" + inlineProductId + "',1,now()+interval '1 day')");
     assert.deepEqual(await (await worker.fetch(customerCommandRequest(77055, "/checkout FIX50"), telegramEnv)).json(), { ok: true, status: "queued" });
